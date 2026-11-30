@@ -32912,7 +32912,7 @@ function renderOrdens() {
                     || ['APROVADO', 'APROVADA', 'ARTE APROVADA'].includes((os.status_calculado || '').trim().toUpperCase());
                 const temLinkDoCliente = !!arteGlobal;
                 let entregaHtml = (arteJaDecidida && temLinkDoCliente)
-                    ? `<span class="badge" onclick="event.stopPropagation(); alterarEntregaDadosStatus('${os.numero}', '${entregaStatus}')" style="font-size: 0.72rem; background: rgba(245,158,11,0.16); color: #fbbf24; border: 1px solid rgba(245,158,11,0.4); font-weight: 700; cursor: pointer;" title="O cliente aprovou a arte mas nunca conferiu o endereco de entrega nem os dados da nota fiscal. Clique para alternar status">\u26a0\ufe0f N\u00c3O CONFERIDO</span>`
+                    ? `<span class="badge" onclick="event.stopPropagation(); alterarEntregaDadosStatus('${os.numero}', '${entregaStatus}')" style="font-size: 0.72rem; background: rgba(245,158,11,0.16); color: #fbbf24; border: 1px solid rgba(245,158,11,0.4); font-weight: 700; cursor: pointer;" title="Os dados de entrega e faturamento estão sem confirmação registrada. Clique para alternar status">\u26a0\ufe0f N\u00c3O CONFERIDO</span>`
                     : `<span onclick="event.stopPropagation(); alterarEntregaDadosStatus('${os.numero}', '${entregaStatus}')" style="cursor: pointer; color: var(--text-dim);" title="Clique para alternar status">----</span>`;
                 if (entregaStatus === 'APROVADO') {
                     entregaHtml = `<span class="badge badge-teal" onclick="event.stopPropagation(); alterarEntregaDadosStatus('${os.numero}', '${entregaStatus}')" style="font-size: 0.72rem; cursor: pointer;" title="Clique para alternar status">✅ APROVADO</span>`;
@@ -35724,7 +35724,7 @@ async function clienteSolicitarCorrecaoEntregaDados(osId, osNum) {
 }
 
 /**
- * Conclui a correção de entrega/faturamento internamente e define status como APROVADO
+ * Registra a conferência interna de entrega e faturamento como APROVADO.
  */
 async function marcarEntregaDadosCorrigido(osId, osNum) {
     const numInt = parseInt(osNum);
@@ -35746,22 +35746,23 @@ async function marcarEntregaDadosCorrigido(osId, osNum) {
         const arteGlobal = state.todasArtes?.find(a => a.id_int === numInt);
         if (arteGlobal) arteGlobal.entrega_dados = 'APROVADO';
 
-        toast('✅ Correção dos dados concluída! Status de entrega atualizado para APROVADO.', 'success');
+        toast('✅ Dados de entrega e faturamento conferidos.', 'success');
 
         if (typeof renderOrdens === 'function') renderOrdens();
         renderAmostrasOSItens(osId);
     } catch (e) {
         console.error('Erro ao marcar entrega_dados como corrigido:', e);
-        toast('Erro ao concluir correção: ' + e.message, 'error');
+        toast('Erro ao registrar a conferência: ' + e.message, 'error');
     }
 }
 
 /**
- * Carrega e exibe os dados atuais de entrega, faturamento e solicitação do cliente no box de alerta interno
+ * Exibe os dados atuais e as observações registradas de entrega e faturamento.
  */
 async function loadDadosEntregaInterno(osId, osNum) {
     const container = document.getElementById(`detalhes-entrega-faturamento-${osId}`);
     const obsContainer = document.getElementById(`solicitacao-cliente-texto-${osId}`);
+    if (obsContainer) obsContainer.innerHTML = '';
     const numInt = parseInt(String(osNum || osId).replace(/\D/g, ''));
     if (isNaN(numInt) || typeof supabaseClient === 'undefined' || !supabaseClient) return;
 
@@ -35770,72 +35771,49 @@ async function loadDadosEntregaInterno(osId, osNum) {
         const cli = cadastro.cliente;
         const end = cadastro.endereco;
 
-        // 2. Buscar observações / solicitação de alteração do cliente em pedidos_artes
-        const { data: paData } = await supabaseClient
+        // O chat do parceiro contém mensagens sem relação com esta conferência.
+        const { data: paData, error: erroObservacoes } = await supabaseClient
             .from('pedidos_artes')
             .select('observacoes, entrega_dados')
             .eq('id_int', numInt)
             .maybeSingle();
 
         let correcaoTexto = '';
-        if (paData && paData.observacoes) {
+        if (!erroObservacoes && paData?.observacoes) {
             let obs = paData.observacoes;
             if (typeof obs === 'string') {
-                try { obs = JSON.parse(obs); } catch(e) {}
+                try { obs = JSON.parse(obs); } catch { obs = null; }
             }
-            if (typeof obs === 'object' && obs) {
-                // TRÊS chaves, e não uma.
-                //
-                // Desde 20/08/2026 a página do cliente tem uma decisão para a
-                // ENTREGA e outra para o FATURAMENTO — antes era um cartão só,
-                // e o atendente recebia um texto onde os dois assuntos se
-                // misturavam. Cada uma grava a sua chave, e elas aparecem aqui
-                // ROTULADAS, para ele saber do que o cliente está falando.
-                //
-                // `correcao_entrega_faturamento` continua sendo lida porque é a
-                // chave dos pedidos que já estavam gravados: tirá-la daqui
-                // apagaria da tela solicitações que já existem no banco.
+            if (obs && typeof obs === 'object') {
+                const textoRegistrado = (valor) => {
+                    const texto = typeof valor === 'string' ? valor.trim() : '';
+                    return texto.toLowerCase() === '(sem detalhes)' ? '' : texto;
+                };
+                const decisoes = obs.confirmacoes_portal;
+                const seloPortalConfere = String(paData.entrega_dados || '').trim().toUpperCase() === 'CORRIGIR'
+                    && decisoes?.selo === 'CORRIGIR';
                 const partes = [];
-                if (obs.correcao_entrega) partes.push('📦 ENTREGA: ' + obs.correcao_entrega);
-                if (obs.correcao_faturamento) partes.push('🧾 FATURAMENTO: ' + obs.correcao_faturamento);
-                if (partes.length) {
-                    correcaoTexto = partes.join('\n\n');
-                } else {
-                    correcaoTexto = obs.correcao_entrega_faturamento || obs.correcao_endereco || obs.correcao_nf || obs.correcao_cliente || '';
+                for (const [aba, rotulo, valor] of [
+                    ['entrega', 'ENTREGA', obs.correcao_entrega],
+                    ['faturamento', 'FATURAMENTO', obs.correcao_faturamento]
+                ]) {
+                    const solicitacao = seloPortalConfere && decisoes[aba] === false;
+                    const texto = textoRegistrado(valor);
+                    if (!texto && !(solicitacao && decisoes.finalizado === true)) continue;
+                    const origem = solicitacao ? ' (solicitação no Link do Cliente)' : '';
+                    partes.push(`${rotulo}${origem}: ${texto || 'Sem detalhes informados.'}`);
                 }
-                if (correcaoTexto && typeof correcaoTexto === 'string' && (correcaoTexto.includes('Engine') || correcaoTexto.includes('Motivo Técnico'))) {
+                // Preserva os registros do formulário antigo e outros textos legados.
+                correcaoTexto = partes.join('\n\n') || [
+                    obs.correcao_entrega_faturamento, obs.correcao_endereco, obs.correcao_nf, obs.correcao_cliente
+                ].map(textoRegistrado).find(Boolean) || '';
+                if (correcaoTexto.includes('Engine') || correcaoTexto.includes('Motivo Técnico')) {
                     correcaoTexto = '';
                 }
             }
         }
 
-        // A solicitação do cliente mora SÓ em `pedidos_artes.observacoes`, que é
-        // tabela NOSSA, na chave que a tela do cliente grava.
-        //
-        // Havia aqui um segundo caminho: não achando o texto, o painel lia
-        // `propostas_chat` — o chat do sistema PARCEIRO — e escolhia uma
-        // mensagem com um filtro que aceitava qualquer coisa com mais de 5
-        // caracteres. Foi assim que "Registrada nova cobrança PIX, valor:
-        // R$ 250,00", escrita pelo Financeiro do parceiro, apareceu no painel
-        // como pedido de alteração do cliente (pedido 20928, 19/08/2026).
-        //
-        // O caminho não foi consertado, foi REMOVIDO: nenhuma mensagem nossa
-        // jamais chegou àquele chat, porque todas as nossas gravações mandavam a
-        // coluna `remetente_nome`, que não existe lá (a coluna é `autor_nome`),
-        // e o PostgREST recusa a linha inteira — com o erro engolido por um
-        // catch vazio. Ou seja: o que este trecho lia era, sempre e só, dado do
-        // parceiro apresentado como se fosse fala do cliente.
-        //
-        // Em 20/08/2026 o nome da coluna foi corrigido nas gravações, e as
-        // nossas mensagens passam a aparecer no chat do parceiro. Isso **não**
-        // reabre o caminho de leitura daqui: o que o painel mostra como fala do
-        // cliente continua saindo só de `pedidos_artes.observacoes`, tabela
-        // nossa, onde não há mensagem de mais ninguém.
-
-
-
-
-        // 3. Renderizar Dados de Faturamento e Entrega
+        // Renderiza os dados cadastrais de faturamento e entrega.
         if (container) {
             let cliHtml = cli ? `
                 <div style="font-size: 0.86rem; line-height: 1.5; color: var(--text);">
@@ -35876,31 +35854,13 @@ async function loadDadosEntregaInterno(osId, osNum) {
             `;
         }
 
-        // 4. Renderizar Texto da Solicitação do Cliente
-        if (obsContainer && correcaoTexto) {
-            obsContainer.innerHTML = `
+        if (obsContainer) {
+            obsContainer.innerHTML = correcaoTexto ? `
                 <div style="margin-top: 10px;">
                     <div style="font-size: 0.85rem; font-weight: 800; color: #ef4444; margin-bottom: 6px; display: flex; align-items: center; gap: 6px;">
-                        <i class="fa-solid fa-comment-dots"></i> Solicitação de Alteração enviada pelo Cliente:
+                        <i class="fa-solid fa-comment-dots"></i> Observações registradas de entrega e faturamento
                     </div>
-                    <div style="background: rgba(0, 0, 0, 0.4); border: 1px solid rgba(239,68,68,0.4); border-radius: 8px; padding: 12px 14px; color: #fca5a5; font-size: 0.92rem; font-family: monospace; white-space: pre-wrap; line-height: 1.5;">${correcaoTexto}</div>
-                </div>
-            `;
-        } else if (obsContainer) {
-            // Sem texto, a frase genérica só vale se o pedido REALMENTE está com
-            // correção pendente. Ela aparecia sempre, e num pedido em que o
-            // cliente não pediu nada — `entrega_dados` vazio — dizia que ele
-            // tinha pedido revisão.
-            const statusEntrega = String((paData && paData.entrega_dados) || '').trim().toUpperCase();
-            const temCorrecaoPendente = (statusEntrega === 'CORRIGIR' || statusEntrega === 'ALTERADO');
-            obsContainer.innerHTML = temCorrecaoPendente ? `
-                <div style="margin-top: 10px;">
-                    <div style="font-size: 0.85rem; font-weight: 800; color: #f97316; margin-bottom: 6px; display: flex; align-items: center; gap: 6px;">
-                        <i class="fa-solid fa-comment-dots"></i> Solicitação de Alteração pelo Cliente:
-                    </div>
-                    <div style="background: rgba(0, 0, 0, 0.3); border: 1px solid rgba(249,115,22,0.3); border-radius: 8px; padding: 10px 12px; color: var(--text-dim); font-size: 0.85rem; font-style: italic;">
-                        O cliente solicitou revisão nos dados de entrega e faturamento.
-                    </div>
+                    <div style="background: rgba(0, 0, 0, 0.4); border: 1px solid rgba(239,68,68,0.4); border-radius: 8px; padding: 12px 14px; color: #fca5a5; font-size: 0.92rem; font-family: monospace; white-space: pre-wrap; line-height: 1.5;">${escapeHtml(correcaoTexto)}</div>
                 </div>
             ` : '';
         }
@@ -37052,7 +37012,9 @@ function renderAmostrasOSItens(osId, opcoes = {}) {
         let headerBg = 'rgba(255,255,255,0.05)';
         let titleColor = 'var(--text)';
         let badgeTag = '<span class="badge badge-teal" style="font-size:0.8rem;font-weight:700;padding:4px 10px;">✅ APROVADO</span>';
-        let titleLabel = '📦 Dados de Entrega e Faturamento do Pedido';
+        const titleLabel = isCorrigir || isAlterado
+            ? 'Dados de entrega e faturamento pendentes de conferência'
+            : '📦 Dados de Entrega e Faturamento do Pedido';
 
         if (isCorrigir) {
             alertBorder = '2px solid #ef4444';
@@ -37060,14 +37022,12 @@ function renderAmostrasOSItens(osId, opcoes = {}) {
             headerBg = 'rgba(239,68,68,0.15)';
             titleColor = '#ef4444';
             badgeTag = '<span class="badge badge-red" style="font-size:0.8rem;font-weight:700;padding:4px 10px;">❌ CORRIGIR</span>';
-            titleLabel = '🚨 Solicitação de Alteração de Entrega / Faturamento pelo Cliente';
         } else if (isAlterado) {
             alertBorder = '2px solid #f97316';
             alertBg = 'rgba(249,115,22,0.05)';
             headerBg = 'rgba(249,115,22,0.15)';
             titleColor = '#f97316';
             badgeTag = '<span class="badge" style="background:#f97316;color:white;font-weight:700;font-size:0.8rem;padding:4px 10px;">⚠️ ALTERADO</span>';
-            titleLabel = '⚠️ Dados de Entrega / Faturamento Alterados';
         }
 
         entregaCardHtml += `
@@ -37111,14 +37071,14 @@ function renderAmostrasOSItens(osId, opcoes = {}) {
                         <div style="font-size: 0.8rem; color: var(--text-dim); padding: 8px 0;"><i class="fa-solid fa-spinner fa-spin"></i> Carregando dados cadastrais de faturamento e entrega...</div>
                     </div>
 
-                    <!-- Container Dinâmico: Texto da Solicitação do Cliente -->
+                    <!-- Container Dinâmico: Observações registradas -->
                     <div id="solicitacao-cliente-texto-${osId}"></div>
 
                     <!-- Ação para Concluir/Aprovar -->
                     ${(isCorrigir || isAlterado) ? `
                     <div style="display: flex; gap: 10px; flex-wrap: wrap; margin-top: 4px; justify-content: flex-end;">
                         <button class="btn btn-sm btn-teal" onclick="marcarEntregaDadosCorrigido('${osId}', '${osNum}')" style="font-weight: 700; padding: 8px 16px; font-size: 0.85rem; display: flex; align-items: center; gap: 6px; background: rgba(16,185,129,0.2); color: #10b981; border: 1px solid rgba(16,185,129,0.4);">
-                            ✅ Marcar Correção/Alteração como Concluída (Aprovado)
+                            ✅ Confirmar conferência dos dados
                         </button>
                     </div>
                     ` : ''}
