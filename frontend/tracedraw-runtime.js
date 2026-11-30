@@ -121,7 +121,7 @@
         ...(result.attachment_target?{attachment_target:result.attachment_target}:{}),
         pdf_font_mode:mode==='retry'?null:mode,pdf_font_signature:result.pdf_font_signature});
     }
-    if(action==='open'&&result.requires_selection===true) {
+    if((action==='open'||action==='open_cdr')&&result.requires_selection===true) {
       const origin=await chooseFile(result);
       if(!origin)throw Error('Abertura cancelada; arquivos preservados.');
       return request(action,{...data,origin,selection_token:result.selection_token});
