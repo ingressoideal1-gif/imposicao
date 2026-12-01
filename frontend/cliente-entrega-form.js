@@ -253,7 +253,7 @@ function enderecosCadastradosEntrega() {
     return Array.isArray(enderecos) ? enderecos : [];
 }
 
-function cartaoEnderecoEntrega(endereco, rotulo, indice) {
+function cartaoEnderecoEntrega(endereco, rotulo, botao) {
     const linha = [endereco.endereco, endereco.numero].filter(Boolean).join(', ');
     const cidade = [endereco.bairro, endereco.cidade, endereco.uf].filter(Boolean).join(' · ');
     const recebedor = String(endereco.recebedor || '').trim();
@@ -266,8 +266,7 @@ function cartaoEnderecoEntrega(endereco, rotulo, indice) {
         + (endereco.complemento ? '<span>' + escapeHtml(endereco.complemento) + '</span>' : '')
         + (cidade ? '<span>' + escapeHtml(cidade) + '</span>' : '')
         + '<span>CEP ' + escapeHtml(cepEmMascara(endereco.cep || '') || 'não informado') + '</span>'
-        + (indice === undefined ? '' : '<button type="button" class="portal-botao" onclick="selecionarEnderecoEntrega('
-            + indice + ')">Selecionar</button>')
+        + botao
         + '</div>';
 }
 
@@ -280,10 +279,14 @@ function modalEnderecosEntrega() {
     const rotuloAtual = 'Endereço atual do pedido';
     const enderecos = enderecosCadastradosEntrega();
     const atualNaLista = idAtual && enderecos.some(endereco => endereco.id === idAtual);
-    const cartaoAtual = atual && !atualNaLista ? cartaoEnderecoEntrega(atual, rotuloAtual) : '';
+    const botaoAtual = idAtual ? '<button type="button" class="portal-botao" '
+        + 'onclick="confirmarEnderecoAtualEntrega()">Confirmar este endereço</button>' : '';
+    const cartaoAtual = atual && !atualNaLista ? cartaoEnderecoEntrega(atual, rotuloAtual, botaoAtual) : '';
     const cartoes = enderecos.length ? enderecos.map((endereco, indice) => {
         const rotulo = idAtual && endereco.id === idAtual ? rotuloAtual : endereco.tipo_endereco || 'Endereço cadastrado';
-        return cartaoEnderecoEntrega(endereco, rotulo, indice);
+        const botao = '<button type="button" class="portal-botao" '
+            + 'onclick="selecionarEnderecoEntrega(' + indice + ')">Selecionar</button>';
+        return cartaoEnderecoEntrega(endereco, rotulo, botao);
     }).join('') : '<p class="portal-vazio">Não há outro endereço cadastrado para este cliente.</p>';
     return '<dialog id="portal-modal-enderecos" class="portal-modal-enderecos">'
         + '<div class="portal-modal-cabecalho"><div><span class="portal-entrega-legenda">Entrega</span><h2>Alterar Endereço</h2></div>'
@@ -386,6 +389,20 @@ async function selecionarEnderecoEntrega(indice) {
     r.documentoLiberado = true;
     r.origemCnpj = r.valores.cpf_recebedor.replace(/\D/g, '').length === 14;
     r.telaEnderecos = 'lista';
+    r.erro = '';
+    fecharEnderecosEntrega();
+    await decidirDados('entrega', true);
+}
+
+async function confirmarEnderecoAtualEntrega() {
+    const dados = window.portalDados || {};
+    if (dados.endereco?.do_cadastro !== false || !dados.endereco_entrega_id
+        || window.portalGravandoConfirmacao || clienteState.pedidoFinalizado) return;
+    const r = dadosDoFormularioEntrega();
+    r.operacao = null;
+    r.anterior = dados.endereco;
+    CAMPOS_ENTREGA.forEach(campo => { r.valores[campo] = String(r.anterior[campo] ?? ''); });
+    r.consultado = r.valores.cep.replace(/\D/g, '');
     r.erro = '';
     fecharEnderecosEntrega();
     await decidirDados('entrega', true);
@@ -533,6 +550,7 @@ window.abrirEnderecosEntrega = abrirEnderecosEntrega;
 window.fecharEnderecosEntrega = fecharEnderecosEntrega;
 window.liberarEdicaoEntrega = liberarEdicaoEntrega;
 window.selecionarEnderecoEntrega = selecionarEnderecoEntrega;
+window.confirmarEnderecoAtualEntrega = confirmarEnderecoAtualEntrega;
 window.informarOutroEnderecoEntrega = informarOutroEnderecoEntrega;
 window.voltarListaEnderecosEntrega = voltarListaEnderecosEntrega;
 window.usarNovoEnderecoEntrega = usarNovoEnderecoEntrega;
