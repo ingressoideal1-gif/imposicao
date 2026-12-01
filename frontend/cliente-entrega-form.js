@@ -253,29 +253,42 @@ function enderecosCadastradosEntrega() {
     return Array.isArray(enderecos) ? enderecos : [];
 }
 
+function cartaoEnderecoEntrega(endereco, rotulo, indice) {
+    const linha = [endereco.endereco, endereco.numero].filter(Boolean).join(', ');
+    const cidade = [endereco.bairro, endereco.cidade, endereco.uf].filter(Boolean).join(' · ');
+    const recebedor = String(endereco.recebedor || '').trim();
+    const documento = documentoEmMascara(endereco.cpf_recebedor || '');
+    return '<div class="portal-endereco-opcao">'
+        + '<span class="portal-endereco-tipo">' + escapeHtml(rotulo) + '</span>'
+        + '<strong>' + escapeHtml(recebedor || 'Recebedor não informado') + '</strong>'
+        + '<span>' + escapeHtml(documento || 'CPF ou CNPJ não informado') + '</span>'
+        + '<span class="portal-endereco-linha">' + escapeHtml(linha || 'Endereço sem logradouro') + '</span>'
+        + (endereco.complemento ? '<span>' + escapeHtml(endereco.complemento) + '</span>' : '')
+        + (cidade ? '<span>' + escapeHtml(cidade) + '</span>' : '')
+        + '<span>CEP ' + escapeHtml(cepEmMascara(endereco.cep || '') || 'não informado') + '</span>'
+        + (indice === undefined ? '' : '<button type="button" class="portal-botao" onclick="selecionarEnderecoEntrega('
+            + indice + ')">Selecionar</button>')
+        + '</div>';
+}
+
 function modalEnderecosEntrega() {
     const r = dadosDoFormularioEntrega();
     if (r.telaEnderecos === 'novo') return modalNovoEnderecoEntrega();
+    const dados = window.portalDados || {};
+    const atual = dados.endereco?.do_cadastro === false ? dados.endereco : null;
+    const idAtual = atual && dados.endereco_entrega_id;
+    const rotuloAtual = 'Endereço atual do pedido';
     const enderecos = enderecosCadastradosEntrega();
-    const cartoes = enderecos.length ? enderecos.map((e, indice) => {
-        const linha = [e.endereco, e.numero].filter(Boolean).join(', ');
-        const cidade = [e.bairro, e.cidade, e.uf].filter(Boolean).join(' · ');
-        const recebedor = String(e.recebedor || '').trim();
-        const documento = documentoEmMascara(e.cpf_recebedor || '');
-        return '<div class="portal-endereco-opcao">'
-            + '<span class="portal-endereco-tipo">' + escapeHtml(e.tipo_endereco || 'Endereço cadastrado') + '</span>'
-            + '<strong>' + escapeHtml(recebedor || 'Recebedor não informado') + '</strong>'
-            + '<span>' + escapeHtml(documento || 'CPF ou CNPJ não informado') + '</span>'
-            + '<span class="portal-endereco-linha">' + escapeHtml(linha || 'Endereço sem logradouro') + '</span>'
-            + (cidade ? '<span>' + escapeHtml(cidade) + '</span>' : '')
-            + '<span>CEP ' + escapeHtml(cepEmMascara(e.cep || '') || 'não informado') + '</span>'
-            + '<button type="button" class="portal-botao" onclick="selecionarEnderecoEntrega(' + indice + ')">Selecionar</button>'
-            + '</div>';
+    const atualNaLista = idAtual && enderecos.some(endereco => endereco.id === idAtual);
+    const cartaoAtual = atual && !atualNaLista ? cartaoEnderecoEntrega(atual, rotuloAtual) : '';
+    const cartoes = enderecos.length ? enderecos.map((endereco, indice) => {
+        const rotulo = idAtual && endereco.id === idAtual ? rotuloAtual : endereco.tipo_endereco || 'Endereço cadastrado';
+        return cartaoEnderecoEntrega(endereco, rotulo, indice);
     }).join('') : '<p class="portal-vazio">Não há outro endereço cadastrado para este cliente.</p>';
     return '<dialog id="portal-modal-enderecos" class="portal-modal-enderecos">'
         + '<div class="portal-modal-cabecalho"><div><span class="portal-entrega-legenda">Entrega</span><h2>Alterar Endereço</h2></div>'
         + '<button type="button" class="portal-modal-fechar" aria-label="Fechar" onclick="fecharEnderecosEntrega()">×</button></div>'
-        + '<div class="portal-lista-enderecos">' + cartoes + '</div>'
+        + '<div class="portal-lista-enderecos">' + cartaoAtual + cartoes + '</div>'
         + '<button type="button" class="portal-botao principal" onclick="informarOutroEnderecoEntrega()">Adicionar novo endereço</button>'
         + '</dialog>';
 }
