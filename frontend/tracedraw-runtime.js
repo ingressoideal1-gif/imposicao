@@ -90,7 +90,16 @@
     if(health.application!=='Ponte Imposition'||health.protocol!==1||health.direct_transport!==true)
       throw Error('Atualize a Ponte Imposition para a versão 1.3.0 ou superior.');
     if(data.gabarito&&!health.features?.includes('gabaritos'))throw Error('Atualize a Ponte Imposition para utilizar Gab.');
-    if(action==='attachment'&&!health.features?.includes('anexos-corel'))throw Error('Atualize a Ponte Imposition para a versão 1.10.0 ou superior para importar anexos.');
+    if(action==='attachment') {
+      if(data.editor==='tracedraw') {
+        if(!health.features?.includes('anexos-tracedraw'))
+          throw Error('Atualize a Ponte Imposition para importar anexos no TraceDraw.');
+        if(!health.editors?.includes('tracedraw'))
+          throw Error('TraceDraw indisponível. Confira a instalação do TraceDraw e reinicie a Ponte.');
+      } else if(!health.features?.includes('anexos-corel')) {
+        throw Error('Atualize a Ponte Imposition para a versão 1.10.0 ou superior para importar anexos.');
+      }
+    }
     if(!health.ready)throw Error(health.message||'A ponte precisa de atenção.');
     if(action==='prepare' && data.use_open_editor && !health.features?.includes('atualizar-tracedraw')) {
       if(health.editors?.includes('coreldraw') && !health.editors.includes('tracedraw')) data={...data,editor:'coreldraw'};
@@ -108,13 +117,13 @@
       headers:{'Content-Type':'application/json'},body:JSON.stringify({data,token:auth.session.access_token})});
     const result=await response.json();
     if(!response.ok)throw Error(result.message||'Operação não confirmada.');
-    if(action==='attachment'&&result.requires_attachment_page===true) {
+    if(action==='attachment'&&data.editor==='coreldraw'&&result.requires_attachment_page===true) {
       const page=await chooseAttachmentPage(result);
       if(!page)throw Error('Importação cancelada; documento preservado.');
       return request(action,{...data,attachment_page:page,attachment_signature:result.attachment_signature,
         attachment_target:result.attachment_target});
     }
-    if((action==='open'||action==='attachment')&&result.requires_font_selection===true) {
+    if((action==='open'||(action==='attachment'&&data.editor==='coreldraw'))&&result.requires_font_selection===true) {
       const mode=await choosePdfFonts(result);
       if(!mode)throw Error('Abertura cancelada; arquivos preservados.');
       return request(action,{...data,origin:result.origin||data.origin,
@@ -129,16 +138,18 @@
     return result;
   }
   let importingAttachment=false;
-  window.importarAnexoCorel=async function(data,button) {
+  async function importarAnexo(data,button,editor,nomeEditor) {
     if(importingAttachment){toast('Aguarde a importação do anexo em andamento.','info');return;}
     importingAttachment=true;
     const previous=button.textContent;button.disabled=true;button.textContent='Importando…';
     try {
-      const result=await request('attachment',{...data,editor:'coreldraw'});
-      toast(result.message||'Anexo inserido na página ativa do CorelDRAW.','success');
+      const result=await request('attachment',{...data,editor});
+      toast(result.message||`Anexo inserido na página ativa do ${nomeEditor}.`,'success');
     } catch(error) {toast(error.message||'Não foi possível importar o anexo.','error');}
     finally {importingAttachment=false;button.disabled=false;button.textContent=previous;}
-  };
+  }
+  window.importarAnexoCorel=(data,button)=>importarAnexo(data,button,'coreldraw','CorelDRAW');
+  window.importarAnexoTraceDraw=(data,button)=>importarAnexo(data,button,'tracedraw','TraceDraw');
   async function compose(binding,draft) {
     const original=state.osItens[binding.osId]?.[binding.index];
     if(!original||String(original.id)!==binding.model)throw Error('Modelo mudou de posiÃ§Ã£o. Reabra o pedido.');

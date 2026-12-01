@@ -42683,6 +42683,7 @@ async function loadAnexosPedido(osId, osNum) {
             const ext = (anx.nome.split('.').pop() || '').toLowerCase();
             const isImage = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg'].includes(ext);
             const isPdf = ['pdf'].includes(ext);
+            const canImportTraceDraw = anx.nome.includes('.') && ['png', 'jpg', 'jpeg', 'webp', 'tif', 'tiff'].includes(ext);
 
             let thumbHtml = '';
             if (isImage) {
@@ -42734,7 +42735,7 @@ async function loadAnexosPedido(osId, osNum) {
                             </div>
                         </div>
                     </div>
-                    <div style="display: flex; gap: 6px; flex-shrink: 0; align-items: center;">
+                    <div style="display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; align-items: center;">
                         ${isOculto ? `
                             <button onclick="toggleOcultarAnexos('${osId}', '${osNum}', ['${anx.id}'], false)" class="btn btn-sm" style="padding: 4px 8px; font-size: 0.75rem; background: rgba(139,92,246,0.15); color: #8b5cf6; border: 1px solid rgba(139,92,246,0.3); border-radius: 6px;" title="Reexibir / Desocultar anexo">
                                 👁️ Reexibir
@@ -42745,10 +42746,11 @@ async function loadAnexosPedido(osId, osNum) {
                             </button>
                         `}
                         <button type="button" data-corel-anexo="${anexoIndex}" class="btn btn-sm" style="padding: 4px 8px; font-size: 0.75rem;" title="Inserir na página ativa do CorelDRAW">Corel</button>
+                        ${canImportTraceDraw ? `<button type="button" data-tracedraw-anexo="${anexoIndex}" class="btn btn-sm" style="padding: 4px 8px; font-size: 0.75rem;" title="Inserir na página ativa do TraceDraw">TraceDraw</button>` : ''}
                         <button onclick="openAnexoLightbox('${anx.url}', '${anx.nome}')" class="btn btn-sm" style="padding: 4px 8px; font-size: 0.75rem; background: rgba(255,255,255,0.05); color: var(--text); border: 1px solid var(--border); border-radius: 6px;" title="Visualizar Preview">
                             👁️ Preview
                         </button>
-                        <a href="${anx.url}" target="_blank" download="${anx.nome}" rel="noopener" class="btn btn-sm" style="padding: 4px 10px; font-size: 0.75rem; font-weight: 700; background: rgba(59,130,246,0.15); color: #3b82f6; border: 1px solid rgba(59,130,246,0.3); border-radius: 6px; text-decoration: none; display: inline-flex; align-items: center; gap: 4px;">
+                        <a href="${anx.url}" target="_blank" download="${anx.nome}" rel="noopener" ${isPdf ? 'title="Baixe o PDF e use Arquivo > Importar no TraceDraw."' : ''} class="btn btn-sm" style="padding: 4px 10px; font-size: 0.75rem; font-weight: 700; background: rgba(59,130,246,0.15); color: #3b82f6; border: 1px solid rgba(59,130,246,0.3); border-radius: 6px; text-decoration: none; display: inline-flex; align-items: center; gap: 4px;">
                             📥 Download
                         </a>
                     </div>
@@ -42757,16 +42759,21 @@ async function loadAnexosPedido(osId, osNum) {
         }).join('');
 
         container.innerHTML = selectAllBar + itemsHtml;
-        container.querySelectorAll('[data-corel-anexo]').forEach(button => {
-            const anexo = visibleList[Number(button.dataset.corelAnexo)];
-            button.addEventListener('click', () => {
-                if (typeof window.importarAnexoCorel !== 'function') {
-                    toast('Recarregue o Imposition para usar o botão Corel.', 'warning');
-                    return;
-                }
-                window.importarAnexoCorel({ order: numInt, attachment_url: anexo.url }, button);
-            });
-        });
+        for (const [atributo, rotulo, metodo] of [
+            ['data-corel-anexo', 'Corel', 'importarAnexoCorel'],
+            ['data-tracedraw-anexo', 'TraceDraw', 'importarAnexoTraceDraw'],
+        ]) {
+            for (const button of container.querySelectorAll(`[${atributo}]`)) {
+                const anexo = visibleList[Number(button.getAttribute(atributo))];
+                button.addEventListener('click', () => {
+                    if (typeof window[metodo] !== 'function') {
+                        toast(`Recarregue o Imposition para usar o botão ${rotulo}.`, 'warning');
+                        return;
+                    }
+                    window[metodo]({ order: numInt, attachment_url: anexo.url }, button);
+                });
+            }
+        }
         updateAnexoSelectionCount(osId, osNum);
 
     } catch (e) {
