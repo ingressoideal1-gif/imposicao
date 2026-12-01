@@ -192,6 +192,21 @@ async function main() {
     assert.equal(c.portalDados.enderecos_entrega.length, 2);
     assert.equal(c.dadosDoFormularioEntrega().anterior.complemento, null);
 
+    ({ c, chamadas, requisicoes } = ambiente());
+    const enderecoDoPedido = { ...endereco, endereco: 'Rua escolhida no ERP', do_cadastro: false };
+    c.portalDados.endereco_entrega_id = null;
+    c.portalDados.endereco = enderecoDoPedido;
+    c.portalDados.enderecos_entrega = [{ ...endereco, id: idSelecionado, tipo_endereco: 'PRINCIPAL' }];
+    const modalComEnderecoDoPedido = c.modalEnderecosEntrega();
+    assert.match(modalComEnderecoDoPedido, /Endereço atual do pedido[\s\S]*Rua escolhida no ERP/);
+    assert.match(modalComEnderecoDoPedido, /Praça de teste[\s\S]*selecionarEnderecoEntrega\(0\)/);
+    assert.equal(modalComEnderecoDoPedido.match(/selecionarEnderecoEntrega\(/g)?.length, 1,
+        'somente a alternativa cadastrada pode ser selecionada');
+    assert.deepEqual(chamadas, [], 'abrir a lista não grava dados de entrega');
+    await c.selecionarEnderecoEntrega(0);
+    assert.equal(requisicoes[0].p_endereco_id, idSelecionado);
+    assert.deepEqual(requisicoes[0].p_anterior, enderecoDoPedido);
+
     ({ c, chamadas } = ambiente());
     c.portalDados.endereco_entrega_id = idAtual;
     c.portalDados.endereco = { ...endereco, do_cadastro: false };
@@ -207,6 +222,12 @@ async function main() {
     const enderecoAnterior = { ...endereco, id: idAtual };
     const enderecoNovo = { ...outroRecebedor, id: idSelecionado };
     c.portalDados.enderecos_entrega = [enderecoAnterior, enderecoNovo];
+    const modalComEnderecoNaLista = c.modalEnderecosEntrega();
+    assert.match(modalComEnderecoNaLista, /Endereço atual do pedido[\s\S]*Pessoa Teste/);
+    assert.equal(modalComEnderecoNaLista.match(/Pessoa Teste/g)?.length, 1,
+        'o endereço atual com UUID cadastrado aparece uma única vez');
+    assert.deepEqual(modalComEnderecoNaLista.match(/selecionarEnderecoEntrega\(\d+\)/g),
+        ['selecionarEnderecoEntrega(0)', 'selecionarEnderecoEntrega(1)']);
     c.supabaseClient.rpc = async (nome, args) => ({ data: reciboEndereco(args, [enderecoNovo]) });
     await c.selecionarEnderecoEntrega(1);
     assert.deepEqual(c.portalDados.enderecos_entrega, [enderecoNovo], 'a lista do recibo remove opções que deixaram de ser elegíveis');
