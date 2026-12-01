@@ -6,6 +6,7 @@ const { PGlite } = require(process.env.PGLITE_MODULE || '@electric-sql/pglite');
 
 const sql = nome => fs.readFileSync(path.join(__dirname, '..', 'sql', nome), 'utf8');
 const migracao = 'revisao_vibe/20261125_portal_selecionar_endereco';
+const confirmacaoVinculada = 'revisao_vibe/20261201_portal_confirmar_endereco_vinculado';
 const principal = '00000000-0000-0000-0000-000000000001';
 const alternativo = '00000000-0000-0000-0000-000000000002';
 const exclusivo = '00000000-0000-0000-0000-000000000003';
@@ -74,7 +75,8 @@ const schema = `
 
     INSERT INTO propostas (id_int,id_cliente,id_faturado,id_endereco_ent) VALUES
         (101,1,2,NULL),(202,1,2,NULL),(303,1,2,'${principal}'),(404,1,2,NULL),
-        (505,1,2,'${exclusivo}'),(606,1,2,'${principal}');
+        (505,1,2,'${exclusivo}'),(606,1,2,'${principal}'),
+        (707,1,2,'${faturamento}'),(808,1,2,'${faturamento}');
     UPDATE propostas SET frete_escolhido = 'RETIRADA' WHERE id_int = 404;
     INSERT INTO pedidos_links_cliente (numero_pedido,token,ativo,id_int)
         SELECT id_int::text, 'teste-' || id_int, true, id_int FROM propostas;
@@ -115,6 +117,10 @@ async function main() {
     try {
         await instalarBase(db);
         const valor = async (consulta, params) => (await db.query(consulta, params)).rows[0].valor;
+        const hashDaDefinicao = assinatura => valor(
+            'SELECT md5(pg_get_functiondef($1::regprocedure)) AS valor', [assinatura]
+        );
+        const hashDaLeitura = () => hashDaDefinicao('link_cliente_pedido(text,text)');
         const contar = () => valor('SELECT count(*)::int AS valor FROM enderecos');
         const enderecosExistentes = () => valor('SELECT jsonb_agg(to_jsonb(e) ORDER BY e.id) AS valor FROM enderecos e');
         const vinculo = pedido => valor('SELECT id_endereco_ent AS valor FROM propostas WHERE id_int = $1', [pedido]);
@@ -136,7 +142,7 @@ async function main() {
         );
 
         const antes = await ler(101);
-        const definicaoLeitura = await valor("SELECT pg_get_functiondef('link_cliente_pedido(text,text)'::regprocedure) AS valor");
+        const hashLeituraOriginal = await hashDaLeitura();
         const cadastroOriginal = await enderecosExistentes();
         assert.equal(await contar(), 4);
         await db.exec(sql(migracao + '.up.sql'));
@@ -147,7 +153,7 @@ async function main() {
         }
         assert.deepEqual(await enderecosExistentes(), cadastroOriginal);
         await db.exec(sql(migracao + '.down.sql'));
-        assert.equal(await valor("SELECT pg_get_functiondef('link_cliente_pedido(text,text)'::regprocedure) AS valor"), definicaoLeitura);
+        assert.equal(await hashDaLeitura(), hashLeituraOriginal);
         assert.equal((await gravacaoLegada('anon', 505, snapshot(enderecoLegado), enderecoLegado)).ok, true);
         await db.exec(sql(migracao + '.up.sql'));
 
@@ -212,6 +218,71 @@ async function main() {
         assert.equal(repeticao.endereco_id, criacao.endereco_id);
         assert.equal(await contar(), 5);
 
+        const cadastroAntesDaConfirmacao = await enderecosExistentes();
+        const hashesAtivos = () => Promise.all([
+            hashDaLeitura(), hashDaDefinicao('link_cliente_definir_endereco_entrega(text,text,text,uuid,jsonb,jsonb)')
+        ]);
+        const hashesAnteriores = await hashesAtivos();
+        const pedidoComEnderecoFiscal = await ler(707);
+        assert.equal(pedidoComEnderecoFiscal.endereco_entrega_id, null);
+        assert.equal(pedidoComEnderecoFiscal.endereco.do_cadastro, false);
+        assert.deepEqual(snapshot(pedidoComEnderecoFiscal.endereco), snapshot(enderecoFiscal));
+        await assert.rejects(definir(707, 'confirmar', faturamento, snapshot(enderecoFiscal),
+            pedidoComEnderecoFiscal.endereco), /mudou/);
+
+        await db.exec(sql(confirmacaoVinculada + '.up.sql'));
+        await db.exec(`
+            CREATE TEMP TABLE gravacoes_de_entrega (acao text);
+            CREATE FUNCTION registrar_gravacao_de_entrega() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                INSERT INTO pg_temp.gravacoes_de_entrega VALUES (TG_OP || ' ' || TG_TABLE_NAME);
+                RETURN NULL;
+            END $$;
+            CREATE TRIGGER auditar_proposta AFTER INSERT OR UPDATE OR DELETE ON propostas
+                FOR EACH STATEMENT EXECUTE FUNCTION registrar_gravacao_de_entrega();
+            CREATE TRIGGER auditar_endereco AFTER INSERT OR UPDATE OR DELETE ON enderecos
+                FOR EACH STATEMENT EXECUTE FUNCTION registrar_gravacao_de_entrega();
+            CREATE TRIGGER auditar_arte AFTER INSERT OR UPDATE OR DELETE ON pedidos_artes
+                FOR EACH STATEMENT EXECUTE FUNCTION registrar_gravacao_de_entrega();
+        `);
+        const gravacoesDeEntrega = () => valor("SELECT COALESCE(jsonb_agg(acao), '[]') AS valor FROM pg_temp.gravacoes_de_entrega");
+        const portalComEnderecoVinculado = await ler(707);
+        const enderecoVinculado = portalComEnderecoVinculado.endereco;
+        const dadosDoEnderecoVinculado = snapshot(enderecoVinculado);
+        assert.equal(portalComEnderecoVinculado.endereco_entrega_id, faturamento);
+        assert.deepEqual(enderecoVinculado, pedidoComEnderecoFiscal.endereco);
+        assert.deepEqual(portalComEnderecoVinculado.enderecos_entrega, pedidoComEnderecoFiscal.enderecos_entrega);
+        await assert.rejects(definir(707, 'confirmar', faturamento, dadosDoEnderecoVinculado, enderecoVinculado, 'teste-808'),
+            { code: 'P0002' });
+        await assert.rejects(definir(606, 'confirmar', faturamento, dadosDoEnderecoVinculado, enderecoVinculado), /mudou/);
+        await assert.rejects(definir(707, 'confirmar', faturamento, { ...dadosDoEnderecoVinculado, numero: '99' }, enderecoVinculado), /mudou/);
+        await assert.rejects(definir(707, 'confirmar', faturamento, dadosDoEnderecoVinculado, { ...enderecoVinculado, numero: '99' }), /mudou/);
+        await assert.rejects(definir(707, 'selecionar', faturamento, dadosDoEnderecoVinculado, enderecoVinculado), /indisponível/);
+        const confirmarVinculado = () => definir(707, 'confirmar', faturamento, dadosDoEnderecoVinculado, enderecoVinculado);
+        const reciboVinculado = await confirmarVinculado();
+        assert.deepEqual(reciboVinculado, { ok: true, numero: '707', endereco: enderecoVinculado,
+            endereco_id: faturamento, enderecos_entrega: portalComEnderecoVinculado.enderecos_entrega });
+        assert.deepEqual(await confirmarVinculado(), reciboVinculado);
+        assert.equal(await vinculo(707), faturamento);
+        assert.deepEqual(await gravacoesDeEntrega(), [], 'confirmar e repetir o endereço vinculado são operações sem escrita');
+
+        const trocaDeEnderecoVinculado = await definir(707, 'selecionar', alternativo, snapshot(opcao), enderecoVinculado);
+        assert.equal(trocaDeEnderecoVinculado.endereco_id, alternativo);
+        assert.equal(await vinculo(707), alternativo);
+        await assert.rejects(confirmarVinculado(), /mudou/);
+        assert.deepEqual(await gravacoesDeEntrega(), ['UPDATE propostas']);
+        assert.deepEqual(await enderecosExistentes(), cadastroAntesDaConfirmacao);
+
+        await db.exec(sql(confirmacaoVinculada + '.down.sql'));
+        assert.deepEqual(await hashesAtivos(), hashesAnteriores);
+        assert.equal((await ler(808)).endereco_entrega_id, null);
+        assert.equal(await vinculo(707), alternativo);
+        assert.equal(await vinculo(808), faturamento);
+        assert.deepEqual(await gravacoesDeEntrega(), ['UPDATE propostas']);
+        assert.deepEqual(await enderecosExistentes(), cadastroAntesDaConfirmacao);
+        await assert.rejects(gravacaoLegada('anon', 808, dadosDoEnderecoVinculado, enderecoVinculado), { code: '42501' });
+        await assert.rejects(gravacaoLegada('authenticated', 808, dadosDoEnderecoVinculado, enderecoVinculado), { code: '42501' });
+
         const pedidoConflito = await ler(606);
         await db.exec(`
             CREATE FUNCTION alterar_total() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -226,13 +297,13 @@ async function main() {
         assert.equal(await contar(), 5);
 
         await db.exec(sql(migracao + '.down.sql'));
-        assert.equal(await valor("SELECT pg_get_functiondef('link_cliente_pedido(text,text)'::regprocedure) AS valor"), definicaoLeitura);
+        assert.equal(await hashDaLeitura(), hashLeituraOriginal);
         assert.equal(await valor("SELECT has_function_privilege('anon','link_cliente_salvar_entrega(text,text,jsonb,jsonb)','EXECUTE') AS valor"), true);
         assert.equal(await valor("SELECT has_function_privilege('authenticated','link_cliente_salvar_entrega(text,text,jsonb,jsonb)','EXECUTE') AS valor"), true);
         assert.equal(await vinculo(101), alternativo);
         assert.equal(await vinculo(303), criacao.endereco_id);
         assert.equal(await contar(), 5);
-        console.log('OK: seleção e confirmação sem cópia, criação explícita, isolamento, dados desatualizados, ativação e reversão em PostgreSQL.');
+        console.log('OK: confirmação de endereço vinculado sem escrita, seleção, criação, isolamento e reversão em PostgreSQL.');
     } finally {
         await db.close();
     }

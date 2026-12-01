@@ -160,7 +160,51 @@ const raiz = path.resolve(__dirname, '..');
         assert.equal(await page.$('#entrega-recebedor'), null);
         const novosEnderecos = await page.evaluate(() => gravacoesDeEndereco.slice(2));
         assert.deepEqual(novosEnderecos.map(g => [g.p_acao, g.p_endereco_id]), [['criar', null], ['criar', null]]);
+
+        const idEnderecoErp = '00000000-0000-0000-0000-000000000099';
+        const idAlternativa = await page.evaluate(() => {
+            const alternativa = portalDados.enderecos_entrega.find(e => e.tipo_endereco === 'PRINCIPAL');
+            portalDados.endereco = { ...portalDados.endereco, endereco: 'Rua escolhida no ERP', cidade: 'Campinas' };
+            portalDados.endereco_entrega_id = null;
+            portalDados.enderecos_entrega = [alternativa];
+            portalDados.pagamentos = [{ status: 'PAID' }];
+            window.avisosDeMudanca = [];
+            window.confirm = mensagem => { avisosDeMudanca.push(mensagem); return true; };
+            gravacoesDeEndereco.length = 0;
+            portalConfirmacoes.entrega = null;
+            rascunhoEntrega = null;
+            redesenharSecao('entrega');
+            return alternativa.id;
+        });
+        const botaoEnderecoErp = '[onclick="confirmarEnderecoAtualEntrega()"]';
+        await page.click('[onclick="abrirEnderecosEntrega()"]');
+        assert.ok((await page.$eval('#portal-modal-enderecos', e => e.textContent)).includes('Rua escolhida no ERP'));
+        assert.equal(await page.$(botaoEnderecoErp), null, 'endereço sem UUID só aparece para consulta');
+        await page.click('[onclick="fecharEnderecosEntrega()"]');
+        await page.evaluate(id => {
+            portalDados.endereco_entrega_id = id;
+            redesenharSecao('entrega');
+        }, idEnderecoErp);
+        await page.click('[onclick="abrirEnderecosEntrega()"]');
+        assert.equal(await page.$eval(botaoEnderecoErp, e => e.textContent.trim()), 'Confirmar este endereço');
+        await page.click(botaoEnderecoErp);
+        await page.waitForFunction(() => portalConfirmacoes.entrega === true);
+        const confirmacaoErp = await page.evaluate(() => ({ gravacoes: gravacoesDeEndereco, avisos: avisosDeMudanca,
+            atual: portalDados.endereco.endereco, alternativas: portalDados.enderecos_entrega.map(e => e.id) }));
+        assert.deepEqual(confirmacaoErp.gravacoes.map(g => [g.p_acao, g.p_endereco_id]), [['confirmar', idEnderecoErp]]);
+        assert.deepEqual(confirmacaoErp.avisos, [], 'confirmar o endereço atual preserva o destino com cobrança paga');
+        assert.equal(confirmacaoErp.atual, 'Rua escolhida no ERP');
+        assert.deepEqual(confirmacaoErp.alternativas, [idAlternativa]);
+
+        await page.click('[onclick="abrirEnderecosEntrega()"]');
+        await page.click('[onclick="selecionarEnderecoEntrega(0)"]');
+        await page.waitForFunction(id => portalDados.endereco_entrega_id === id && portalConfirmacoes.entrega === true,
+            {}, idAlternativa);
+        const trocaErp = await page.evaluate(() => ({ gravacoes: gravacoesDeEndereco, avisos: avisosDeMudanca }));
+        assert.deepEqual(trocaErp.gravacoes.map(g => [g.p_acao, g.p_endereco_id]),
+            [['confirmar', idEnderecoErp], ['selecionar', idAlternativa]]);
+        assert.equal(trocaErp.avisos.length, 1, 'trocar para outra cidade com cobrança paga conserva o aviso');
         assert.deepEqual(erros, []);
-        console.log('OK: navegador móvel — confirmar e selecionar por ID, criar pelo formulário e avançar.');
+        console.log('OK: navegador móvel — confirmar o endereço do ERP, selecionar por ID, criar pelo formulário e avançar.');
     } finally { await browser.close(); }
 })().catch(e => { console.error(e); process.exitCode = 1; });
