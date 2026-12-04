@@ -21,6 +21,7 @@
     const editor = entry.manifesto?.editor === 'coreldraw' ? 'CorelDRAW' : 'TraceDraw';
     let backup = 'backup confirmado';
     if (entry.backup_failed) backup = 'falha no backup do Drive';
+    else if (entry.backup_awaiting_station) backup = 'backup no Drive aguardando envio da estação';
     else if (entry.backup_pending ?? Boolean(entry.manifesto?.backup_job_id)) backup = 'backup no Drive pendente';
     return `Arte gerada pelo ${editor} · revisão ${entry.art_revision} · ${backup}`;
   }
@@ -28,8 +29,8 @@
     if (!entry) return;
     const job = entry.manifesto?.backup_job_id;
     if (job && job === binding.entry?.manifesto?.backup_job_id) {
-      const {backup_pending, backup_failed, backup_waiting} = binding.entry;
-      binding.entry = {backup_pending, backup_failed, backup_waiting, ...entry};
+      const {backup_pending, backup_failed, backup_waiting, backup_awaiting_station} = binding.entry;
+      binding.entry = {backup_pending, backup_failed, backup_waiting, backup_awaiting_station, ...entry};
     } else {
       binding.entry = entry;
     }
