@@ -21,6 +21,24 @@
 
     var META_PADRAO = { cx: 0.5, cy: 0.5, zoom: 1, rot: 0 };
 
+    function codificarFotoCanvas(canvas) {
+        var ctx = canvas.getContext('2d');
+        var pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+        var tipo = 'image/jpeg';
+        for (var i = 3; i < pixels.length; i += 4) {
+            if (pixels[i] < 255) {
+                tipo = 'image/png';
+                break;
+            }
+        }
+        return new Promise(function (resolve, reject) {
+            canvas.toBlob(function (blob) {
+                if (blob) resolve(blob);
+                else reject(new Error('o navegador não recodificou a imagem'));
+            }, tipo, 0.9);
+        });
+    }
+
     /**
      * A célula aponta para uma foto, ou só tem um nome escrito nela?
      *
@@ -734,6 +752,7 @@
 
     var api = {
         META_PADRAO: META_PADRAO,
+        codificarFotoCanvas: codificarFotoCanvas,
         origemDeFoto: origemDeFoto,
         fotoDaLinha: fotoDaLinha,
         encaixeFoto: encaixeFoto,

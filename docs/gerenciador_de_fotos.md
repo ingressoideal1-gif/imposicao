@@ -142,7 +142,15 @@ editor trabalha sobre uma cópia do `__fotos`, não sobre o objeto do banco vivo
 
 Solte a pasta (ou escolha os arquivos). Para cada um, **no navegador, antes de
 subir**: rotação pelo EXIF, sRGB, redimensionamento para 300 dpi da janela com
-30 % de folga para o zoom, JPEG de qualidade 0,9 e hash SHA-256.
+30 % de folga para o zoom e hash SHA-256. Imagens opacas são codificadas em
+JPEG de qualidade 0,9. Se o resultado tem transparência, a importação, a
+reamostragem e o editor usam PNG para preservá-la. A folha de contato mostra
+essas áreas sobre um fundo quadriculado. Um JPEG já vinculado precisa ser
+substituído pelo original para recuperar a transparência.
+
+No PDF, a janela de cantos retos preserva a transparência da foto. Nas
+janelas arredondadas ou circulares, o motor ainda preenche de branco as
+áreas transparentes dentro do recorte.
 
 > A redução não é otimização, é requisito. Uma foto de celular tem 4 MB; 500
 > delas seriam 2 GB subindo e descendo. Reduzida, cada uma fica em ~150 KB. Sem
