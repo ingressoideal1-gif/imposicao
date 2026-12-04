@@ -16,8 +16,24 @@
     if (pending) pasted.add(key); else pasted.delete(key);
     try { if (pending) localStorage.setItem(key, '1'); else localStorage.removeItem(key); } catch (_) {}
   }
-  const label = entry => entry?.art_origin === 'tracedraw' && Number.isInteger(entry.art_revision)
-    ? `Arte gerada pelo ${entry.manifesto?.editor==='coreldraw'?'CorelDRAW':'TraceDraw'} · revisão ${entry.art_revision} · ${(entry.backup_pending??Boolean(entry.manifesto?.backup_job_id))?'backup no Drive pendente':'backup confirmado'}` : '';
+  function label(entry) {
+    if (entry?.art_origin !== 'tracedraw' || !Number.isInteger(entry.art_revision)) return '';
+    const editor = entry.manifesto?.editor === 'coreldraw' ? 'CorelDRAW' : 'TraceDraw';
+    let backup = 'backup confirmado';
+    if (entry.backup_failed) backup = 'falha no backup do Drive';
+    else if (entry.backup_pending ?? Boolean(entry.manifesto?.backup_job_id)) backup = 'backup no Drive pendente';
+    return `Arte gerada pelo ${editor} · revisão ${entry.art_revision} · ${backup}`;
+  }
+  function setPonteState(binding, entry) {
+    if (!entry) return;
+    const job = entry.manifesto?.backup_job_id;
+    if (job && job === binding.entry?.manifesto?.backup_job_id) {
+      const {backup_pending, backup_failed, backup_waiting} = binding.entry;
+      binding.entry = {backup_pending, backup_failed, backup_waiting, ...entry};
+    } else {
+      binding.entry = entry;
+    }
+  }
   function configure(value) {
     if (adapter || !['request', 'compose', 'reload', 'canEdit'].every(k => typeof value?.[k] === 'function')) {
       throw Error('Adaptador de produção inválido.');
@@ -68,7 +84,7 @@
         const preparedAt=Date.now();
         if(!Array.isArray(draft.drafts))throw Error('A ponte está executando a versão antiga, que atualiza apenas um modelo. Reinicie a ponte antes de publicar o documento.');
         if (draft.unchanged === true) {
-          if(draft.state)binding.entry=draft.state;
+          setPonteState(binding,draft.state);
           binding.feedback.textContent='Todas as páginas do documento já estão atualizadas.';
           return;
         }
@@ -115,7 +131,7 @@
               collectTimes(receipt.performance);
               if(receipt.confirmed!==true||Number(receipt.modelo)!==Number(part.model)||Number(receipt.pedido)!==identity.order)
                 throw Error('Persistência não confirmada.');
-              completed.push(Number(part.model));member.entry=receipt.state||member.entry;
+              completed.push(Number(part.model));setPonteState(member,receipt.state);
               member.feedback.textContent=receipt.message||'PDF e amostra atualizados.';
             }
             }
@@ -148,7 +164,7 @@
         for (const member of mounted.values())
           if (member.order === binding.order && opened.has(member.model)) markPaste(member, false);
       }
-      binding.entry = result.state || binding.entry;
+      setPonteState(binding,result.state);
       binding.feedback.textContent = result.message || 'Concluído.';
     } catch (error) {
       binding.feedback.textContent = error.message || 'Operação não concluída; confira a revisão vigente.';
@@ -197,7 +213,7 @@
       controls.append(gabLabel,open,trace,update,badge,feedback);toolbar.append(controls);mounted.set(host,binding);
       if (typeof adapter.status==='function') {
         const poll=()=>adapter.status(binding).then(entry=>{binding.entry=entry;refresh();
-          if(entry.backup_pending&&host.isConnected)setTimeout(poll,5000);
+          if((entry.backup_waiting ?? entry.backup_pending)&&host.isConnected)setTimeout(poll,5000);
         }).catch(()=>{if(host.isConnected)setTimeout(poll,10000);});
         poll();
       }
