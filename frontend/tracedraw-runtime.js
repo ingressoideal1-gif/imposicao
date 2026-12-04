@@ -240,7 +240,7 @@
         const backup=await supabaseClient.rpc('imposition_tracedraw_backup_estado',{p_pedido:Number(binding.order),p_modelo:Number(binding.model)});
         if(backup.error) return {...data,backup_pending:true};
         return {...data,backup_pending:backup.data.pending,backup_failed:backup.data.failed,
-          backup_waiting:backup.data.waiting};
+          backup_waiting:backup.data.waiting,backup_awaiting_station:backup.data.awaiting_station};
       }
       return {...data,backup_pending:false};
     },
