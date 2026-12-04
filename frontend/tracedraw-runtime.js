@@ -239,7 +239,8 @@
       if(data?.manifesto?.backup_job_id) {
         const backup=await supabaseClient.rpc('imposition_tracedraw_backup_estado',{p_pedido:Number(binding.order),p_modelo:Number(binding.model)});
         if(backup.error) return {...data,backup_pending:true};
-        return {...data,backup_pending:backup.data.pending};
+        return {...data,backup_pending:backup.data.pending,backup_failed:backup.data.failed,
+          backup_waiting:backup.data.waiting};
       }
       return {...data,backup_pending:false};
     },
