@@ -32,7 +32,6 @@
     var DPI_TETO = 350;      // acima disto depois de enquadrada, é excesso...
     var DPI_QUEIMA = 300;    // ...e o Gravar reamostra para cá: arquivo menor, RIP mais rápido
     var POR_PAGINA = 48;     // cartões por página da folha de contato
-    var QUALIDADE = 0.9;
 
     var cfg = null;          // configuração da sessão aberta
     var fotos = [];          // { nome, blob, url, hash, w, h, dpi, noBanco }
@@ -154,10 +153,7 @@
         var rosto = await acharRosto(bmp);
         if (bmp.close) bmp.close();
 
-        var blob = await new Promise(function (res) {
-            cv.toBlob(function (b) { res(b); }, 'image/jpeg', QUALIDADE);
-        });
-        if (!blob) throw new Error('o navegador não conseguiu recodificar a imagem');
+        var blob = await window.codificarFotoCanvas(cv);
 
         var hash = await hashDoBlob(blob);
         var dpi = window.dpiNaJanela(lw, lh, janela.w_mm, janela.h_mm, janela.fit, 1);
@@ -213,10 +209,7 @@
         ctx.drawImage(bmp, 0, 0, lw, lh);
         if (bmp.close) bmp.close();
 
-        var blob = await new Promise(function (res) {
-            cv.toBlob(function (b) { res(b); }, 'image/jpeg', QUALIDADE);
-        });
-        if (!blob) throw new Error('o navegador não recodificou a imagem');
+        var blob = await window.codificarFotoCanvas(cv);
 
         substituirArquivoDaFoto(f, blob, lw, lh, await hashDoBlob(blob));
     }
@@ -281,7 +274,8 @@
 .gf-grade{display:grid;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:12px}
 .gf-card{background:#0f172a;border:1px solid #1e293b;border-radius:8px;padding:8px;text-align:center}
 .gf-card.foco{border-color:#3b82f6;box-shadow:0 0 0 2px rgba(59,130,246,.35)}
-.gf-card canvas{width:100%;height:auto;border-radius:4px;background:#020617;cursor:grab;display:block}
+.gf-card canvas{width:100%;height:auto;border-radius:4px;cursor:grab;display:block;
+  background:repeating-conic-gradient(#1e293b 0 25%,#0f172a 0 50%) 0 0/16px 16px}
 .gf-card .rot{font-size:11px;margin-top:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .gf-card .dpi{font-size:10px;color:#64748b}
 .gf-card .dpi.ruim{color:#f87171;font-weight:600}
@@ -890,8 +884,6 @@
         var ctx = cv.getContext('2d');
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         ctx.clearRect(0, 0, larg, alt);
-        ctx.fillStyle = '#020617';
-        ctx.fillRect(0, 0, larg, alt);
 
         var img = window.fotoImagem(f.url, window.repintor('gf-cartao-' + idx, function () { pintarCartao(idx); }));
         if (!img) return;

@@ -28,14 +28,12 @@
         janela: { w_mm, h_mm, fit },  // para o dpi contar a verdade
         zoom,                         // zoom do enquadramento atual
         obterBitmap: () => Promise<ImageBitmap|Image>,
-        aoAplicar: (blob, w, h) => …  // jpeg final
+        aoAplicar: (blob, w, h) => …  // JPEG ou PNG conforme a transparência
      })
    =========================================================================== */
 
 (function () {
     'use strict';
-
-    var QUALIDADE = 0.9;
 
     var cfg = null;
     var base = null;         // canvas com as edições já aplicadas (sem b/c/s)
@@ -718,10 +716,7 @@
         var btn = el('ef-aplicar');
         if (btn) { btn.disabled = true; btn.textContent = 'Aplicando…'; }
         try {
-            var blob = await new Promise(function (res) {
-                base.toBlob(function (b) { res(b); }, 'image/jpeg', QUALIDADE);
-            });
-            if (!blob) throw new Error('o navegador não recodificou a imagem');
+            var blob = await window.codificarFotoCanvas(base);
             var w = base.width, h = base.height;
             var cb = cfg.aoAplicar;
             fechar();

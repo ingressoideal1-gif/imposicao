@@ -403,6 +403,27 @@ assincronos.push(comImagemQueCarrega(function () {
     ok(dpiBoa >= 200 && dpiBoa <= 350, 'foto no corredor bom fica como esta', dpiBoa);
 })();
 
+assincronos.push(Promise.resolve().then(async function codificacaoDeFotos() {
+    for (const caso of [
+        { alfa: 255, tipo: 'image/jpeg', rotulo: 'opaca' },
+        { alfa: 0, tipo: 'image/png', rotulo: 'transparente' },
+        { alfa: 128, tipo: 'image/png', rotulo: 'semitransparente' }
+    ]) {
+        const canvas = {
+            width: 2,
+            height: 1,
+            getContext: () => ({
+                getImageData: () => ({
+                    data: new Uint8ClampedArray([255, 0, 0, 255, 0, 0, 0, caso.alfa])
+                })
+            }),
+            toBlob: (callback, tipo) => callback({ type: tipo })
+        };
+        const blob = await lib.codificarFotoCanvas(canvas);
+        ok(blob.type === caso.tipo, 'codifica foto ' + caso.rotulo + ' no formato certo', blob);
+    }
+}));
+
 Promise.all(assincronos).then(function () {
     console.log((total - falhas) + '/' + total + ' casos passaram');
     process.exit(falhas ? 1 : 0);

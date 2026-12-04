@@ -17358,6 +17358,12 @@ window.abrirEditorCsvDaNumeracao = function() {
 
 
 
+function subirFotoVariavel(blob, hash, pasta) {
+    const extensao = blob.type === 'image/png' ? '.png' : '.jpg';
+    const nome = hash + extensao;
+    return uploadToStorage(blob, nome, 'fotos', { objectPath: `fotos/${pasta}/${nome}` });
+}
+
 /**
  * Abre o Gerenciador de Fotos para um elemento FOTO da numeração aberta.
  *
@@ -17425,9 +17431,7 @@ window.abrirFotosDoElemento = function (elId) {
         // O bucket 'artes' é o mesmo que já recebe as artes do editor; as fotos
         // ficam sob o prefixo fotos/<numeração>/, com o hash no nome. Foto
         // idêntica reenviada sobrescreve a si mesma em vez de duplicar.
-        subirFoto: (blob, hash) => uploadToStorage(blob, hash + '.jpg', 'fotos', {
-            objectPath: `fotos/${numId}/${hash}.jpg`
-        }),
+        subirFoto: (blob, hash) => subirFotoVariavel(blob, hash, numId),
 
         onAplicar: ({ gravadas, queimadas, falhas, semFoto, sobrando, coluna }) => {
 
@@ -19174,9 +19178,7 @@ window.abrirFotosDoBanco = function (bancoId, osId, coluna) {
         // banco imprimem a mesma foto.
         rows: banco.csv_data,
 
-        subirFoto: (blob, hash) => uploadToStorage(blob, hash + '.jpg', 'fotos', {
-            objectPath: `fotos/banco-${banco.id}/${hash}.jpg`
-        }),
+        subirFoto: (blob, hash) => subirFotoVariavel(blob, hash, `banco-${banco.id}`),
 
         onAplicar: async ({ gravadas, queimadas, falhas, semFoto, sobrando, coluna }) => {
             // Diferente do fluxo da peça, aqui não existe o passo "Salvar a
