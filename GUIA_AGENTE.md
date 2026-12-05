@@ -1,5 +1,9 @@
 # ⚡ Guia: Agente Local Windows (NewProd Agent)
 
+> Este guia detalha o NewProd original, incluindo a porta 9000 e o fluxo de
+> distribuição legado. Para o perfil em uso no produto oficial, consulte a
+> [transição para o NewProd oficial](docs/transicao-newprod-piloto-oficial.md).
+
 O **NewProd Agent** roda no computador da gráfica (Windows). Ele processa as imposições
 pesadas de PDF localmente — poupando banda e tempo de nuvem — e envia os arquivos gerados
 para as impressoras físicas configuradas.
