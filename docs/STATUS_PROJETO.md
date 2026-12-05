@@ -1,26 +1,23 @@
 # Status do Projeto — Ideal Imposition
 
-**Última atualização: 31 de agosto de 2026**
+**Registro histórico de 31 de agosto de 2026.**
 
-Este documento diz onde o projeto está **hoje** e por onde continuar. Se você está
-retomando depois de um tempo, comece por aqui.
+As versões, decisões e instruções abaixo registram o contexto daquela data.
+Para retomar o trabalho, consulte o [README do projeto](../README.md).
+Para verificar os ambientes, siga o guia de [conferência operacional](CONFERENCIA_OPERACIONAL.md)
+com os acessos autorizados.
 
 ---
 
-## O que está no ar
+## Versões registradas em 31/08/2026
 
 | | Versão | Publicado em |
 |---|---|---|
 | Site + Edge Functions | **v785** | 31/08/2026 |
 | Agente NewProd | **1.2.275** | 31/08/2026 |
 
-As estações checam atualização a cada 30 minutos. Para adiantar numa delas: menu da
-bandeja → **Atualizar agora**.
-
-> Para saber o número que está no ar **agora**, não confie nesta tabela: rode
-> `.\ferramentas\conferir.ps1`. Ele responde as seis perguntas que importam —
-> commit não publicado, trabalho pendente, agente em sincronia, branch acumulando,
-> segredo versionado e testes — e lista a versão de cada estação da gráfica.
+Naquele fluxo, as estações consultavam atualizações a cada 30 minutos.
+O menu da bandeja oferecia a opção **Atualizar agora**.
 
 > [!NOTE]
 > **O dia 19/08/2026 foi inteiro na Lista de Arte** — oito versões, da v645 à v652.

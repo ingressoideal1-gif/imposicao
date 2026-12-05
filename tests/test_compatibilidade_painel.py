@@ -8,6 +8,7 @@ import time
 
 import pytest
 
+import canais_newprod
 import compatibilidade_painel as contrato
 
 RAIZ = Path(__file__).resolve().parents[1]
@@ -23,6 +24,14 @@ def semear(destino, origem):
 
 def marcar(pasta, protocolo=1):
     (pasta / contrato.ARQUIVO_PROTOCOLO).write_text(json.dumps({'sessao_local': protocolo}), encoding='utf-8')
+
+
+@pytest.fixture(params=['producao', 'piloto', 'oficial'])
+def canal_painel(request, monkeypatch):
+    canal = request.param
+    monkeypatch.setattr(canais_newprod, 'PILOTO', canal in ('piloto', 'oficial'))
+    monkeypatch.setattr(canais_newprod, 'OFICIAL', canal == 'oficial')
+    return canal
 
 
 @pytest.mark.parametrize('conteudo', ['{invalido', '[]', 'null', '{"sessao_local":true}', '{"sessao_local":"1"}', '{"sessao_local":2}'])
@@ -48,7 +57,7 @@ def test_upgrade_renova_conjunto_legado_mesmo_com_data_mais_recente(tmp_path):
     assert (destino / 'anotacao-local.txt').read_text(encoding='utf-8') == 'preservar'
 
 
-def test_reinicio_preserva_painel_mais_recente_do_mesmo_protocolo(tmp_path):
+def test_reinicio_respeita_a_origem_do_painel_definida_pelo_canal(tmp_path, canal_painel):
     origem, destino = tmp_path / 'embutido', tmp_path / 'painel'
     origem.mkdir()
     destino.mkdir()
@@ -59,10 +68,11 @@ def test_reinicio_preserva_painel_mais_recente_do_mesmo_protocolo(tmp_path):
     passado = time.time() - 3600
     os.utime(origem / 'index.html', (passado, passado))
     assert semear(destino, origem)
-    assert (destino / 'index.html').read_text(encoding='utf-8') == 'sincronizado'
+    esperado = 'do build' if canal_painel == 'oficial' else 'sincronizado'
+    assert (destino / 'index.html').read_text(encoding='utf-8') == esperado
 
 
-def test_painel_embutido_inclui_vendor_em_subpastas_sem_perder_atualizacao(tmp_path):
+def test_painel_embutido_inclui_vendor_e_respeita_a_politica_do_canal(tmp_path, canal_painel):
     origem, destino = tmp_path / 'embutido', tmp_path / 'painel'
     origem.mkdir()
     marcar(origem)
@@ -78,7 +88,8 @@ def test_painel_embutido_inclui_vendor_em_subpastas_sem_perder_atualizacao(tmp_p
     futuro = time.time() + 3600
     os.utime(atualizado, (futuro, futuro))
     assert semear(destino, origem)
-    assert atualizado.read_text() == 'sincronizado posteriormente'
+    esperado = 'recurso embutido' if canal_painel == 'oficial' else 'sincronizado posteriormente'
+    assert atualizado.read_text() == esperado
 
 
 def test_download_legado_nao_vira_painel_da_estacao(tmp_path, monkeypatch):
