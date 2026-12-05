@@ -31857,6 +31857,12 @@ function corDoTempoNoCard(segundos) {
 }
 window.corDoTempoNoCard = corDoTempoNoCard;
 
+/** Calcula a aparência do relógio no primeiro desenho e nas atualizações. */
+function apresentarTempoNoCard(inicio, agora) {
+    const segundos = Math.max(0, Math.floor((agora - inicio) / 1000));
+    return { texto: formatarTempoNoCard(segundos), cor: corDoTempoNoCard(segundos) };
+}
+
 const NOME_DO_CARD = {
     fila: 'Em Arte',
     pendente: 'Pendente',
@@ -31925,14 +31931,14 @@ function celulaDeTempoHtml(os) {
     }
 
     const reg = registro;
-    const segundos = Math.max(0, Math.floor((Date.now() - inicio) / 1000));
+    const { texto, cor } = apresentarTempoNoCard(inicio, Date.now());
     const titulo = datas.concat([
         'Em "' + (NOME_DO_CARD[reg.card] || reg.card) + '" desde ' + formatDateTime(reg.desde),
     ]).join('  •  ');
 
     return `<td class="celula-tempo" data-tempo-inicio="${inicio}" data-tempo-pedido="${escapeHtml(String(os.numero))}"
-                style="text-align: center; vertical-align: middle; white-space: nowrap; font-size: 1.05rem; font-weight: 800; font-variant-numeric: tabular-nums; color: ${corDoTempoNoCard(segundos)};"
-                title="${escapeHtml(titulo)}">${formatarTempoNoCard(segundos)}</td>`;
+                style="text-align: center; vertical-align: middle; white-space: nowrap; font-size: 1.05rem; font-weight: 800; font-variant-numeric: tabular-nums; color: ${cor};"
+                title="${escapeHtml(titulo)}">${texto}</td>`;
 }
 
 /**
@@ -31949,9 +31955,9 @@ function atualizarRelogiosDaLista() {
             ? inicioDoTempoNoCard({ numero }) : parseInt(el.getAttribute('data-tempo-inicio'), 10);
         if (inicio === null) { el.textContent = '--'; return; }
         if (!isFinite(inicio)) return;
-        const segundos = Math.max(0, Math.floor((Date.now() - inicio) / 1000));
-        el.textContent = formatarTempoNoCard(segundos);
-        el.style.color = corDoTempoNoCard(segundos);
+        const { texto, cor } = apresentarTempoNoCard(inicio, Date.now());
+        el.textContent = texto;
+        el.style.color = cor;
     });
 }
 window.atualizarRelogiosDaLista = atualizarRelogiosDaLista;

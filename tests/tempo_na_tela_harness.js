@@ -45,6 +45,7 @@ const CODIGO = [
     recortar('inicioDoTempoNoCard'),
     recortar('formatarTempoNoCard'),
     recortar('corDoTempoNoCard'),
+    recortar('apresentarTempoNoCard'),
     recortar('celulaDeEntradaEmProducaoHtml'),
     recortar('celulaDeTempoHtml'),
     recortar('atualizarRelogiosDaLista'),
@@ -111,18 +112,18 @@ const CONCLUIDO = { numero: 20880, card: 'concluidos', desde: '2026-08-21T17:42:
 
         const corpo = document.getElementById('corpo');
         corpo.innerHTML = casos.map(c => '<tr>'
-            + '<td>' + c.numero + '</td><td>Cliente de teste</td><td>Vendedor</td><td>arte</td>'
+            + '<td>' + c.numero + '</td><td>Cliente de teste</td><td>Contato</td><td>Vendedor</td><td>arte</td>'
             + celulaDeTempoHtml({ numero: String(c.numero), data_liberacao: '2026-08-19T08:00:00Z', data_pedido: '2026-08-18T14:00:00Z' })
             + '<td>--</td><td>--</td><td>3 itens</td><td>--</td>'
             + '</tr>').join('')
             // A quinta linha e um pedido ja em producao: ali a coluna mostra a
             // data e a hora da entrada, paradas.
-            + '<tr><td>' + concluido.numero + '</td><td>Ja em producao</td><td>Vendedor</td><td>arte</td>'
+            + '<tr><td>' + concluido.numero + '</td><td>Ja em producao</td><td>Contato</td><td>Vendedor</td><td>arte</td>'
             + celulaDeTempoHtml({ numero: String(concluido.numero), data_liberacao: '2026-08-19T08:00:00Z' })
             + '<td>--</td><td>--</td><td>2 itens</td><td>--</td></tr>'
             // A ultima e um pedido sem relogio: a tabela ainda nao existe no
             // banco, ou e a primeira vez que ele aparece.
-            + '<tr><td>20900</td><td>Sem relogio ainda</td><td>Vendedor</td><td>arte</td>'
+            + '<tr><td>20900</td><td>Sem relogio ainda</td><td>Contato</td><td>Vendedor</td><td>arte</td>'
             + celulaDeTempoHtml({ numero: '20900', data_liberacao: '2026-08-19T08:00:00Z' })
             + '<td>--</td><td>--</td><td>1 item</td><td>--</td></tr>';
 
@@ -141,6 +142,14 @@ const CONCLUIDO = { numero: 20880, card: 'concluidos', desde: '2026-08-21T17:42:
         const iTempo = ths.findIndex(t => /tempo/i.test(t));
         const tds = [...corpo.querySelector('tr').children];
         const iCelula = tds.indexOf(corpo.querySelector('tr td.celula-tempo'));
+        const semRelogio = corpo.lastElementChild.cells[iTempo];
+        const coresMesmoTempo = ['fila', 'pendente', 'aprovacao', 'aprovados'].map((card, indice) => {
+            const numero = 900000 + indice;
+            state.temposNoCard[numero] = { card, desde: new Date(agora - 125 * 60000).toISOString() };
+            const linha = document.createElement('tr');
+            linha.innerHTML = celulaDeTempoHtml({ numero, _fila_arte: card });
+            return linha.cells[0].style.color;
+        });
 
         // O relogio anda sem redesenhar: adianta o inicio em uma hora e chama o
         // tick, como o setInterval faria.
@@ -169,8 +178,9 @@ const CONCLUIDO = { numero: 20880, card: 'concluidos', desde: '2026-08-21T17:42:
                 coluna: carimbo ? [...carimbo.parentElement.children].indexOf(carimbo) : -1,
                 largura: carimbo ? Math.round(carimbo.getBoundingClientRect().width) : 0,
             },
-            semRelogio: corpo.querySelector('tr:last-child td:nth-child(5)').textContent.trim(),
-            tituloSemRelogio: corpo.querySelector('tr:last-child td:nth-child(5)').getAttribute('title') || '',
+            semRelogio: semRelogio.textContent.trim(),
+            tituloSemRelogio: semRelogio.getAttribute('title') || '',
+            coresMesmoTempo,
             iTempo, iCelula, ths,
             depoisDoTick, antesDe24h, depoisDe24h: virada.textContent.trim(),
         };
@@ -189,6 +199,9 @@ const CONCLUIDO = { numero: 20880, card: 'concluidos', desde: '2026-08-21T17:42:
         'a Fila de Aprovacao usa a mesma escala', medido.lidas[2].cor);
     ok(medido.lidas[3].cor === 'rgb(239, 68, 68)',
         'e a Fila de Aprovados tambem', medido.lidas[3].cor);
+
+    ok(medido.coresMesmoTempo.every(cor => cor === 'rgb(249, 115, 22)'),
+        'o mesmo tempo recebe a mesma cor em todas as filas', medido.coresMesmoTempo.join(', '));
 
     // ─── As datas nao se perderam ────────────────────────────────────────────
     ok(/Libera/.test(medido.lidas[0].titulo), 'a data de liberacao foi para o titulo', medido.lidas[0].titulo);

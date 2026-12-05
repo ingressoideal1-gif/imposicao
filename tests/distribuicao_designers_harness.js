@@ -111,7 +111,8 @@ function montar(role = 'admin') {
     ctx.state.temposNoCard[1]={card:'concluidos',desde:'2026-10-01T10:00:00-03:00'};
     ctx.pedidoCancelado=()=>false;ctx.escapeHtml=String;ctx.formatDateTime=String;
     ctx.NOME_DO_CARD={fila:'Em Arte'};ctx.corDoTempoNoCard=()=> 'green';ctx.formatarTempoNoCard=String;
-    vm.runInContext(extrair('celulaDeTempoHtml')+'\nthis.celula=celulaDeTempoHtml;',ctx);
+    vm.runInContext(extrair('apresentarTempoNoCard') + '\n' + extrair('celulaDeTempoHtml')
+        + '\nthis.celula=celulaDeTempoHtml;', ctx);
     igual(ctx.celula({numero:1}).includes('class="celula-tempo"'),true);
     igual(ctx.celula({numero:999}).includes('>--</td>'),true);
     console.log(`OK: ${casos} verificações de distribuição, relógio e integração.`);
