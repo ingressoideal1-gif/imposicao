@@ -1,6 +1,8 @@
 # Changelog — Ideal Imposition
 
-Registro historico de todas as alteracoes, correcoes e melhorias aplicadas ao sistema.
+Registro histórico das alterações, correções e melhorias aplicadas ao sistema.
+O cabeçalho de versão abaixo registra o fluxo legado. Para conferir versões
+publicadas e instaladas, consulte o [README do projeto](README.md#como-confirmar-uma-entrega).
 
 ---
 
@@ -12,11 +14,9 @@ Registro historico de todas as alteracoes, correcoes e melhorias aplicadas ao si
 > v708 as entradas passaram a ser escritas lá, por data, e é lá que está o
 > histórico das telas.
 >
-> **A linha acima não é mais escrita à mão.** Ela ficou parada em v707 por onze
-> publicações — número errado num arquivo que se lê justamente para saber o
-> número. Desde 29/08/2026 quem a escreve é o `publicar.ps1`, a cada publicação,
-> com a versão que acabou de subir e a versão do agente que está no repositório.
-> Se ela voltar a divergir, o conserto é no script, não aqui.
+> No fluxo legado, `publicar.ps1` registrava a versão publicada na época e a
+> versão do agente no repositório. O [guia de publicação](docs/PUBLICAR.md)
+> descreve o fluxo atual.
 
 ---
 

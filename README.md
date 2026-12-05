@@ -7,11 +7,18 @@ Sistema de produção gráfica para montagem, imposição e impressão de ingres
 - Repositório principal: `ingressoideal1-gif/imposicao`
 - Branch principal: `main`
 - Domínio principal: [imposition.ai-ideal.com.br](https://imposition.ai-ideal.com.br)
-- Arquitetura: [docs/ARQUITETURA.md](docs/ARQUITETURA.md)
-- Publicação e reversão: [docs/PUBLICAR.md](docs/PUBLICAR.md)
-- Agente da estação: [GUIA_AGENTE.md](GUIA_AGENTE.md)
 
-A documentação descreve a arquitetura pretendida; o código implementa o comportamento, e a configuração dos ambientes confirma o que está efetivamente publicado. Divergências devem ser investigadas e corrigidas.
+## Onde começar
+
+| Tarefa | Referência |
+|---|---|
+| Entender os componentes e fluxos | [Arquitetura](docs/ARQUITETURA.md) |
+| Revisar alterações locais | [Desenvolvimento](#desenvolvimento) e [instruções do projeto](AGENTS.md) |
+| Preparar uma entrega ou reverter uma publicação | [Publicação e recuperação](docs/PUBLICAR.md) e [entrega segura](docs/ENTREGA_SEGURA.md) |
+| Diagnosticar o NewProd | [Transição para o produto oficial](docs/transicao-newprod-piloto-oficial.md) e [conferência operacional](docs/CONFERENCIA_OPERACIONAL.md) |
+| Distribuir e conferir a Ponte | [Distribuição e validação da Ponte](docs/ponte-download-drive-20261029.md) |
+| Fazer backup ou restaurar | [Backup e restauração](docs/BACKUP_RESTAURACAO.md) |
+| Consultar mudanças anteriores | [Status histórico](docs/STATUS_PROJETO.md) e [changelog](CHANGELOG.md) |
 
 ## Arquitetura em uma frase
 
@@ -26,7 +33,7 @@ O frontend roda na Cloudflare Pages, usa Supabase para dados, autenticação, ar
 | PostgreSQL e Storage | Dados e arquivos compartilhados | Supabase |
 | Edge Functions | Operações de nuvem que exigem lógica ou privilégios protegidos | Supabase |
 | NewProd | API local, motor de imposição, sincronização e impressão | Estação Windows |
-| `app.py` | Aplicação FastAPI carregada pelo NewProd | `127.0.0.1:9000` no modo instalado |
+| `app.py` | Aplicação FastAPI carregada pelo NewProd | Estação Windows |
 | `engine.py` | Motor de montagem e imposição de PDFs | Estação Windows |
 | `print_service.py` | Integração com impressoras | Estação Windows |
 | `agent_worker.py` | Fila, sincronização, heartbeat e atualização do agente | Estação Windows |
@@ -51,7 +58,18 @@ solicitado. Veja [backup e recuperacao](docs/BACKUP_RESTAURACAO.md).
 - FastAPI faz parte do NewProd local; não é o backend de nuvem.
 - Firebase é legado, exceto por compatibilidades de dados explicitamente documentadas.
 - O estado de RLS deve ser confirmado no ambiente Supabase; não deve ser inferido apenas de scripts SQL históricos.
-- A versão declarada no código, a versão instalada nas estações e a versão efetivamente publicada são estados diferentes.
+
+## Como confirmar uma entrega
+
+| Etapa | Evidência |
+|---|---|
+| Fonte | Commit ou tag e versão declarada nos arquivos do componente |
+| Pacote Windows | Identificação do instalador, hash e resultado da validação do pacote |
+| Publicação | Implantação e arquivos servidos no caso do frontend. Manifesto e pacote disponível no caso do instalador |
+| Instalação | Estação, versão ativa e verificação de funcionamento do componente local |
+| Validação do fluxo | Cenário executado e resultado observado no fluxo afetado, incluindo impressão física quando ela fizer parte do teste |
+
+Registre a data, a evidência de cada etapa verificada e os testes que ficaram pendentes. Use o [procedimento de publicação](docs/PUBLICAR.md) ou a [conferência operacional](docs/CONFERENCIA_OPERACIONAL.md) quando houver autorização para consultar o ambiente.
 
 ## Desenvolvimento
 

@@ -64,12 +64,13 @@ frontend ou em logs.
 
 O NewProd é obrigatório para imposição e impressão na estação da gráfica.
 
-O inicializador `agent_tray.py` carrega a aplicação definida em `app.py` e inicia o servidor em `127.0.0.1:9000`. Nesse modo, o serviço aceita conexões apenas da própria máquina.
+A entrada do NewProd oficial é `agent_oficial.py`, que configura o perfil oficial e chama `agent_tray.py`. O servidor do perfil oficial roda em `127.0.0.1:9001` e carrega a aplicação definida em `app.py`. A [documentação da transição](transicao-newprod-piloto-oficial.md) registra o perfil legado e o procedimento de atualização.
 
 Responsabilidades principais:
 
 | Arquivo | Responsabilidade |
 |---|---|
+| `agent_oficial.py` | Entrada do executável e configuração do perfil oficial |
 | `agent_tray.py` | Inicialização, bandeja, atualização e abertura do painel |
 | `app.py` | API FastAPI local usada pelo NewProd |
 | `engine.py` | Montagem e imposição dos PDFs |
