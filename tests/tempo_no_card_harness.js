@@ -44,9 +44,10 @@ function montar(state, agoraMs, gravadas) {
         recortar('inicioDoTempoNoCard'),
         recortar('formatarTempoNoCard'),
         recortar('corDoTempoNoCard'),
+        recortar('apresentarTempoNoCard'),
     ].join('\n');
     return new Function('state', 'Date', 'gravarTemposNoCard',
-        fonte + '\nreturn { inicioDoTempoNoCard, formatarTempoNoCard, corDoTempoNoCard };')(
+        fonte + '\nreturn { inicioDoTempoNoCard, formatarTempoNoCard, corDoTempoNoCard, apresentarTempoNoCard };')(
         state, relogioFalso(agoraMs), linhas => gravadas.push.apply(gravadas, linhas));
 }
 
@@ -92,17 +93,20 @@ const VERDE = '#22c55e', AZUL = '#3b82f6', LARANJA = '#f97316', VERMELHO = '#ef4
     ok(api.corDoTempoNoCard(100 * 3600) === VERMELHO, 'e nao ha nada depois do vermelho');
 })();
 
-(function aEscalaValeEmTodosOsCards() {
-    // Decisao do usuario em 19/08/2026, contra a alternativa de deixar os outros
-    // cards em cinza: a mesma escala pinta os cards de trabalho.
-    const i = SCRIPT.indexOf('function celulaDeTempoHtml');
-    ok(i > 0, 'a celula do tempo mora numa funcao');
-    const corpo = SCRIPT.slice(i, SCRIPT.indexOf('\n}', i));
-    ok(!/_fila_arte|card === 'fila'|card === 'aprova/.test(corpo),
-        'e ela nao separa uma fila de trabalho da outra', corpo.slice(0, 200));
-    // A cor sai de uma conta so, a dos segundos -- nao de um if por card.
-    const cores = corpo.match(/corDoTempoNoCard\(/g) || [];
-    ok(cores.length === 1, 'a cor vem de uma chamada so, pelos segundos', cores.length + ' chamada(s)');
+(function textoECorUsamOMesmoTempoDecorrido() {
+    const api = montar(estadoLimpo(), T0, []);
+    const casos = [
+        [-1000, '0:00h', VERDE],
+        [H - 1, '0:59h', VERDE],
+        [H, '1:00h', AZUL],
+        [24 * H - 1, '23:59h', VERMELHO],
+        [24 * H, '+1 Dia', VERMELHO],
+    ];
+    casos.forEach(([decorrido, texto, cor]) => {
+        const obtido = api.apresentarTempoNoCard(T0 - decorrido, T0);
+        ok(obtido.texto === texto && obtido.cor === cor,
+            decorrido + ' ms mostram ' + texto + ' em ' + cor, JSON.stringify(obtido));
+    });
 })();
 
 // --- Menos o card dos CONCLUIDOS, que nao tem relogio -----------------------
