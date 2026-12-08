@@ -11,7 +11,8 @@
         active: false,
         loading: false,
         records: [],
-        colors: [],
+        products: new Map(),
+        productLabel: '',
         productKey: '',
         colorKey: '',
         openItemId: null,
@@ -69,36 +70,125 @@
         return { key, label, swatch };
     }
 
-    function orderNumber(order) {
-        return Number.parseInt(order && (order.numero || order.id_int), 10);
-    }
+    const modelIdentity = 'id,id_int,id_produto_proposta_origem,status_impressao,status_producao';
+    const productIdentity = 'id,id_int,id_produto,nome_produto';
+    const ownProductColumns = ['id_produto', 'produto_id'];
+    const unavailableProductColumns = new Set();
 
-    async function selectInBatches(client, table, columns, values, column = 'id_int') {
-        if (table === 'propostas') {
-            if (!values.length) return [];
-            const { data, error } = await window.consultarPropostas({ tipo: 'numeros', numeros: values });
-            if (error) throw error;
-            return data || [];
-        }
+    async function selectInBatches(client, table, columns, values, column = 'id_int', exact = {}) {
+        const unique = Array.from(new Set(values.filter(Number.isFinite)));
         const rows = [];
-        const unique = values === null ? null : Array.from(new Set(values.filter(Number.isFinite)));
-        const batches = unique === null ? [null] : [];
-        for (let start = 0; unique && start < unique.length; start += 100) batches.push(unique.slice(start, start + 100));
-        for (const batch of batches) {
-            // O limite do servidor vale para LINHAS, não para pedidos.
+        for (let start = 0; start < unique.length; start += 100) {
+            const batch = unique.slice(start, start + 100);
             // Avança pelo tamanho recebido inclusive quando o servidor reduz a página.
             for (let offset = 0; ; ) {
-                let query = client.from(table).select(columns);
-                if (batch !== null) query = query.in(column, batch);
+                let query = client.from(table).select(columns).in(column, batch);
+                for (const [field, value] of Object.entries(exact)) query = query.eq(field, value);
                 const { data, error } = await query.order('id', { ascending: true }).range(offset, offset + 199);
                 if (error) throw error;
-                if (!Array.isArray(data)) throw new Error('Resposta incompleta ao carregar modelos.');
+                if (!Array.isArray(data)) throw new Error('Resposta incompleta ao carregar a lista.');
                 if (!data.length) break;
                 rows.push(...data);
                 offset += data.length;
             }
         }
         return rows;
+    }
+
+    function clients() {
+        const models = typeof supabaseClient !== 'undefined' ? supabaseClient : window.supabaseClient;
+        const products = typeof vibeClient !== 'undefined' && vibeClient ? vibeClient : models;
+        if (!models || !products) throw new Error('Banco de dados não disponível.');
+        return { models, products };
+    }
+
+    async function loadQueue() {
+        const query = { tipo: 'status', status: window.SINAIS_NA_GRAFICA };
+        const { data, error } = typeof lerDadosLista === 'function'
+            ? await lerDadosLista(sinal => window.consultarPropostas(query, undefined, 'consultar', sinal), 'pedidos da fila', 90000)
+            : await window.consultarPropostas(query);
+        if (error) throw error;
+        if (!Array.isArray(data)) throw new Error('Resposta incompleta ao carregar a fila.');
+        const orders = new Map();
+        for (const order of data) {
+            const number = Number(order?.id_int);
+            if (Number.isSafeInteger(number) && number > 0 && window.pedidoNaGrafica(order) && !window.pedidoJaPassouDaGrafica(order)) {
+                orders.set(number, order);
+            }
+        }
+        return orders;
+    }
+
+    async function ignoredOrders(client, numbers) {
+        const arts = await selectInBatches(client, 'pedidos_artes', 'id_int,status', numbers);
+        return new Set(arts.filter(art => text(art.status).trim().toUpperCase() === 'IGNORAR').map(art => Number(art.id_int)));
+    }
+
+    const originKey = row => `${row.id_int}:${row.id_produto_proposta_origem || row.id}`;
+    const linkedProduct = (model, links) => links.get(`${model.id_int}:${model.id_produto_proposta_origem}`);
+    const waiting = model => modeloEstaAguardando({ status: model.status_impressao || model.status_producao });
+    const proposalLinks = rows => new Map(rows.map(row => [`${row.id_int}:${row.id}`, row]));
+
+    function productOption(model, product) {
+        const id = product ? product.id_produto : model.id_produto ?? model.produto_id;
+        const identified = id != null && id !== '';
+        const catalog = identified && (appState()?.produtosGlobais || [])
+            .find(item => String(item.id_produto) === String(id));
+        return {
+            key: identified ? `id:${id}` : `origem:${originKey(model)}`,
+            label: product?.nome_produto || (catalog && (catalog.nome_produto || catalog.nome || catalog.name))
+                || (id != null ? `Produto #${id}` : `Produto não identificado · pedido #${model.id_int}`),
+        };
+    }
+
+    async function readOptionalIdentity(client, field, columns, values, column, exact) {
+        if (unavailableProductColumns.has(field)) return [];
+        try {
+            return await selectInBatches(client, 'pedidos_modelos', `${columns},${field}`, values, column, exact);
+        } catch (error) {
+            // Instalações antigas podem não expor a identidade própria do modelo.
+            if (error.code === '42703' && String(error.message).includes(field)) {
+                unavailableProductColumns.add(field);
+                return [];
+            }
+            throw error;
+        }
+    }
+
+    async function loadOwnIdentities(client, orphans) {
+        const ids = orphans.map(model => Number(model.id));
+        const results = await Promise.all(ownProductColumns.map(field =>
+            readOptionalIdentity(client, field, 'id', ids, 'id')));
+        const byId = new Map(orphans.map(model => [String(model.id), model]));
+        for (const rows of results) {
+            for (const row of rows) Object.assign(byId.get(String(row.id)), row);
+        }
+    }
+
+    async function linksForModels(client, models, columns = productIdentity) {
+        const ids = models.filter(model => model.id_produto_proposta_origem != null)
+            .map(model => Number(model.id_produto_proposta_origem));
+        return proposalLinks(await selectInBatches(client, 'produtos_proposta', columns, ids, 'id'));
+    }
+
+    async function loadProducts(aindaAtual) {
+        const client = clients();
+        const orders = await loadQueue();
+        if (!aindaAtual()) return null;
+        const numbers = [...orders.keys()];
+        const ignored = await ignoredOrders(client.models, numbers);
+        if (!aindaAtual()) return null;
+        const eligible = numbers.filter(number => !ignored.has(number));
+        const models = (await selectInBatches(client.models, 'pedidos_modelos', modelIdentity, eligible)).filter(waiting);
+        if (!aindaAtual()) return null;
+        const links = await linksForModels(client.products, models);
+        await loadOwnIdentities(client.models, models.filter(model => !linkedProduct(model, links)));
+        const products = new Map();
+        for (const model of models) {
+            const option = productOption(model, linkedProduct(model, links));
+            if (!products.has(option.key)) products.set(option.key, option);
+        }
+        return products;
     }
 
     async function loadCatalog(name) {
@@ -113,100 +203,142 @@
         throw new Error(`Não foi possível carregar o catálogo de ${name}.`);
     }
 
-    async function loadRecords() {
-        if (typeof window.loadOrdens !== 'function' || await window.loadOrdens() === false) {
-            throw new Error('Não foi possível atualizar os pedidos. Tente atualizar a lista novamente.');
+    async function findProductModels(client, productKey, orderNumbers, aindaAtual) {
+        const linkFields = `${productIdentity},modelo_descri,amostra_cor_id,amostra_num_id`;
+        const modelFields = `${modelIdentity},nome_modelo,quantidade,padrao,amostra_cor_id,amostra_num_id,gabarito_operacional,numeracao_inicio,numeracao_fim,verso_tipo`;
+        let linked = [];
+        let candidates;
+        const catalogProduct = productKey.startsWith('id:');
+        if (catalogProduct) {
+            const id = productKey.slice(3);
+            const [products, ...ownRows] = await Promise.all([
+                selectInBatches(client.products, 'produtos_proposta', linkFields, orderNumbers, 'id_int', { id_produto: id }),
+                ...ownProductColumns.map(field => readOptionalIdentity(client.models, field, modelIdentity,
+                    orderNumbers, 'id_int', { [field]: id })),
+            ]);
+            linked = products;
+            candidates = ownRows.flat();
+        } else {
+            const [, number, origin] = productKey.split(':');
+            if (!orderNumbers.includes(Number(number))) return { models: [], links: new Map() };
+            const byOrder = [Number(number)];
+            const [byOrigin, byId] = await Promise.all([
+                selectInBatches(client.models, 'pedidos_modelos', modelIdentity, byOrder, 'id_int',
+                    { id_produto_proposta_origem: Number(origin) }),
+                selectInBatches(client.models, 'pedidos_modelos', modelIdentity, [Number(origin)], 'id',
+                    { id_int: Number(number) }),
+            ]);
+            candidates = [...byOrigin, ...byId];
         }
-        const currentState = appState();
-        const orders = ((currentState && currentState.ordens) || []).filter(order => {
-            if (typeof window.pedidoIgnoradoNosPaineis === 'function' && window.pedidoIgnoradoNosPaineis(order)) return false;
-            if (window.pedidoJaPassouDaGrafica(order)) return false;
-            return window.pedidoNaGrafica(order);
-        });
-        const modelsClient = typeof supabaseClient !== 'undefined' ? supabaseClient : window.supabaseClient;
-        const productsClient = (typeof vibeClient !== 'undefined' && vibeClient)
-            ? vibeClient : modelsClient;
-        if (!modelsClient || !productsClient) throw new Error('Banco de dados não disponível.');
+        if (!aindaAtual()) return null;
 
-        // Mesma fila base do Painel de Produção. Só consulta modelos dos
-        // pedidos dessa fila, preservando a paginação e o status PENDENTE.
-        const allModels = await selectInBatches(modelsClient, 'pedidos_modelos',
-            'id,id_int,id_produto_proposta_origem,nome_modelo,quantidade,status_impressao,status_producao,status_arte,padrao,amostra_cor_id,amostra_num_id,gabarito_operacional,numeracao_inicio,numeracao_fim,verso_tipo,bloco', orders.map(orderNumber));
-        const models = allModels.filter(model => modeloEstaAguardando({
-            status: model.status_impressao || model.status_producao || 'Aguardando',
-        }));
-        const numbers = models.map(model => Number(model.id_int)).filter(Number.isFinite);
-        const [products, colors, numbering] = await Promise.all([
-            selectInBatches(productsClient, 'produtos_proposta',
-                'id,id_int,id_produto,nome_produto,modelo_descri,amostra_cor_id,amostra_num_id', numbers),
+        // Uma origem existente do mesmo pedido prevalece sobre a identidade própria.
+        const byId = new Map();
+        for (const row of candidates.filter(waiting)) {
+            byId.set(String(row.id), { ...byId.get(String(row.id)), ...row });
+        }
+        const aliases = [...byId.values()];
+        const links = proposalLinks(linked);
+        const otherLinks = await linksForModels(client.products, aliases.filter(model => !linkedProduct(model, links)), linkFields);
+        for (const [key, row] of otherLinks) links.set(key, row);
+
+        // As duas identidades antigas podem coexistir. A ordem de preferência
+        // é a mesma do seletor, inclusive quando só uma delas casou na busca.
+        await loadOwnIdentities(client.models, aliases.filter(model => !linkedProduct(model, links)));
+        const matches = aliases.filter(model => {
+            const product = linkedProduct(model, links);
+            return (!catalogProduct || !product) && productOption(model, product).key === productKey;
+        });
+        if (!aindaAtual()) return null;
+        const related = [...linked, ...matches].map(row => Number(row.id_int));
+        const ignored = await ignoredOrders(client.models, related);
+        if (!aindaAtual()) return null;
+        const linkedIds = linked.filter(row => !ignored.has(Number(row.id_int))).map(row => Number(row.id));
+        const modelIds = matches.filter(row => !ignored.has(Number(row.id_int))).map(row => Number(row.id));
+        const oldFields = ownProductColumns.filter(field => matches.some(model => Object.hasOwn(model, field)));
+        const [byOrigin, byModel] = await Promise.all([
+            selectInBatches(client.models, 'pedidos_modelos', modelFields, linkedIds, 'id_produto_proposta_origem'),
+            selectInBatches(client.models, 'pedidos_modelos', [modelFields, ...oldFields].join(','), modelIds, 'id'),
+        ]);
+        const selected = new Map();
+        for (const row of byOrigin) {
+            const product = linkedProduct(row, links);
+            if (product && productOption(row, product).key === productKey) selected.set(String(row.id), row);
+        }
+        const matchedById = new Map(matches.map(model => [String(model.id), model]));
+        for (const row of byModel) {
+            const match = matchedById.get(String(row.id));
+            if (String(row.id_int) !== String(match.id_int)
+                || String(row.id_produto_proposta_origem) !== String(match.id_produto_proposta_origem)) continue;
+            const model = { ...match, ...row };
+            if (productOption(model, linkedProduct(model, links)).key === productKey) selected.set(String(row.id), model);
+        }
+        return { models: [...selected.values()].filter(waiting), links };
+    }
+
+    async function loadDeadlines(client, models) {
+        const numbers = [...new Set(models.map(model => Number(model.id_int)))];
+        const dates = await selectInBatches(client, 'propostas_os', 'id_int,data_termino', numbers);
+        const due = dates.filter(row => row.data_termino);
+        let hours = {};
+        const station = typeof SERVIDA_PELA_NUVEM !== 'undefined' && SERVIDA_PELA_NUVEM === false;
+        if (due.length && !station && typeof carregarHorasDosPrazos === 'function') {
+            try {
+                const ids = [...new Set(due.map(row => String(row.id_int)))];
+                hours = await lerDadosLista(sinal => carregarHorasDosPrazos(client, ids, sinal), 'horários dos prazos');
+            } catch (error) {
+                console.warn('[Produção por Cor] Falha ao carregar horas dos prazos:', error);
+            }
+        }
+        return new Map(due.map(row => [Number(row.id_int),
+            typeof comporPrazoDoERP === 'function' ? comporPrazoDoERP(row.data_termino, hours[row.id_int]) : row.data_termino]));
+    }
+
+    async function loadRecords(productKey, aindaAtual) {
+        const client = clients();
+        const orders = await loadQueue();
+        if (!aindaAtual()) return null;
+        const result = await findProductModels(client, productKey, [...orders.keys()], aindaAtual);
+        if (!aindaAtual()) return null;
+        const models = result.models.filter(model => orders.has(Number(model.id_int)));
+        if (!models.length) return [];
+        const [colors, numbering, deadlines] = await Promise.all([
             loadCatalog('cores'),
             loadCatalog('numeracoes'),
+            loadDeadlines(client.products, models),
         ]);
 
-        local.colors = colors;
-        const orderMap = new Map(orders.map(order => [String(orderNumber(order)), order]));
-        const productMap = new Map(products.map(product => [
-            `${product.id_int}:${product.id}`,
-            product,
-        ]));
-        // Modelos órfãos podem ter identidade própria. Só eles precisam da
-        // linha completa, sem presumir colunas opcionais no schema remoto.
-        const orphans = models.filter(model => !productMap.has(`${model.id_int}:${model.id_produto_proposta_origem}`));
-        if (orphans.length) {
-            const full = await selectInBatches(modelsClient, 'pedidos_modelos', '*',
-                orphans.map(model => Number(model.id)).filter(Number.isFinite), 'id');
-            const byModel = new Map(full.map(model => [String(model.id), model]));
-            orphans.forEach(model => Object.assign(model, byModel.get(String(model.id)) || {}));
-        }
-
         return models.map(model => {
-            const order = orderMap.get(String(model.id_int));
-            const product = productMap.get(`${model.id_int}:${model.id_produto_proposta_origem}`) || null;
-            const productId = (product && product.id_produto) ?? model.id_produto ?? model.produto_id;
-            const catalogProduct = ((currentState && currentState.produtosGlobais) || [])
-                .find(item => productId != null && String(item.id_produto) === String(productId));
-            const productLabel = (product && product.nome_produto)
-                || (catalogProduct && (catalogProduct.nome_produto || catalogProduct.nome || catalogProduct.name))
-                || (productId != null ? `Produto #${productId}` : `Produto não identificado · pedido #${model.id_int}`);
-            const productKey = productId !== null && productId !== undefined && productId !== ''
-                ? `id:${productId}` : `origem:${model.id_int}:${model.id_produto_proposta_origem || model.id}`;
+            const number = Number(model.id_int);
+            const order = orders.get(number);
+            const product = linkedProduct(model, result.links);
+            const option = productOption(model, product);
             const color = colorInfo(model, colors, product);
             const ids = typeof reconciliarCorNumDoModelo === 'function'
                 ? reconciliarCorNumDoModelo(model, colors, numbering) : { numId: model.amostra_num_id };
-            const numId = ids.numId || (product && product.amostra_num_id);
+            const numId = ids.numId || product?.amostra_num_id;
             const num = numbering.find(item => String(item.id) === String(numId));
             const back = num && typeof window.isNumeracaoDuplex === 'function'
                 ? (window.isNumeracaoDuplex(num) ? 'FxVerso' : 'Frente')
                 : (['FxVerso', 'VERSO COMUM', 'VERSO FIXO', 'VERSO VARIÁVEL', 'VERSO VARIAVEL', 'FRENTE E VERSO'].includes(model.verso_tipo) ? 'FxVerso' : 'Frente');
             return {
                 modelId: model.id,
-                osId: order && order.id,
+                osId: `vibe_${number}`,
                 orderNumber: model.id_int,
-                client: (order && order.cliente) || '—',
-                deadline: order && (order.prazo_entrega || order.prazo),
-                productKey,
-                productLabel,
+                client: window.nomePreferencialDaProposta?.(order) || order.cliente || '—',
+                deadline: deadlines.get(number),
+                productKey: option.key,
+                productLabel: option.label,
                 colorKey: color.key,
                 colorLabel: color.label,
                 colorSwatch: color.swatch,
-                modelLabel: model.nome_modelo || (product && product.modelo_descri) || `Modelo ${model.id}`,
+                modelLabel: model.nome_modelo || product?.modelo_descri || `Modelo ${model.id}`,
                 quantity: model.quantidade || 0,
                 numbering: [model.numeracao_inicio, model.numeracao_fim].filter(v => v !== null && v !== undefined && v !== '').join(' – ') || (model.gabarito_operacional || '—'),
                 back,
                 status: model.status_impressao || model.status_producao || 'Aguardando',
-                block: model.bloco,
             };
-        }).filter(record => record.osId !== null && record.osId !== undefined)
-            .filter(modeloEstaAguardando);
-    }
-
-    function products() {
-        const map = new Map();
-        local.records.filter(modeloEstaAguardando).forEach(record => {
-            if (!map.has(record.productKey)) map.set(record.productKey, record.productLabel);
         });
-        return Array.from(map, ([key, label]) => ({ key, label }))
-            .sort((a, b) => a.label.localeCompare(b.label, 'pt-BR'));
     }
 
     function colorsForProduct() {
@@ -220,6 +352,10 @@
             map.set(record.colorKey, current);
         });
         return Array.from(map.values()).sort((a, b) => b.units - a.units || a.label.localeCompare(b.label, 'pt-BR'));
+    }
+
+    function reconcileProductAvailability() {
+        if (local.records.length && !local.records.some(modeloEstaAguardando)) local.products.delete(local.productKey);
     }
 
     function formatDate(value) {
@@ -249,27 +385,34 @@
     function renderProducts() {
         const select = byId('ppc-product-select');
         if (!select) return;
-        const list = products();
-        if (!list.some(product => product.key === local.productKey)) local.productKey = '';
-        const placeholder = local.loading ? 'Carregando produtos…'
-            : local.error ? 'Falha ao carregar produtos'
+        const list = [...local.products.values()];
+        if (local.productKey && !local.products.has(local.productKey)) {
+            list.push({ key: local.productKey, label: local.productLabel });
+        }
+        list.sort((a, b) => a.label.localeCompare(b.label, 'pt-BR'));
+        const loadingProducts = local.loading && !local.productKey;
+        const placeholder = loadingProducts ? 'Carregando produtos…'
+            : local.error && !local.productKey ? 'Falha ao carregar produtos'
                 : list.length ? 'Selecione um produto' : 'Nenhum produto aguardando';
-        select.disabled = local.loading || !!local.error || !list.length;
+        select.disabled = loadingProducts || !list.length;
         select.innerHTML = `<option value="" ${local.productKey ? '' : 'selected'}>${placeholder}</option>`
             + list.map(product => `<option value="${esc(product.key)}" ${product.key === local.productKey ? 'selected' : ''}>${esc(product.label)}</option>`).join('');
     }
 
     function renderColors() {
+        const target = byId('ppc-color-list');
+        if (!target) return;
         if (!local.productKey) {
             local.colorKey = '';
-            const target = byId('ppc-color-list');
-            if (target) target.innerHTML = '<div class="ppc-message">Selecione um produto.</div>';
+            target.innerHTML = '<div class="ppc-message">Selecione um produto.</div>';
+            return;
+        }
+        if (local.loading || local.error) {
+            target.innerHTML = local.loading ? '<div class="ppc-message">Consultando pedidos e quantidades…</div>' : '';
             return;
         }
         const list = colorsForProduct();
         if (!list.some(color => color.key === local.colorKey)) local.colorKey = '';
-        const target = byId('ppc-color-list');
-        if (!target) return;
         target.innerHTML = list.length ? list.map(color => `
             <button type="button" class="ppc-color-button ${color.key === local.colorKey ? 'active' : ''}" data-color-key="${esc(color.key)}">
                 <span class="ppc-swatch" style="--ppc-swatch:${esc(color.swatch)}"></span>
@@ -295,7 +438,6 @@
         if (local.openItemId && !filtered.some(record => String(record.modelId) === String(local.openItemId))) {
             closeOpenModel();
         }
-        const product = products().find(item => item.key === local.productKey);
         const color = colorsForProduct().find(item => item.key === local.colorKey);
         const body = byId('ppc-model-list');
         const wrap = byId('ppc-table-wrap');
@@ -303,7 +445,7 @@
         const title = byId('ppc-list-title');
         const subtitle = byId('ppc-list-subtitle');
         const summary = byId('ppc-summary');
-        if (title) title.textContent = product ? product.label : 'Modelos';
+        if (title) title.textContent = local.productLabel || 'Modelos';
         if (subtitle) subtitle.textContent = color ? `${color.label} · somente modelos aguardando deste produto e desta cor` : 'Selecione uma cor.';
         if (summary) summary.textContent = filtered.length ? `${filtered.length} modelo${filtered.length === 1 ? '' : 's'}` : '';
 
@@ -314,7 +456,8 @@
                 message.hidden = false;
                 message.textContent = local.error || (local.loading ? 'Carregando…'
                     : (!local.productKey ? 'Selecione um produto.'
-                        : (!local.colorKey ? 'Selecione uma cor.' : 'Nenhum modelo aguardando para este produto e esta cor.')));
+                        : (!local.records.some(modeloEstaAguardando) ? 'Nenhum modelo aguardando para este produto.'
+                            : (!local.colorKey ? 'Selecione uma cor.' : 'Nenhum modelo aguardando para este produto e esta cor.'))));
             }
             return;
         }
@@ -350,6 +493,7 @@
     function closeOpenModel() {
         local.opening += 1;
         local.ready = false;
+        window.limparAvisosQrIdealPorCor?.();
         if (local.openItemId && typeof window.fecharJanelaDoModelo === 'function') {
             window.fecharJanelaDoModelo();
         }
@@ -358,28 +502,42 @@
         safeWindowBeforeRender();
     }
 
-    async function refresh() {
-        if (!local.active || local.loading) return;
+    async function refresh(selectionChanged = false) {
+        if (!local.active || (local.loading && !selectionChanged)) return;
         if (local.statusBusy.size) { local.refreshPending = true; return; }
         local.refreshPending = false;
         const request = ++local.refreshId;
+        const productKey = local.productKey;
+        const aindaAtual = () => local.active && request === local.refreshId && productKey === local.productKey;
         closeOpenModel();
         local.loading = true;
         local.error = '';
+        local.records = [];
         render();
         const refreshButton = byId('ppc-refresh');
         if (refreshButton) refreshButton.disabled = true;
         try {
-            const records = await loadRecords();
-            if (!local.active || request !== local.refreshId) return;
+            if (!productKey) {
+                const products = await loadProducts(aindaAtual);
+                if (aindaAtual()) local.products = products;
+                return;
+            }
+            const records = await loadRecords(productKey, aindaAtual);
+            if (!aindaAtual()) return;
             local.records = records;
+            if (records.length) {
+                local.productLabel = records[0].productLabel;
+                local.products.set(productKey, { key: productKey, label: local.productLabel });
+            } else {
+                local.products.delete(productKey);
+            }
         } catch (error) {
+            if (!aindaAtual()) return;
             console.error('[Produção por Cor] Falha ao carregar:', error);
-            if (!local.active || request !== local.refreshId) return;
-            local.records = [];
+            if (!productKey) local.products.clear();
             local.error = `Não foi possível carregar: ${error.message || error}`;
         } finally {
-            if (request === local.refreshId) {
+            if (aindaAtual()) {
                 local.loading = false;
                 if (refreshButton) refreshButton.disabled = false;
                 render();
@@ -396,8 +554,17 @@
         }
     }
 
-    async function loadFullItem(itemId, osId) {
+    async function loadFullItem(itemId, osId, aindaAtual) {
         await waitForItemLoad(osId);
+        if (!aindaAtual()) return null;
+        if (typeof window.prepararRestauracaoDeArte === 'function' && !window.findOSInState?.(osId)) {
+            const shared = appState();
+            const catalogosProntos = shared?.formatos?.length && shared?.numeracoes?.length && shared?.cores?.length;
+            const order = await window.prepararRestauracaoDeArte(osId, aindaAtual, catalogosProntos);
+            if (!order || !aindaAtual() || !window.pedidoNaGrafica(order)
+                || (typeof window.pedidoIgnoradoNosPaineis === 'function' && window.pedidoIgnoradoNosPaineis(order))) return null;
+            return window.getOSItens(osId).find(item => String(item.id) === String(itemId) && item._dbLoaded) || null;
+        }
         await window.loadOSItens(osId);
         await waitForItemLoad(osId);
         let items = typeof window.getOSItens === 'function' ? window.getOSItens(osId) : [];
@@ -412,6 +579,30 @@
         items = typeof window.getOSItens === 'function' ? window.getOSItens(osId) : [];
         item = items.find(candidate => String(candidate.id) === String(itemId));
         return item && item._dbLoaded === true ? item : null;
+    }
+
+    async function conferirQrDoModeloAberto(record, fullItem, aindaAtual) {
+        if (typeof window.conferirQrIdealDoModeloPorCor !== 'function'
+            || typeof window.conferirColunasQrIdeal !== 'function'
+            || typeof window.classificarModelosQrIdeal !== 'function') return;
+        const pedido = record.orderNumber;
+        const modelo = fullItem._pedidoModeloId;
+        if (String(modelo) !== String(record.modelId)) return;
+        const modelos = window.getOSItens(record.osId).filter(item => item._dbLoaded && item._pedidoModeloId != null)
+            .map(item => ({ id: item._pedidoModeloId, amostra_num_id: item.amostra_num_id || item.numeracao_id }));
+        if (!modelos.some(item => String(item.id) === String(modelo) && item.amostra_num_id)) return;
+        const grupo = window.conferirColunasQrIdeal(pedido, modelos.filter(item => item.amostra_num_id).map(item => item.id))
+            .find(coluna => coluna.modelos.includes(String(modelo)));
+        if (!grupo) return;
+        const candidatos = modelos.filter(item => grupo.modelos.includes(String(item.id)));
+        let numeracoes = appState()?.numeracoes || [];
+        const { desconhecidos } = window.classificarModelosQrIdeal(candidatos, numeracoes);
+        if (desconhecidos.length && typeof window.recarregarNumeracoesDoPedido === 'function') {
+            await window.recarregarNumeracoesDoPedido(record.osId, { itens: candidatos, comBanco: false, aindaAtual });
+            if (!aindaAtual()) return;
+            numeracoes = appState()?.numeracoes || [];
+        }
+        await window.conferirQrIdealDoModeloPorCor({ pedido, modelo, modelos: candidatos, numeracoes, aindaAtual });
     }
 
     async function openModel(itemId, osId) {
@@ -432,7 +623,7 @@
         const aindaAtual = () => local.active && request === local.opening && modeloEstaAguardando(record);
         let fullItem = null;
         try {
-            fullItem = await loadFullItem(itemId, osId);
+            fullItem = await loadFullItem(itemId, osId, aindaAtual);
         } catch (error) {
             console.error('[Produção por Cor] Falha ao carregar modelo completo:', error);
         }
@@ -442,7 +633,11 @@
             return;
         }
         record.status = fullItem.status_impressao || fullItem.impressao || fullItem.status_producao || 'Aguardando';
-        if (!modeloEstaAguardando(record)) { render(); return; }
+        if (!modeloEstaAguardando(record)) {
+            reconcileProductAvailability();
+            render();
+            return;
+        }
         const shared = appState();
         shared.selectedOSItems = [];
         shared.combinacaoEntrePedidos = false;
@@ -455,7 +650,15 @@
         renderModels();
         try {
             await window.enviarParaPedido(itemId, osId, { aindaAtual });
-            if (aindaAtual()) local.ready = true;
+            if (!aindaAtual()) return;
+            local.ready = true;
+            const modeloAberto = () => aindaAtual()
+                && String(shared.activeOSItem?.itemId) === String(itemId)
+                && String(shared.activeOSItem?.osId) === String(osId);
+            if (modeloAberto()) {
+                conferirQrDoModeloAberto(record, fullItem, modeloAberto)
+                    .catch(error => console.warn('[Produção por Cor] Falha na conferência de QR Ideal:', error));
+            }
         } catch (error) {
             if (!aindaAtual()) return;
             closeOpenModel();
@@ -471,15 +674,18 @@
         if (!record) return;
         const status = select.value;
         const pageRequest = local.refreshId;
+        const aindaAtual = () => local.active && pageRequest === local.refreshId && local.records.includes(record);
         local.statusBusy.add(String(itemId));
         select.disabled = true;
         try {
-            const item = await loadFullItem(itemId, osId);
+            const item = await loadFullItem(itemId, osId, aindaAtual);
+            if (!aindaAtual()) return;
             if (!item) throw new Error('Modelo não carregado. Atualize a lista e tente novamente.');
-            // Sair da página durante a carga não deve disparar uma gravação atrasada.
-            if (!local.active || pageRequest !== local.refreshId || !local.records.includes(record)) return;
             const confirmed = await window.updateItemImpressao(itemId, osId, status);
-            if (confirmed === true) record.status = printStatus(status);
+            if (confirmed === true) {
+                record.status = printStatus(status);
+                reconcileProductAvailability();
+            }
         } catch (error) {
             if (typeof window.toast === 'function') window.toast(error.message || String(error), 'error');
         } finally {
@@ -501,7 +707,15 @@
             product.addEventListener('change', () => {
                 closeOpenModel();
                 local.productKey = product.value;
+                local.productLabel = local.products.get(local.productKey)?.label || '';
                 local.colorKey = '';
+                local.records = [];
+                local.error = '';
+                if (local.productKey) return refresh(true);
+                local.refreshId += 1;
+                local.loading = false;
+                local.refreshPending = false;
+                if (refreshButton) refreshButton.disabled = false;
                 render();
             });
         }
@@ -535,21 +749,22 @@
     }
 
     async function openPage() {
+        if (local.active) return;
         try {
-            if (!local.active) {
-                const shared = appState();
-                local.savedSelection = shared ? {
-                    selectedOSItems: shared.selectedOSItems,
-                    combinacaoEntrePedidos: shared.combinacaoEntrePedidos,
-                    pedidoAberto: shared.pedidoAberto,
-                } : null;
-                if (typeof window.fecharJanelaDoModelo === 'function') window.fecharJanelaDoModelo();
-                if (shared) { shared.selectedOSItems = []; shared.combinacaoEntrePedidos = false; }
-            }
+            const shared = appState();
+            local.savedSelection = shared ? {
+                selectedOSItems: shared.selectedOSItems,
+                combinacaoEntrePedidos: shared.combinacaoEntrePedidos,
+                pedidoAberto: shared.pedidoAberto,
+            } : null;
+            if (typeof window.fecharJanelaDoModelo === 'function') window.fecharJanelaDoModelo();
+            if (shared) { shared.selectedOSItems = []; shared.combinacaoEntrePedidos = false; }
             local.active = true;
             closeOpenModel();
             local.productKey = '';
+            local.productLabel = '';
             local.colorKey = '';
+            local.products.clear();
             bind();
             return await refresh();
         } catch (error) {
@@ -558,6 +773,7 @@
             local.active = true;
             local.loading = false;
             local.records = [];
+            local.products.clear();
             local.openItemId = null;
             local.openOSId = null;
             local.error = `Não foi possível abrir Produção por Cor: ${error.message || error}`;
@@ -599,6 +815,7 @@
             if (!local.active) return;
             local.opening += 1;
             local.ready = false;
+            window.limparAvisosQrIdealPorCor?.();
             local.openItemId = null;
             local.openOSId = null;
             setTimeout(() => { if (local.active) renderModels(); }, 0);
@@ -609,7 +826,10 @@
         const detail = event.detail || {};
         const record = local.records.find(item => String(item.modelId) === String(detail.itemId)
             && String(item.osId) === String(detail.osId));
-        if (record) record.status = detail.status;
+        if (record) {
+            record.status = detail.status;
+            reconcileProductAvailability();
+        }
         if (local.active) render();
     });
 

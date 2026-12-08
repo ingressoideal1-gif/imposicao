@@ -70,6 +70,14 @@ def test_janela_externa_no_navegador_preserva_identidade_e_fecha_apos_status():
     assert resultado.returncode == 0, resultado.stdout + resultado.stderr
 
 
+def test_pedidos_e_quantidades_sao_consultados_apos_selecionar_o_produto():
+    resultado = subprocess.run(
+        ["node", os.path.join(RAIZ, "tests", "producao_por_cor_carregamento_harness.js")],
+        cwd=RAIZ, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=45,
+    )
+    assert resultado.returncode == 0, resultado.stdout + resultado.stderr
+
+
 def test_janela_do_pedido_tem_adaptador_opcional_e_preserva_o_padrao():
     pedido = _ler("frontend/pedido.js")
     assert "window.PedidoJanelaExterna" in pedido

@@ -984,7 +984,7 @@ function mountFontPickers() {
 
 // - Utility -- Toast -
 
-function toast(msg, type = 'info') {
+function toast(msg, type = 'info', origemQrIdeal = null) {
 
     // 'warning' faltava aqui e o app já o usava em dezenas de chamadas: icons[type]
     // vinha undefined e o usuário lia "undefined Mensagem...". O fallback cobre
@@ -998,6 +998,8 @@ function toast(msg, type = 'info') {
     el.className = `toast toast-${type}`;
 
     el.innerHTML = `<span>${icons[type] || icons.info}</span> ${msg}`;
+
+    if (origemQrIdeal) el.dataset.avisoQrIdeal = origemQrIdeal;
 
     tc.appendChild(el);
 
@@ -27772,80 +27774,85 @@ async function carregarModelosGlobais(exigirSucesso = false, numerosDaPesquisa =
  * Contratos QR12 usam reservas exclusivas: a coluna legada so identifica os
  * candidatos, e a consulta autenticada confirma qual protocolo eles usam.
  */
-async function conferirColunasQrIdealDosPedidos() {
-    if (typeof window.conferirColunasQrIdeal !== 'function'
-        || typeof window.classificarModelosQrIdeal !== 'function') return;
-    const rodada = (conferirColunasQrIdealDosPedidos.rodada || 0) + 1;
-    conferirColunasQrIdealDosPedidos.rodada = rodada;
-    const usuario = window._currentUser?.id || window._acessoLocal || null;
+function producaoPorCorAtiva() {
+    if (typeof document === 'undefined') return false;
+    const view = document.getElementById('view-producao-cor');
+    return !!view && view.style.display !== 'none'
+        && (view.classList.contains('active') || view.style.display === 'block');
+}
+
+function limparAvisosQrIdealPorCor() {
+    const dentroDaTela = producaoPorCorAtiva();
+    if (dentroDaTela) {
+        // Invalida a leitura global em andamento na entrada da tela.
+        conferirColunasQrIdealDosPedidos.rodada = (conferirColunasQrIdealDosPedidos.rodada || 0) + 1;
+    }
+    const filtro = dentroDaTela ? '[data-aviso-qr-ideal]' : '[data-aviso-qr-ideal="por-cor"]';
+    document.querySelectorAll('#toast-container ' + filtro).forEach(aviso => aviso.remove());
+}
+window.limparAvisosQrIdealPorCor = limparAvisosQrIdealPorCor;
+
+async function apurarAvisosQrIdealDoPedido(pedido, modelosDoPedido, numeracoes, modeloSelecionado = null) {
     const avisados = [];
     const inconclusivos = [];
     const contratosInconclusivos = [];
-    await Promise.all(Object.keys(state.modelosGlobais || {}).map(async (pedido) => {
-        const classificacao = window.classificarModelosQrIdeal(
-            state.modelosGlobais[pedido] || [], state.numeracoes || []
-        );
-        const modelos = classificacao.ativos;
-        // Os sufixos apenas selecionam candidatos a uma colisao LEGADA, evitando
-        // uma consulta por pedido da lista inteira. Nao determinam a versao QR.
-        let choques = modelos.length < 2
-            ? [] : window.conferirColunasQrIdeal(pedido, modelos);
-        if (choques.length) {
-            try {
-                const contratos = await api('GET', '/qr-ideal/contratos?pedido=' + encodeURIComponent(pedido));
-                if (!Array.isArray(contratos) || contratos.some(c => !c || ![1, 2].includes(c.versao)
-                    || !/^\d+$/.test(String(c.modelo)) || String(c.pedido) !== String(pedido))
-                    || new Set(contratos.map(c => String(c.modelo))).size !== contratos.length) {
-                    throw new Error('Resposta de contratos inválida');
+    const classificacao = window.classificarModelosQrIdeal(modelosDoPedido, numeracoes);
+    const interessa = modelos => modeloSelecionado === null || modelos.includes(modeloSelecionado);
+    const descrever = ({ coluna, modelos }) => `pedido ${pedido}, coluna ${coluna}: modelos ${modelos.join(' e ')}`;
+    const contratoInconclusivo = ({ modelos }) => {
+        contratosInconclusivos.push(`pedido ${pedido}: modelos ${modelos.join(' e ')}`);
+    };
+    const ativos = classificacao.ativos;
+
+    // Os sufixos só identificam pares candidatos da regra legada. A versão é
+    // confirmada pelo contrato, depois de restringir a conferência ao modelo aberto.
+    const choques = window.conferirColunasQrIdeal(pedido, ativos)
+        .filter(choque => interessa(choque.modelos));
+    if (choques.length) {
+        try {
+            const contratos = await api('GET', '/qr-ideal/contratos?pedido=' + encodeURIComponent(pedido));
+            if (!Array.isArray(contratos) || contratos.some(c => !c || ![1, 2].includes(c.versao)
+                || !/^\d+$/.test(String(c.modelo)) || String(c.pedido) !== String(pedido))
+                || new Set(contratos.map(c => String(c.modelo))).size !== contratos.length) {
+                throw new Error('Resposta de contratos inválida');
+            }
+            const porModelo = new Map(contratos.map(c => [String(c.modelo), c]));
+            const pedidoLegado = contratos.some(c => c.versao === 1);
+            const selecionadoEhQr12 = modeloSelecionado !== null && porModelo.get(modeloSelecionado)?.versao === 2;
+            for (const choque of choques) {
+                // Sem contrato legado no pedido, uma ausência válida representa QR12 pendente.
+                if (!selecionadoEhQr12 && pedidoLegado && choque.modelos.some(m => !porModelo.has(m))) {
+                    contratoInconclusivo(choque);
                 }
-                const porModelo = new Map(contratos.map(c => [String(c.modelo), c]));
-                const pedidoLegado = contratos.some(c => c.versao === 1);
-                choques = choques.flatMap(c => {
-                    // Consulta valida sem contrato e reserva QR12 ainda pendente,
-                    // nao falha de conferencia. O servidor exige v2 nas novas
-                    // emissoes; a geracao continua exigindo o contrato reservado.
-                    // Um pedido que ja tem legado exige revisao dos modelos novos.
-                    if (pedidoLegado && c.modelos.some(m => !porModelo.has(String(m)))) {
-                        contratosInconclusivos.push(`pedido ${pedido}: modelos ${c.modelos.join(' e ')}`);
-                    }
-                    const legados = c.modelos.filter(m => porModelo.get(String(m))?.versao === 1);
-                    return legados.length > 1 ? [{ ...c, modelos: legados }] : [];
-                });
-            } catch (_) {
-                choques.forEach(c => contratosInconclusivos.push(`pedido ${pedido}: modelos ${c.modelos.join(' e ')}`));
-                choques = [];
+                const legados = choque.modelos.filter(m => porModelo.get(m)?.versao === 1);
+                if (legados.length > 1 && interessa(legados)) {
+                    avisados.push(descrever({ coluna: choque.coluna, modelos: legados }));
+                }
+            }
+        } catch (_) {
+            choques.forEach(contratoInconclusivo);
+        }
+    }
+
+    const desconhecidos = new Set(classificacao.desconhecidos);
+    if (desconhecidos.size) {
+        const possiveis = ativos.concat(classificacao.desconhecidos);
+        for (const choque of window.conferirColunasQrIdeal(pedido, possiveis)) {
+            if (interessa(choque.modelos) && choque.modelos.some(m => desconhecidos.has(m))) {
+                inconclusivos.push(descrever(choque));
             }
         }
-        choques.forEach(c => avisados.push(
-            `pedido ${pedido}, coluna ${c.coluna}: modelos ${c.modelos.join(' e ')}`
-        ));
+    }
+    return { avisados, inconclusivos, contratosInconclusivos };
+}
 
-        // Nao chama ausencia de dado de "seguro": se uma numeracao vinculada
-        // nao estiver legivel no catalogo e puder colidir com outra candidata,
-        // o operador recebe uma mensagem de verificacao, nao uma falsa certeza.
-        const possiveis = modelos.concat(classificacao.desconhecidos);
-        if (classificacao.desconhecidos.length && possiveis.length > 1) {
-            const desconhecidos = new Set(classificacao.desconhecidos);
-            window.conferirColunasQrIdeal(pedido, possiveis).forEach(c => {
-                if (c.modelos.some(m => desconhecidos.has(String(m)))) {
-                    inconclusivos.push(
-                        `pedido ${pedido}, coluna ${c.coluna}: modelos ${c.modelos.join(' e ')}`
-                    );
-                }
-            });
-        }
-    }));
-    if (rodada !== conferirColunasQrIdealDosPedidos.rodada
-        || usuario !== (window._currentUser?.id || window._acessoLocal || null)) return;
-    if (!avisados.length && !inconclusivos.length && !contratosInconclusivos.length) return;
-    if (avisados.length) console.warn('[QR Ideal] choque de coluna:', avisados);
-    // Chamava `showToast`, que nao existe em lugar nenhum do frontend -- a
-    // funcao de aviso deste projeto chama-se `toast`. O guard `typeof` fazia
-    // a chamada falhar em silencio, e o operador nunca via este aviso: so o
-    // console. Achado na auditoria da documentacao de 15/08/2026, que dizia
-    // "o painel avisa sobre o pedido inteiro" e nao avisava.
+function emitirAvisosQrIdeal(resultados, avisar) {
+    const avisados = resultados.flatMap(resultado => resultado.avisados);
+    const inconclusivos = resultados.flatMap(resultado => resultado.inconclusivos);
+    const contratosInconclusivos = resultados.flatMap(resultado => resultado.contratosInconclusivos);
     if (avisados.length) {
-        toast(
+        console.warn('[QR Ideal] choque de coluna:', avisados);
+        avisar(
             `⚠️ QR Ideal — ${avisados.join('; ')}. Estes modelos gerariam ingressos ` +
             `com o mesmo código no mesmo evento. Não imprimir com QR Ideal antes de resolver.`,
             'error'
@@ -27853,20 +27860,47 @@ async function conferirColunasQrIdealDosPedidos() {
     }
     if (inconclusivos.length) {
         console.warn('[QR Ideal] conferencia inconclusiva:', inconclusivos);
-        toast(
+        avisar(
             `⚠️ QR Ideal — não foi possível verificar a numeração de ${inconclusivos.join('; ')}. ` +
             `Recarregue o catálogo antes de imprimir com QR Ideal.`,
             'warning'
         );
     }
     if (contratosInconclusivos.length) {
-        toast(
+        avisar(
             `⚠️ QR Ideal — não foi possível confirmar os contratos de ${contratosInconclusivos.join('; ')}. ` +
             `Não imprimir com QR Ideal antes de concluir a conferência.`,
             'warning'
         );
     }
 }
+
+async function conferirColunasQrIdealDosPedidos() {
+    if (producaoPorCorAtiva() || typeof window.conferirColunasQrIdeal !== 'function'
+        || typeof window.classificarModelosQrIdeal !== 'function') return;
+    const rodada = (conferirColunasQrIdealDosPedidos.rodada || 0) + 1;
+    conferirColunasQrIdealDosPedidos.rodada = rodada;
+    const usuario = window._currentUser?.id || window._acessoLocal || null;
+    const numeracoes = state.numeracoes || [];
+    const resultados = await Promise.all(Object.entries(state.modelosGlobais || {}).map(([pedido, modelos]) =>
+        apurarAvisosQrIdealDoPedido(pedido, modelos, numeracoes)
+    ));
+    if (producaoPorCorAtiva() || rodada !== conferirColunasQrIdealDosPedidos.rodada
+        || usuario !== (window._currentUser?.id || window._acessoLocal || null)) return;
+    emitirAvisosQrIdeal(resultados, (mensagem, tipo) =>
+        toast(mensagem, tipo, 'global'));
+}
+
+async function conferirQrIdealDoModeloPorCor({ pedido, modelo, modelos, numeracoes, aindaAtual }) {
+    const usuario = window._currentUser?.id || window._acessoLocal || null;
+    const podeAvisar = () => producaoPorCorAtiva() && aindaAtual()
+        && usuario === (window._currentUser?.id || window._acessoLocal || null);
+    if (!podeAvisar() || typeof window.conferirColunasQrIdeal !== 'function'
+        || typeof window.classificarModelosQrIdeal !== 'function') return;
+    const resultado = await apurarAvisosQrIdealDoPedido(pedido, modelos, numeracoes, String(modelo));
+    if (podeAvisar()) emitirAvisosQrIdeal([resultado], (mensagem, tipo) => toast(mensagem, tipo, 'por-cor'));
+}
+window.conferirQrIdealDoModeloPorCor = conferirQrIdealDoModeloPorCor;
 
 
 

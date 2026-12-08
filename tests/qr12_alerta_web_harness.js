@@ -1,7 +1,8 @@
 const fs = require('node:fs'), vm = require('node:vm'), assert = require('node:assert/strict');
 const fonte = fs.readFileSync('frontend/script.js', 'utf8');
 function extrair(nome) {
-    const inicio = fonte.indexOf('\nasync function ' + nome + '(');
+    const inicio = ['async function ', 'function '].map(prefixo =>
+        fonte.indexOf('\n' + prefixo + nome + '(')).find(posicao => posicao >= 0);
     assert(inicio >= 0, nome);
     return fonte.slice(inicio, fonte.indexOf('\n}', inicio) + 2);
 }
@@ -11,7 +12,18 @@ function ambiente(nuvem = true) {
         {id:1001859, amostra_num_id:'qr'}, {id:1001959, amostra_num_id:'qr'}
     ]}, numeracoes:[{id:'qr', elements:[{type:'QR_IDEAL'}]}]},
         console:{warn(){}}, SERVIDA_PELA_NUVEM:nuvem, API_BASE_URL:'', API_PAINEL:'https://nuvem.invalid/painel',
-        toast:(mensagem,tipo) => avisos.push({mensagem,tipo}),
+        porCorAtiva:false,
+        document:{
+            getElementById: id => id === 'view-producao-cor'
+                ? {style:{}, classList:{contains:classe => classe === 'active' && c.porCorAtiva}} : null,
+            querySelectorAll: seletor => {
+                const todos = seletor === '#toast-container [data-aviso-qr-ideal]';
+                assert(todos || seletor === '#toast-container [data-aviso-qr-ideal="por-cor"]');
+                return avisos.filter(aviso => todos ? aviso.origem : aviso.origem === 'por-cor')
+                    .map(aviso => ({remove:() => avisos.splice(avisos.indexOf(aviso),1)}));
+            }
+        },
+        toast:(mensagem,tipo,origem) => avisos.push({mensagem,tipo,origem}),
         contratos:[{pedido:23063,modelo:1001859,versao:2},{pedido:23063,modelo:1001959,versao:2}],
         falhar:false, aguardar:null,
         fetch:async (url,opts) => {
@@ -26,7 +38,10 @@ function ambiente(nuvem = true) {
     c.window=c;
     vm.createContext(c);
     vm.runInContext(fs.readFileSync('frontend/qr-ideal-colunas.js','utf8'),c);
-    vm.runInContext(['api','apiSemConfirmacao','conferirColunasQrIdealDosPedidos'].map(extrair).join('\n'),c);
+    const funcoes = ['api', 'apiSemConfirmacao', 'producaoPorCorAtiva', 'limparAvisosQrIdealPorCor',
+        'apurarAvisosQrIdealDoPedido', 'emitirAvisosQrIdeal', 'conferirColunasQrIdealDosPedidos',
+        'conferirQrIdealDoModeloPorCor'];
+    vm.runInContext(funcoes.map(extrair).join('\n'),c);
     return {c,avisos,pedidos};
 }
 (async()=>{
@@ -79,5 +94,106 @@ function ambiente(nuvem = true) {
     a.c.state.modelosGlobais={};
     await a.c.conferirColunasQrIdealDosPedidos(); terminar(); await antiga;
     ok(a.avisos.length===0,'resultado atrasado nao reapresenta aviso de uma conferencia antiga');
+    const porCor = ambiente();
+    porCor.c.porCorAtiva = true;
+    porCor.c.falhar = true;
+    await porCor.c.conferirColunasQrIdealDosPedidos();
+    ok(porCor.pedidos.length===0 && porCor.avisos.length===0, 'Produção por Cor não dispara conferência global');
+
+    const modelosDaSelecao = [
+        ...porCor.c.state.modelosGlobais[23063],
+        {id:1001858, amostra_num_id:'qr'},
+        {id:1001958, amostra_num_id:'qr'},
+        {id:1001849, amostra_num_id:'qr'}
+    ];
+    let selecaoAtual = true;
+    const conferirSelecionado = modelo => porCor.c.conferirQrIdealDoModeloPorCor({
+        pedido:23063, modelo, modelos:modelosDaSelecao, numeracoes:porCor.c.state.numeracoes,
+        aindaAtual:() => selecaoAtual
+    });
+    await conferirSelecionado(1001849);
+    ok(porCor.pedidos.length===0 && porCor.avisos.length===0, 'pares de outros modelos não iniciam leitura do selecionado');
+
+    await conferirSelecionado(1001859);
+    ok(porCor.pedidos.length===1 && porCor.avisos.length===1
+        && porCor.avisos[0].origem==='por-cor' && porCor.avisos[0].tipo==='warning'
+        && porCor.avisos[0].mensagem.includes('1001859 e 1001959')
+        && !porCor.avisos[0].mensagem.includes('1001858'), 'falha de consulta mantém só o aviso do par selecionado');
+
+    porCor.avisos.length=0;
+    porCor.c.falhar=false;
+    porCor.c.contratos=[];
+    await conferirSelecionado(1001859);
+    ok(porCor.avisos.length===0, 'Produção por Cor não avisa quando a reserva QR12 está pendente');
+
+    porCor.c.contratos=[
+        {pedido:23063,modelo:1001859,versao:2},
+        {pedido:23063,modelo:1001959,versao:1},
+        {pedido:23063,modelo:1002059,versao:1}
+    ];
+    modelosDaSelecao.push({id:1002059,amostra_num_id:'qr'});
+    await conferirSelecionado(1001859);
+    ok(porCor.avisos.length===0, 'modelo QR12 não recebe erro de colisão entre outros dois legados');
+    const outroLegado = porCor.c.contratos.pop();
+    await conferirSelecionado(1001859);
+    ok(porCor.avisos.length===0, 'modelo QR12 confirmado independe de contrato ausente de outro modelo');
+    await conferirSelecionado(1002059);
+    ok(porCor.avisos.length===1 && porCor.avisos[0].tipo==='warning'
+        && porCor.avisos[0].mensagem.includes('confirmar os contratos'),
+        'modelo ainda sem contrato permanece inconclusivo no pedido legado');
+    porCor.avisos.length=0;
+    porCor.c.contratos.push(outroLegado);
+    await conferirSelecionado(1001959);
+    ok(porCor.avisos.length===1 && porCor.avisos[0].tipo==='error'
+        && porCor.avisos[0].mensagem.includes('1001959 e 1002059')
+        && !porCor.avisos[0].mensagem.includes('1001859'), 'par legado do modelo aberto mantém o alerta real');
+
+    porCor.avisos.length=0;
+    modelosDaSelecao.push({id:1002049,amostra_num_id:'desconhecida'});
+    const consultasAntesDoCatalogo = porCor.pedidos.length;
+    await conferirSelecionado(1001849);
+    ok(porCor.pedidos.length===consultasAntesDoCatalogo && porCor.avisos.length===1
+        && porCor.avisos[0].mensagem.includes('verificar a numeração')
+        && porCor.avisos[0].mensagem.includes('1001849 e 1002049'), 'falha no catálogo do par ativo continua visível');
+
+    porCor.avisos.length=0;
+    porCor.c.falhar=true;
+    porCor.c.aguardar=new Promise(r=>{terminar=r;});
+    const respostaDaSelecaoAntiga=conferirSelecionado(1001859);
+    selecaoAtual=false;
+    terminar();
+    await respostaDaSelecaoAntiga;
+    ok(porCor.avisos.length===0, 'resposta atrasada da seleção anterior não mostra aviso');
+
+    porCor.c.porCorAtiva=false;
+    selecaoAtual=true;
+    const consultasForaDaTela=porCor.pedidos.length;
+    await conferirSelecionado(1001859);
+    ok(porCor.pedidos.length===consultasForaDaTela && porCor.avisos.length===0, 'auditoria de modelo só existe em Produção por Cor');
+
+    const entrando = ambiente();
+    entrando.c.falhar=true;
+    await entrando.c.conferirColunasQrIdealDosPedidos();
+    ok(entrando.avisos.length===1 && entrando.avisos[0].origem==='global', 'aviso global da conferência pode ser removido');
+    entrando.c.toast('Outro aviso','warning');
+    entrando.c.aguardar=new Promise(r=>{terminar=r;});
+    const respostaDoGlobal=entrando.c.conferirColunasQrIdealDosPedidos();
+    entrando.c.porCorAtiva=true;
+    entrando.c.limparAvisosQrIdealPorCor();
+    ok(entrando.avisos.length===1 && entrando.avisos[0].mensagem==='Outro aviso', 'entrada remove QR Ideal sem remover outros avisos');
+    entrando.c.porCorAtiva=false;
+    terminar();
+    await respostaDoGlobal;
+    ok(entrando.avisos.length===1, 'auditoria global antiga continua inválida ao sair antes da resposta');
+    const foraDaTela = ambiente();
+    foraDaTela.c.falhar=true;
+    foraDaTela.c.aguardar=new Promise(r=>{terminar=r;});
+    foraDaTela.c.toast('Aviso da seleção anterior','warning','por-cor');
+    const respostaDaNovaTela=foraDaTela.c.conferirColunasQrIdealDosPedidos();
+    foraDaTela.c.limparAvisosQrIdealPorCor();
+    terminar();
+    await respostaDaNovaTela;
+    ok(foraDaTela.avisos.length===1 && foraDaTela.avisos[0].origem==='global',
+        'saída limpa o aviso do modelo sem cancelar a conferência da próxima tela');
     console.log(JSON.stringify({checks,servicosExternos:false}));
 })().catch(e=>{console.error(e);process.exitCode=1;});
