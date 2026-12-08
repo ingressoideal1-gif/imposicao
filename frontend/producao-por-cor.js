@@ -2,7 +2,8 @@
  * Produção por Cor
  *
  * Lista modelos por produto/cor e usa a janela compartilhada do Pedido.
- * A carga de pedidos e as gravações continuam nos caminhos comuns do painel.
+ * No NewProd, o seletor usa a fila sincronizada na estação. A conferência
+ * para abrir um modelo e as gravações continuam nos caminhos comuns.
  */
 (function () {
     'use strict';
@@ -10,6 +11,10 @@
     const local = {
         active: false,
         loading: false,
+        pilotQueue: null,
+        loadingDetails: false,
+        detailError: '',
+        detailRequest: null,
         records: [],
         colors: [],
         productKey: '',
@@ -200,7 +205,143 @@
             .filter(modeloEstaAguardando);
     }
 
+    const chaveDaOrigem = model => `${model.id_int}:${model.id_produto_proposta_origem}`;
+    const chaveDoModelo = model => `${model.id_int}:${model.id}`;
+
+    function indexarFilaLocal(dados) {
+        const { lista, preparados } = dados;
+        const ignorados = new Set(lista.artes.filter(arte => norm(arte.status) === 'ignorar')
+            .map(arte => String(arte.id_int)));
+        const pedidos = new Map(lista.pedidos.filter(pedido => !ignorados.has(String(pedido.id_int))
+            && window.pedidoNaGrafica(pedido) && !window.pedidoJaPassouDaGrafica(pedido))
+            .map(pedido => [String(pedido.id_int), pedido]));
+        const origens = new Map(lista.origens.map(origem => [`${origem.id_int}:${origem.id}`, origem]));
+        const nomes = new Map(lista.produtos.map(produto => [String(produto.id_produto), produto.nomeReal]));
+        const completos = new Map();
+        for (const { pedido, snapshot } of preparados) {
+            if (!pedidos.has(String(pedido))) continue;
+            for (const modelo of snapshot?.modelos || []) {
+                if (String(modelo.id_int) === String(pedido)) {
+                    completos.set(chaveDoModelo(modelo), { modelo, numeracoes: snapshot.numeracoes || [] });
+                }
+            }
+        }
+
+        const modelos = lista.modelos.filter(modelo => pedidos.has(String(modelo.id_int)));
+        // Na entrada, lê identidade e status. Quantidade, cor e prazo são
+        // resolvidos apenas para as linhas do produto selecionado.
+        const status = modelos.map(modelo => ({
+            id: modelo.id, id_int: modelo.id_int, status_impressao: modelo.status_impressao,
+            status_producao: modelo.status_producao, status_impressao_em: modelo.status_impressao_em,
+            status_impressao_registrado_em: modelo.status_impressao_registrado_em,
+        }));
+        window.PilotoOffline.aplicarConfirmacoesPorCor(status, dados);
+        const produtos = new Map();
+        const linhasPorModelo = new Map();
+        modelos.forEach((modelo, indice) => {
+            const situacao = status[indice].status_impressao || status[indice].status_producao || 'Aguardando';
+            const candidato = completos.get(chaveDoModelo(modelo));
+            const completo = candidato && chaveDaOrigem(candidato.modelo) === chaveDaOrigem(modelo) ? candidato : null;
+            const origem = origens.get(chaveDaOrigem(modelo));
+            const id = origem?.id_produto ?? modelo.id_produto ?? modelo.produto_id
+                ?? completo?.modelo.id_produto ?? completo?.modelo.produto_id;
+            const temId = id != null && id !== '';
+            const key = temId ? `id:${id}` : `origem:${modelo.id_int}:${modelo.id_produto_proposta_origem || modelo.id}`;
+            const label = origem?.nome_produto || nomes.get(String(id))
+                || (temId ? `Produto #${id}` : `Produto não identificado · pedido #${modelo.id_int}`);
+            if (!produtos.has(key)) produtos.set(key, { key, label, linhas: [] });
+            const linha = { modelo, completo, origem, situacao };
+            produtos.get(key).linhas.push(linha);
+            linhasPorModelo.set(chaveDoModelo(modelo), linha);
+        });
+        return { dados, pedidos, produtos, linhasPorModelo };
+    }
+
+    function detalheLocal({ modelo, completo }) {
+        if (!completo) return null;
+        // A fila pode trazer um vínculo mais recente que a cópia preparada.
+        if (modelo.amostra_num_id !== undefined && text(modelo.amostra_num_id) !== text(completo.modelo.amostra_num_id)) return null;
+        return completo;
+    }
+
+    async function completarModelosLocais(faltantes, signal) {
+        const client = typeof supabaseClient !== 'undefined' ? supabaseClient : window.supabaseClient;
+        if (!faltantes.length || !client || window.navigator?.onLine === false) return new Map();
+        const modelos = new Map();
+        const prazo = new AbortController();
+        const cancelar = () => prazo.abort();
+        signal.addEventListener('abort', cancelar, { once: true });
+        const limite = setTimeout(cancelar, 5000);
+        const expirou = new Promise(resolve => prazo.signal.addEventListener('abort', resolve, { once: true }));
+        try {
+            for (let inicio = 0; inicio < faltantes.length; inicio += 100) {
+                if (signal.aborted || prazo.signal.aborted) break;
+                const lote = faltantes.slice(inicio, inicio + 100);
+                const chaves = new Map(lote.map(modelo => [chaveDoModelo(modelo), chaveDaOrigem(modelo)]));
+                const consulta = client.from('pedidos_modelos')
+                    .select('id,id_int,id_produto_proposta_origem,padrao,amostra_cor_id,amostra_num_id,gabarito_operacional,numeracao_inicio,numeracao_fim,verso_tipo,bloco')
+                    .in('id', lote.map(modelo => modelo.id)).abortSignal(prazo.signal);
+                const resposta = await Promise.race([consulta, expirou]);
+                if (prazo.signal.aborted || resposta?.error || !Array.isArray(resposta?.data)) break;
+                for (const modelo of resposta.data) {
+                    if (chaves.get(chaveDoModelo(modelo)) === chaveDaOrigem(modelo)) modelos.set(chaveDoModelo(modelo), modelo);
+                }
+            }
+        } catch (error) {
+            if (!prazo.signal.aborted) console.warn('[Produção por Cor] Detalhes online indisponíveis:', error);
+        } finally {
+            clearTimeout(limite);
+            signal.removeEventListener('abort', cancelar);
+        }
+        return modelos;
+    }
+
+    async function loadLocalRecords(fila, produto, signal) {
+        const aguardando = linha => modeloEstaAguardando({ status: linha.situacao });
+        const faltantes = produto.linhas.filter(linha => aguardando(linha) && !detalheLocal(linha)).map(linha => linha.modelo);
+        const online = await completarModelosLocais(faltantes, signal);
+        if (signal.aborted) return [];
+        const linhas = produto.linhas.filter(aguardando);
+        const cores = fila.dados.catalogos?.cores || appState()?.cores || [];
+        const selecionados = new Set(linhas.map(({ modelo }) => String(modelo.id_int)));
+        const prazos = new Map(fila.dados.lista.prazos.filter(prazo => selecionados.has(String(prazo.id_int)))
+            .map(prazo => [String(prazo.id_int), prazo.data_termino]));
+        return linhas.map(linha => {
+            const { modelo, origem, situacao } = linha;
+            const completo = detalheLocal(linha);
+            const pedido = fila.pedidos.get(String(modelo.id_int));
+            const detalhe = completo?.modelo || online.get(chaveDoModelo(modelo));
+            const cor = detalhe ? colorInfo(detalhe, cores, origem)
+                : { key: 'cor-a-conferir', label: 'Cor a conferir', swatch: '#64748b' };
+            const numeracoes = completo?.numeracoes || [];
+            const numId = detalhe && (typeof reconciliarCorNumDoModelo === 'function'
+                ? reconciliarCorNumDoModelo(detalhe, cores, numeracoes).numId : detalhe.amostra_num_id);
+            const num = numeracoes.find(item => String(item.id) === String(numId || origem?.amostra_num_id));
+            const verso = detalhe ? (num && typeof window.isNumeracaoDuplex === 'function'
+                ? window.isNumeracaoDuplex(num)
+                : ['fxverso', 'verso comum', 'verso fixo', 'verso variavel', 'frente e verso'].includes(norm(detalhe.verso_tipo))) : null;
+            const prazo = prazos.get(String(modelo.id_int));
+            return {
+                modelId: modelo.id, osId: `vibe_${modelo.id_int}`, orderNumber: modelo.id_int,
+                client: (typeof nomePreferencialDaProposta === 'function' ? nomePreferencialDaProposta(pedido) : pedido.cliente) || '—',
+                deadline: typeof comporPrazoDoERP === 'function' ? comporPrazoDoERP(prazo, null) : prazo,
+                productKey: produto.key, productLabel: produto.label,
+                colorKey: cor.key, colorLabel: cor.label, colorSwatch: cor.swatch,
+                modelLabel: modelo.nome_modelo || detalhe?.nome_modelo || origem?.modelo_descri || `Modelo ${modelo.id}`,
+                quantity: modelo.quantidade ?? 0,
+                numbering: [detalhe?.numeracao_inicio, detalhe?.numeracao_fim].filter(v => v != null && v !== '').join(' – ')
+                    || detalhe?.gabarito_operacional || '—',
+                back: verso === null ? '—' : verso ? 'FxVerso' : 'Frente',
+                status: situacao, block: detalhe?.bloco,
+            };
+        });
+    }
+
     function products() {
+        if (local.pilotQueue) return [...local.pilotQueue.produtos.values()]
+            .filter(produto => produto.key === local.productKey
+                || produto.linhas.some(linha => modeloEstaAguardando({ status: linha.situacao })))
+            .sort((a, b) => a.label.localeCompare(b.label, 'pt-BR'));
         const map = new Map();
         local.records.filter(modeloEstaAguardando).forEach(record => {
             if (!map.has(record.productKey)) map.set(record.productKey, record.productLabel);
@@ -254,7 +395,7 @@
         const placeholder = local.loading ? 'Carregando produtos…'
             : local.error ? 'Falha ao carregar produtos'
                 : list.length ? 'Selecione um produto' : 'Nenhum produto aguardando';
-        select.disabled = local.loading || !!local.error || !list.length;
+        select.disabled = local.loading || !!local.error || !list.length || local.statusBusy.size > 0;
         select.innerHTML = `<option value="" ${local.productKey ? '' : 'selected'}>${placeholder}</option>`
             + list.map(product => `<option value="${esc(product.key)}" ${product.key === local.productKey ? 'selected' : ''}>${esc(product.label)}</option>`).join('');
     }
@@ -270,7 +411,9 @@
         if (!list.some(color => color.key === local.colorKey)) local.colorKey = '';
         const target = byId('ppc-color-list');
         if (!target) return;
-        target.innerHTML = list.length ? list.map(color => `
+        target.innerHTML = local.loadingDetails ? '<div class="ppc-message">Carregando cores…</div>'
+            : local.detailError ? '<div class="ppc-message">Use Atualizar lista para tentar novamente.</div>'
+            : list.length ? list.map(color => `
             <button type="button" class="ppc-color-button ${color.key === local.colorKey ? 'active' : ''}" data-color-key="${esc(color.key)}">
                 <span class="ppc-swatch" style="--ppc-swatch:${esc(color.swatch)}"></span>
                 <span>${esc(color.label)}</span>
@@ -304,15 +447,16 @@
         const subtitle = byId('ppc-list-subtitle');
         const summary = byId('ppc-summary');
         if (title) title.textContent = product ? product.label : 'Modelos';
-        if (subtitle) subtitle.textContent = color ? `${color.label} · somente modelos aguardando deste produto e desta cor` : 'Selecione uma cor.';
+        if (subtitle) subtitle.textContent = color ? `${color.label} · somente modelos aguardando deste produto e desta cor`
+            : local.pilotQueue?.dados.parcial ? 'Lista parcial da estação. Exibindo os pedidos preparados.' : 'Selecione uma cor.';
         if (summary) summary.textContent = filtered.length ? `${filtered.length} modelo${filtered.length === 1 ? '' : 's'}` : '';
 
-        if (local.error || local.loading || !filtered.length) {
+        if (local.error || local.detailError || local.loading || local.loadingDetails || !filtered.length) {
             if (body) body.innerHTML = '';
             if (wrap) wrap.hidden = true;
             if (message) {
                 message.hidden = false;
-                message.textContent = local.error || (local.loading ? 'Carregando…'
+                message.textContent = local.error || local.detailError || (local.loadingDetails ? 'Carregando os modelos do produto…'
                     : (!local.productKey ? 'Selecione um produto.'
                         : (!local.colorKey ? 'Selecione uma cor.' : 'Nenhum modelo aguardando para este produto e esta cor.')));
             }
@@ -359,25 +503,72 @@
         safeWindowBeforeRender();
     }
 
-    async function refresh() {
+    function cancelarDetalhes() {
+        local.detailRequest?.abort();
+        local.detailRequest = null;
+        local.loadingDetails = false;
+        local.detailError = '';
+    }
+
+    async function carregarProdutoLocal(colorKey = '') {
+        cancelarDetalhes();
+        local.records = [];
+        local.colorKey = '';
+        const fila = local.pilotQueue;
+        const produto = fila?.produtos.get(local.productKey);
+        if (!produto) { render(); return; }
+        const controle = new AbortController();
+        local.detailRequest = controle;
+        local.loadingDetails = true;
+        render();
+        try {
+            const registros = await loadLocalRecords(fila, produto, controle.signal);
+            if (controle.signal.aborted) return;
+            local.records = registros;
+            local.colorKey = colorKey;
+        } catch (error) {
+            if (controle.signal.aborted) return;
+            console.error('[Produção por Cor] Falha ao carregar produto:', error);
+            local.detailError = 'Não foi possível carregar os modelos deste produto. Atualize a lista e tente novamente.';
+        } finally {
+            if (local.detailRequest === controle) {
+                local.detailRequest = null;
+                local.loadingDetails = false;
+                render();
+            }
+        }
+    }
+
+    async function refresh(atualizar = true) {
         if (!local.active || local.loading) return;
         if (local.statusBusy.size) { local.refreshPending = true; return; }
         local.refreshPending = false;
         const request = ++local.refreshId;
+        const piloto = window.PilotoOffline;
+        const colorKey = local.colorKey;
         closeOpenModel();
+        cancelarDetalhes();
+        if (piloto?.dadosPorCor) local.records = [];
         local.loading = true;
         local.error = '';
         render();
         const refreshButton = byId('ppc-refresh');
         if (refreshButton) refreshButton.disabled = true;
         try {
-            const records = await loadRecords();
-            if (!local.active || request !== local.refreshId) return;
-            local.records = records;
+            if (piloto?.dadosPorCor) {
+                const dados = await piloto.dadosPorCor(atualizar);
+                if (!local.active || request !== local.refreshId) return;
+                local.pilotQueue = indexarFilaLocal(dados);
+            } else {
+                const records = await loadRecords();
+                if (!local.active || request !== local.refreshId) return;
+                local.records = records;
+            }
         } catch (error) {
             console.error('[Produção por Cor] Falha ao carregar:', error);
             if (!local.active || request !== local.refreshId) return;
             local.records = [];
+            local.pilotQueue = null;
             local.error = `Não foi possível carregar: ${error.message || error}`;
         } finally {
             if (request === local.refreshId) {
@@ -385,6 +576,9 @@
                 if (refreshButton) refreshButton.disabled = false;
                 render();
             }
+        }
+        if (local.active && request === local.refreshId && local.pilotQueue && local.productKey) {
+            return carregarProdutoLocal(colorKey);
         }
     }
 
@@ -441,8 +635,18 @@
         return aindaAtual() ? item : null;
     }
 
+    function registrarStatus(record, status) {
+        record.status = status;
+        atualizarStatusDaFila(record.orderNumber, record.modelId, status);
+    }
+
+    function atualizarStatusDaFila(pedido, item, status) {
+        const linha = local.pilotQueue?.linhasPorModelo.get(`${pedido}:${item}`);
+        if (linha) linha.situacao = status;
+    }
+
     async function openModel(itemId, osId) {
-        if (!local.active || local.loading || local.error || local.statusBusy.size) return;
+        if (!local.active || local.loading || local.error || local.loadingDetails || local.detailError || local.statusBusy.size) return;
         const record = modelosDoFiltro(local.records, local.productKey, local.colorKey)
             .find(item => String(item.modelId) === String(itemId) && String(item.osId) === String(osId));
         if (!record) return;
@@ -459,6 +663,11 @@
         const aindaAtual = () => local.active && request === local.opening && modeloEstaAguardando(record);
         let fullItem = null;
         try {
+            if (local.pilotQueue) {
+                const ordem = await window.PilotoOffline.prepararOrdemPorCor(record.orderNumber, local.pilotQueue.dados, aindaAtual);
+                if (!aindaAtual()) return;
+                if (!ordem) throw new Error('Pedido indisponível na lista da estação. Atualize a lista.');
+            }
             fullItem = await prepareLocalItem(itemId, osId, aindaAtual);
         } catch (error) {
             console.error('[Produção por Cor] Falha ao carregar modelo completo:', error);
@@ -472,7 +681,7 @@
             if (typeof window.toast === 'function') window.toast('Não foi possível carregar a arte completa deste modelo.', 'error');
             return;
         }
-        record.status = fullItem.status_impressao || fullItem.impressao || fullItem.status_producao || 'Aguardando';
+        registrarStatus(record, fullItem.status_impressao || fullItem.impressao || fullItem.status_producao || 'Aguardando');
         if (!modeloEstaAguardando(record)) { render(); return; }
         const shared = appState();
         shared.selectedOSItems = [];
@@ -514,20 +723,28 @@
     async function changeStatus(select) {
         const itemId = select.dataset.statusItem;
         const osId = select.dataset.statusOs;
-        if (!local.active || local.loading || local.error || local.statusBusy.has(String(itemId))) return;
+        if (!local.active || local.loading || local.error || local.loadingDetails || local.detailError
+            || local.statusBusy.has(String(itemId))) return;
         const record = local.records.find(item => String(item.modelId) === String(itemId) && String(item.osId) === String(osId));
         if (!record) return;
         const status = select.value;
         const pageRequest = local.refreshId;
+        const aindaAtual = () => local.active && pageRequest === local.refreshId && local.records.includes(record);
         local.statusBusy.add(String(itemId));
         select.disabled = true;
+        renderProducts();
         try {
+            if (local.pilotQueue) {
+                const ordem = await window.PilotoOffline.prepararOrdemPorCor(record.orderNumber, local.pilotQueue.dados, aindaAtual);
+                if (!aindaAtual()) return;
+                if (!ordem) throw new Error('Pedido indisponível na lista da estação. Atualize a lista.');
+            }
             const item = await loadFullItem(itemId, osId);
             if (!item) throw new Error('Modelo não carregado. Atualize a lista e tente novamente.');
             // Sair da página durante a carga não deve disparar uma gravação atrasada.
-            if (!local.active || pageRequest !== local.refreshId || !local.records.includes(record)) return;
+            if (!aindaAtual()) return;
             const confirmed = await window.updateItemImpressao(itemId, osId, status);
-            if (confirmed === true) record.status = printStatus(status);
+            if (confirmed === true && aindaAtual()) registrarStatus(record, printStatus(status));
         } catch (error) {
             if (typeof window.toast === 'function') window.toast(error.message || String(error), 'error');
         } finally {
@@ -546,10 +763,11 @@
         const refreshButton = byId('ppc-refresh');
         if (product && !product.dataset.ppcBound) {
             product.dataset.ppcBound = '1';
-            product.addEventListener('change', () => {
+            product.addEventListener('change', async () => {
                 closeOpenModel();
                 local.productKey = product.value;
                 local.colorKey = '';
+                if (local.pilotQueue) return carregarProdutoLocal();
                 render();
             });
         }
@@ -583,6 +801,7 @@
     }
 
     async function openPage() {
+        if (local.active) return;
         try {
             if (!local.active) {
                 window.limparAvisosQrIdealPorCor?.();
@@ -600,7 +819,7 @@
             local.productKey = '';
             local.colorKey = '';
             bind();
-            return await refresh();
+            return await refresh(false);
         } catch (error) {
             // Falha ao preparar a janela compartilhada também precisa aparecer;
             // antes ocorria antes do try de refresh e deixava o select estático.
@@ -618,9 +837,12 @@
     function leavePage() {
         if (!local.active) return;
         closeOpenModel();
+        cancelarDetalhes();
         local.active = false;
         local.refreshId += 1;
         local.loading = false;
+        local.pilotQueue = null;
+        local.records = [];
         const shared = appState();
         if (shared && local.savedSelection) Object.assign(shared, local.savedSelection);
         local.savedSelection = null;
@@ -659,7 +881,8 @@
         const detail = event.detail || {};
         const record = local.records.find(item => String(item.modelId) === String(detail.itemId)
             && String(item.osId) === String(detail.osId));
-        if (record) record.status = detail.status;
+        if (record) registrarStatus(record, detail.status);
+        else if (String(detail.osId).startsWith('vibe_')) atualizarStatusDaFila(String(detail.osId).slice(5), detail.itemId, detail.status);
         if (local.active) render();
     });
 
