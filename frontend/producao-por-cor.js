@@ -350,6 +350,7 @@
     function closeOpenModel() {
         local.opening += 1;
         local.ready = false;
+        window.limparAvisosQrIdealPorCor?.();
         if (local.openItemId && typeof window.fecharJanelaDoModelo === 'function') {
             window.fecharJanelaDoModelo();
         }
@@ -485,11 +486,28 @@
         renderModels();
         try {
             await window.enviarParaPedido(itemId, osId, { aindaAtual });
-            if (aindaAtual()) local.ready = true;
         } catch (error) {
             if (!aindaAtual()) return;
             closeOpenModel();
             if (typeof window.toast === 'function') window.toast(`Não foi possível abrir o modelo: ${error.message || error}`, 'error');
+            return;
+        }
+        if (!aindaAtual()) return;
+        local.ready = true;
+        const aindaAberto = () => {
+            const active = appState()?.activeOSItem;
+            return aindaAtual() && String(active?.itemId) === String(itemId) && String(active?.osId) === String(osId);
+        };
+        if (!aindaAberto()) return;
+        try {
+            const snapshot = window.PilotoSelecao?.snapshotPedido?.(osId);
+            if (!snapshot) return;
+            await window.conferirQrIdealDoModeloPorCor?.({
+                pedido: record.orderNumber, modelo: itemId,
+                modelos: snapshot.modelos, numeracoes: snapshot.numeracoes, aindaAtual: aindaAberto,
+            });
+        } catch (error) {
+            if (aindaAberto()) console.warn('[Produção por Cor] Falha no aviso de QR Ideal:', error);
         }
     }
 
@@ -567,6 +585,7 @@
     async function openPage() {
         try {
             if (!local.active) {
+                window.limparAvisosQrIdealPorCor?.();
                 const shared = appState();
                 local.savedSelection = shared ? {
                     selectedOSItems: shared.selectedOSItems,
@@ -629,6 +648,7 @@
             if (!local.active) return;
             local.opening += 1;
             local.ready = false;
+            window.limparAvisosQrIdealPorCor?.();
             local.openItemId = null;
             local.openOSId = null;
             setTimeout(() => { if (local.active) renderModels(); }, 0);
