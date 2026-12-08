@@ -2,6 +2,7 @@
 (function () {
     'use strict';
     let pendente;
+    let bootstrapEmCurso;
     // Somente decisoes explicitamente confirmadas na rede entram neste mapa.
     // Uma leitura iniciada antes da gravacao nao pode apagar a confirmacao.
     const confirmadosRede = new Map();
@@ -57,10 +58,16 @@
         if (!r.ok) throw Error('Dados locais indisponíveis (HTTP ' + r.status + '). Aguarde a preparação da estação.');
         return r.json();
     }
-    function bootstrap() {
+    function invalidarBootstrap(consulta) {
+        if (pendente === consulta) pendente = null;
+        if (bootstrapEmCurso === consulta) bootstrapEmCurso = null;
+    }
+
+    function bootstrap(atualizar = false) {
+        if (atualizar && pendente !== bootstrapEmCurso) pendente = null;
         if (!pendente) {
-            pendente = pedir('offline-painel').then(b => {
-                if (typeof document !== 'undefined') {
+            const consulta = pedir('offline-painel').then(b => {
+                if (pendente === consulta && typeof document !== 'undefined') {
                     const parent = document.getElementById('user-profile-bar');
                     let aviso = document.getElementById('newprod-confirmacoes-locais');
                     if (!aviso && parent) {
@@ -81,7 +88,12 @@
                 }
                 return b;
             });
-            setTimeout(() => { pendente = null; }, 30000);
+            pendente = bootstrapEmCurso = consulta;
+            setTimeout(() => invalidarBootstrap(consulta), 30000);
+            const finalizar = () => {
+                if (bootstrapEmCurso === consulta) bootstrapEmCurso = null;
+            };
+            void consulta.then(finalizar, finalizar);
         }
         return pendente;
     }
@@ -89,6 +101,87 @@
         const mapa = new Map();
         for (const r of registros) for (const row of r.snapshot?.[chave] || []) mapa.set(String(row[id]), row);
         return [...mapa.values()];
+    }
+
+    async function dadosPorCor(atualizar = false) {
+        const consulta = bootstrap(atualizar);
+        let prazo;
+        try {
+            // A saída desta tela não cancela a mesma leitura usada pelos outros painéis.
+            const b = await Promise.race([
+                consulta,
+                new Promise((_, rejeitar) => {
+                    prazo = setTimeout(() => {
+                        // Um novo clique pode tentar outra leitura, sem cancelar a de quem ainda espera.
+                        invalidarBootstrap(consulta);
+                        rejeitar(Error('A lista local demorou a responder. Tente atualizar a lista.'));
+                    }, 15000);
+                }),
+            ]);
+            const preparados = b?.pedidos ?? [];
+            const confirmacoes = b?.confirmacoes ?? [];
+            if (!b || !Array.isArray(preparados) || !Array.isArray(confirmacoes)) {
+                throw Error('Os dados locais estão incompletos. Tente atualizar a lista.');
+            }
+            const campos = { pedidos: 'id_int', origens: 'id', modelos: 'id', prazos: 'id_int', produtos: 'id_produto', artes: 'id' };
+            const parcial = b.lista == null;
+            const lista = parcial
+                ? Object.fromEntries(Object.entries(campos).map(([chave, id]) => [chave, unir(preparados, chave, id)]))
+                : b.lista.lista;
+            if (!lista || Object.keys(campos).some(chave => !Array.isArray(lista[chave]))) {
+                throw Error('A lista comercial local está incompleta. Tente atualizar a lista.');
+            }
+            return { lista, preparados, catalogos: b.catalogos, confirmacoes, parcial };
+        } finally {
+            clearTimeout(prazo);
+        }
+    }
+
+    function aplicarConfirmacoesPorCor(modelos, dados) {
+        const modelosDoPedido = new Map();
+        const confirmacoesDoPedido = new Map();
+        for (const modelo of modelos) {
+            const numero = String(modelo.id_int);
+            if (!/^\d+$/.test(numero)) continue;
+            if (!modelosDoPedido.has(numero)) modelosDoPedido.set(numero, []);
+            modelosDoPedido.get(numero).push(modelo);
+        }
+        for (const confirmacao of dados.confirmacoes || []) {
+            const numero = String(confirmacao?.dados?.pedido);
+            if (!modelosDoPedido.has(numero)) continue;
+            if (!confirmacoesDoPedido.has(numero)) confirmacoesDoPedido.set(numero, []);
+            confirmacoesDoPedido.get(numero).push(confirmacao);
+        }
+        for (const [numero, itens] of modelosDoPedido) {
+            aplicarConfirmacoesAosModelos(numero, itens, confirmacoesDoPedido.get(numero) || []);
+        }
+        return modelos;
+    }
+
+    async function prepararOrdemPorCor(numero, dados, aindaAtual) {
+        if (!/^\d+$/.test(String(numero))) return null;
+        const pedido = Number(numero);
+        if (!Number.isSafeInteger(pedido) || pedido <= 0 || !aindaAtual()) return null;
+        const osId = `vibe_${pedido}`;
+        const ordemCarregada = findOSInState(osId);
+        if (ordemCarregada) return ordemCarregada;
+        const mesmoPedido = row => Number(row.id_int) === pedido;
+        const proposta = dados.lista.pedidos.find(mesmoPedido);
+        if (!proposta) return null;
+        const propostas = [{ ...proposta, id_int: pedido }];
+        const origens = dados.lista.origens.filter(mesmoPedido).map(origem => ({ ...origem, id_int: pedido }));
+        const resultado = await loadOrdensFromVibecode(propostas, origens, {
+            numeroPedido: pedido, localPreparado: true, propostasPreloaded: propostas,
+            prazosPreloaded: dados.lista.prazos.filter(mesmoPedido), artes: dados.lista.artes.filter(mesmoPedido),
+            modelos: dados.lista.modelos.filter(mesmoPedido), propagarErro: true,
+        });
+        if (!aindaAtual()) return null;
+        const ordemConcorrente = findOSInState(osId);
+        if (ordemConcorrente) return ordemConcorrente;
+        const ordem = resultado?.ordens?.find(os => String(os.id) === osId);
+        if (!ordem) return null;
+        state.ordens = [...(state.ordens || []), ordem].sort((a, b) => b.numero - a.numero);
+        return ordem;
     }
     function aplicarCatalogos(dados) {
         const campos = {formatos:'formatos', saidas:'saidas'};
@@ -208,20 +301,25 @@
     function aplicarConfirmacoesDoPedido(osId, b) {
         const numero = String(osId).replace(/^vibe_/, '');
         const modelos = [...(state.osItens[osId] || []), ...(state.modelosGlobais[numero] || [])];
+        aplicarConfirmacoesAosModelos(numero, modelos, b.confirmacoes || []);
+    }
+
+    function aplicarConfirmacoesAosModelos(numero, modelos, confirmacoes) {
         const vistos = new Set();
-        for (const c of b.confirmacoes || []) {
-            if (String(c.dados.pedido) !== numero || ['manual_pendente','cancelada'].includes(c.estado)) continue;
-            for (const id of c.dados.modelos.map(String)) {
+        for (const c of confirmacoes) {
+            const dados = c?.dados;
+            if (!Array.isArray(dados?.modelos) || String(dados.pedido) !== numero || ['manual_pendente','cancelada'].includes(c.estado)) continue;
+            for (const id of dados.modelos.map(String)) {
                 if (vistos.has(id)) continue;
                 vistos.add(id);
                 const chave=chaveStatus(numero,id);
-                const ack=c.dados.confirmado;
+                const ack=dados.confirmado;
                 const anterior=confirmadosRede.get(chave);
                 if (ack && (!anterior || horaStatus(ack)>horaStatus(anterior))) confirmadosRede.set(chave,{...ack});
                 for (const item of modelos.filter(m=>String(m.id)===id)) {
                     // Confirmacoes antigas de impressao continuam protegidas e visiveis
                     // como pendentes. Uma decisao antiga Aguardando nao vence Impresso.
-                    if (!ack && !confirmadosRede.has(chave) && !emCorrecao(item) && (c.estado!=='manual' || c.dados.status==='Impresso')) {
+                    if (!ack && !confirmadosRede.has(chave) && !emCorrecao(item) && (c.estado!=='manual' || dados.status==='Impresso')) {
                         const jaImpresso=impresso(item);
                         item.status_impressao='IMPRESSO'; item.impressao='Impresso';
                         item._confirmacaoLocalPendente=!jaImpresso && c.estado!=='sincronizado';
@@ -238,5 +336,6 @@
             if (impresso(ack) || !impresso(item) || horaStatus(ack)>horaStatus(item)) aplicarStatus(item,ack);
         }
     }
-    window.PilotoOffline = {bootstrap,catalogo,carregarOrdens,conferencia,confirmar,aplicarConfirmacoes,aplicarCatalogos,iniciarDecisao,encerrarDecisao,registrarStatusConfirmado};
+    window.PilotoOffline = {bootstrap,catalogo,carregarOrdens,conferencia,confirmar,aplicarConfirmacoes,aplicarCatalogos,iniciarDecisao,encerrarDecisao,registrarStatusConfirmado,
+        dadosPorCor,aplicarConfirmacoesPorCor,prepararOrdemPorCor};
 })();
