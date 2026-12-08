@@ -20,10 +20,19 @@ proteção existe.
 """
 
 import re
+import subprocess
 from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parent.parent
 FRONT = RAIZ / "frontend"
+
+
+def test_a_conferencia_qr_ideal_respeita_o_modelo_aberto_e_os_contratos():
+    resultado = subprocess.run(
+        ["node", str(RAIZ / "tests" / "qr12_alerta_web_harness.js")],
+        cwd=RAIZ, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
+    )
+    assert resultado.returncode == 0, resultado.stdout + resultado.stderr
 
 
 def test_nenhum_arquivo_do_frontend_chama_uma_funcao_de_aviso_que_nao_existe():
@@ -68,6 +77,10 @@ def test_o_aviso_so_confere_modelos_que_usam_qr_ideal():
 
     m = re.search(r"function conferirColunasQrIdealDosPedidos\(\)\s*\{.*?\n\}", corpo, re.S)
     assert m, "conferirColunasQrIdealDosPedidos nao existe mais"
-    assert "classificarModelosQrIdeal" in m.group(0), (
+    assert "apurarAvisosQrIdealDoPedido(" in m.group(0)
+    auditoria = re.search(
+        r"async function apurarAvisosQrIdealDoPedido\(.*?\n\}", corpo, re.S
+    )
+    assert auditoria and "window.classificarModelosQrIdeal(" in auditoria.group(0), (
         "o aviso voltou a comparar modelos sem conferir o elemento QR_IDEAL"
     )

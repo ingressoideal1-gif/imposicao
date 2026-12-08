@@ -27,7 +27,13 @@ function fixture() {
             addEventListener() {}, style: {} });
     }
     const events = {}, calls = [], notices = [];
-    const tables = { pedidos_modelos: [model()], propostas: [], produtos_proposta: [{ id: 99, id_int: 1, id_produto: 9, nome_produto: 'Produto A' }] };
+    const tables = {
+        pedidos_modelos: [model()],
+        propostas: [{ id: 1, id_int: 1, status_interno: 'EM PRODUCAO' }],
+        pedidos_artes: [],
+        propostas_os: [],
+        produtos_proposta: [{ id: 99, id_int: 1, id_produto: 9, nome_produto: 'Produto A' }],
+    };
     const ctx = {
         state: { ordens: [{ id: 'vibe_1', numero: 1, status_interno: 'EM PRODUCAO' }], osItens: {},
             cores: [{ id: 5, name: 'Azul' }], numeracoes: [{ id: 6, name: 'Duplex', print_mode: 'FxVerso' }], selectedOSItems: [] },
@@ -38,27 +44,41 @@ function fixture() {
         renderOrdens() {}, toast: (...args) => notices.push(args),
         localStorage: { getItem: () => null, setItem() {} },
     };
-    ctx.consultarPropostas = async ({ numeros }) => ({ data: tables.propostas.filter(p => numeros.includes(p.id_int)), error: null });
+    const consultarPropostas = async ({ numeros, status }) => ({
+        data: tables.propostas.filter(p => numeros ? numeros.map(String).includes(String(p.id_int)) : status.includes(p.status_interno)),
+        error: null,
+    });
+    ctx.consultarPropostas = consultarPropostas;
     ctx.window = ctx;
     ctx.addEventListener = (type, handler) => { events[type] = handler; };
     ctx.dispatchEvent = event => { calls.push(event); if (events[event.type]) events[event.type](event); };
     ctx.loadOrdens = async () => true;
     ctx.getOSItens = id => ctx.state.osItens[id] || [];
     ctx.loadOSItens = async id => { ctx.state.osItens[id] = tables.pedidos_modelos
-        .filter(row => `vibe_${row.id_int}` === id).map(row => ({ ...row, _dbLoaded: true })); };
+        .filter(row => `vibe_${row.id_int}` === id).map(row => ({ ...row, _dbLoaded: true, _pedidoModeloId: row.id })); };
     ctx.enviarParaPedido = async (...args) => { ctx.state.activeOSItem = { itemId: args[0], osId: args[1] }; calls.push({ open: args }); };
     ctx.fecharJanelaDoModelo = () => { ctx.state.activeOSItem = null; ctx.PedidoJanelaExterna?.aoFechar(); };
     ctx.isNumeracaoDuplex = num => num.print_mode === 'FxVerso';
     ctx.supabaseClient = { from(table) {
-        let column, values;
-        return { select() { return this; }, in(c, v) { column = c; values = v; return this; },
-            order() { return this; }, async range(start, end) {
-                const rows = tables[table].filter(row => !values || values.some(value => String(value) === String(row[column])));
-                return { data: rows.slice(start, end + 1), error: null };
-            } };
+        let fields;
+        const filters = [];
+        return {
+            select(columns) { fields = columns?.split(',').map(field => field.trim()); return this; },
+            in(column, values) { filters.push(row => values.some(value => String(value) === String(row[column]))); return this; },
+            eq(column, value) { filters.push(row => String(row[column]) === String(value)); return this; },
+            is(column, value) { filters.push(row => (row[column] ?? null) === value); return this; },
+            order() { return this; },
+            async range(start, end) {
+                const rows = tables[table].filter(row => filters.every(filter => filter(row))).slice(start, end + 1);
+                const data = !fields || fields.includes('*') ? rows
+                    : rows.map(row => Object.fromEntries(fields.map(field => [field, row[field]])));
+                return { data, error: null };
+            },
+        };
     } };
     vm.createContext(ctx);
     vm.runInContext(read('cor-numeracao-do-modelo.js'), ctx);
+    vm.runInContext(read('qr-ideal-colunas.js'), ctx);
     vm.runInContext(extract(main, 'normalizarStatusImpressao'), ctx);
     vm.runInContext(extract(main, 'alvosDaImpressao'), ctx);
     // Constantes e funções reais de elegibilidade; somente Ignorar fica simulado.
@@ -67,12 +87,20 @@ function fixture() {
         vm.runInContext(main.slice(start, main.indexOf(';', start) + 1), ctx);
     }
     vm.runInContext(extract(main, 'pedidoNaGrafica') + '\n' + extract(main, 'pedidoJaPassouDaGrafica'), ctx);
+    ctx.SINAIS_NA_GRAFICA = vm.runInContext('SINAIS_NA_GRAFICA', ctx);
     ctx.pedidoIgnoradoNosPaineis = os => os.ignorado === true;
+    ctx.findOSInState = id => ctx.state.ordens.find(order => order.id === id);
     vm.runInContext(page.replace('window.ProducaoPorCorUtils = { modelosDoFiltro };',
-        'window.ProducaoPorCorUtils = { modelosDoFiltro, local, loadRecords, loadFullItem, openModel, openPage, leavePage, refresh, render, formatDate, colorInfo, selectInBatches, changeStatus };'), ctx);
+        'window.ProducaoPorCorUtils = { modelosDoFiltro, local, loadFullItem, openModel, openPage, leavePage, refresh, render, formatDate, colorInfo, selectInBatches, changeStatus };'), ctx);
     const api = ctx.ProducaoPorCorUtils;
-    async function start() { await api.openPage(); api.local.productKey = 'id:9'; api.local.colorKey = 'id:5'; api.render(); }
-    return { ctx, api, elements, calls, notices, tables, start };
+    async function selectProduct(productKey, colorKey = 'id:5') {
+        api.local.productKey = productKey;
+        await api.refresh();
+        api.local.colorKey = colorKey;
+        api.render();
+    }
+    async function start() { await api.openPage(); await selectProduct('id:9'); }
+    return { ctx, api, elements, calls, notices, tables, start, selectProduct, consultarPropostas };
 }
 let checks = 0;
 async function check(label, body) { await body(); checks++; console.log(`OK: ${label}`); }
@@ -125,9 +153,10 @@ async function statusFixture(response) {
         f.tables.pedidos_modelos.push(model(999, 1, { status_impressao: 'Impresso', status_producao: 'PENDENTE' }),
             model(998, 1, { status_impressao: 'Corrigir Arte', status_producao: 'PENDENTE' }));
         await f.api.openPage();
-        assert.equal(f.api.local.records.length, 60);
+        assert.equal(f.api.local.records.length, 0);
         assert.equal((f.elements.get('ppc-product-select').innerHTML.match(/value="id:/g) || []).length, 30);
-        f.api.local.productKey = 'id:1'; f.api.local.colorKey = 'id:7'; f.api.render();
+        await f.selectProduct('id:1', 'id:7');
+        assert.equal(f.api.local.records.length, 2);
         assert(f.elements.get('ppc-color-list').innerHTML.includes('Vermelho'));
         assert.equal(f.ctx.ProducaoPorCorUtils.modelosDoFiltro(f.api.local.records, 'id:1', 'id:7').length, 1);
         await f.api.openModel(17, 'vibe_1');
@@ -136,11 +165,11 @@ async function statusFixture(response) {
     });
     await check('dropdown informa carga em andamento e falha na preparação da janela', async () => {
         const f = fixture(); const pending = deferred();
-        f.ctx.loadOrdens = () => pending.promise;
+        f.ctx.consultarPropostas = async query => { await pending.promise; return f.consultarPropostas(query); };
         const opening = f.api.openPage();
         assert.equal(f.elements.get('ppc-product-select').disabled, true);
         assert(f.elements.get('ppc-product-select').innerHTML.includes('Carregando produtos'));
-        pending.resolve(true); await opening;
+        pending.resolve(); await opening;
         assert.equal(f.elements.get('ppc-product-select').disabled, false);
         f.api.leavePage();
         f.ctx.fecharJanelaDoModelo = () => { throw new Error('Falha simulada na janela'); };
@@ -155,7 +184,7 @@ async function statusFixture(response) {
         await f.api.openPage();
         assert.equal(f.api.local.productKey, ''); assert.equal(f.api.local.colorKey, '');
         assert.equal(f.ctx.state.selectedOSItems.length, 0);
-        f.api.local.productKey = 'id:9'; f.api.local.colorKey = 'id:5';
+        await f.selectProduct('id:9');
         await f.api.openModel(11, 'vibe_1'); assert.equal(f.ctx.state.selectedOSItems.length, 0);
         assert.equal(f.ctx.PedidoJanelaExterna.validarGeracao()(), true);
         f.api.leavePage(); assert.equal(f.ctx.state.selectedOSItems, selected);
@@ -171,15 +200,29 @@ async function statusFixture(response) {
             { id: 'vibe_5', numero: 5, status_interno: 'EM ARTE' },
             { id: 'vibe_6', numero: 6, status_interno: 'EM ACABAMENTO' },
         ]);
-        f.tables.pedidos_modelos.push(model(12, 1, { status_impressao: 'IMPRESSO' }), model(13, 1, { status_impressao: 'CORRIGIR_ARTE' }), model(21, 2), model(31, 3), model(41, 4), model(51, 5));
-        f.tables.pedidos_modelos.push(model(61, 6, { status_impressao: null, status_producao: 'PENDENTE' }));
-        for (const number of [2, 3, 4, 5, 6]) f.tables.produtos_proposta.push({ id: 99, id_int: number, id_produto: number, nome_produto: `Produto ${number}` });
+        for (const { numero, status_interno } of f.ctx.state.ordens.slice(1)) {
+            f.tables.propostas.push({ id: numero, id_int: numero, status_interno });
+            f.tables.produtos_proposta.push({ id: 99 + numero, id_int: numero, id_produto: numero, nome_produto: `Produto ${numero}` });
+        }
+        f.tables.pedidos_artes.push({ id: 1, id_int: 4, status: ' IGNORAR ' });
+        f.tables.pedidos_modelos.push(model(12, 1, { status_impressao: 'IMPRESSO' }), model(13, 1, { status_impressao: 'CORRIGIR_ARTE' }));
+        for (const number of [2, 3, 4, 5, 6]) {
+            f.tables.pedidos_modelos.push(model(number * 10 + 1, number, {
+                id_produto_proposta_origem: 99 + number,
+                status_impressao: null,
+                status_producao: 'PENDENTE',
+            }));
+        }
         await f.api.openPage();
-        assert.deepEqual(Array.from(f.api.local.records, row => row.modelId), [11, 61]);
+        assert.equal(f.api.local.records.length, 0);
         const options = f.elements.get('ppc-product-select').innerHTML;
         for (const number of [6, 9]) assert(options.includes(`value="id:${number}"`));
         for (const number of [2, 3, 4, 5]) assert(!options.includes(`value="id:${number}"`));
         assert.equal(f.api.local.productKey, '');
+        await f.selectProduct('id:9');
+        assert.deepEqual(Array.from(f.api.local.records, row => row.modelId), [11]);
+        await f.selectProduct('id:6');
+        assert.deepEqual(Array.from(f.api.local.records, row => row.modelId), [61]);
     });
     await check('pedido ausente do painel não é acrescentado nem tem seu modelo aberto', async () => {
         const f = fixture();
@@ -194,6 +237,26 @@ async function statusFixture(response) {
         assert(!f.calls.some(call => call.open && call.open[0] === 71 && call.open[1] === 'vibe_7'));
         await f.api.refresh();
         assert.equal(f.ctx.state.ordens.filter(order => order.id === 'vibe_7').length, 0);
+    });
+    await check('pedido fora do cache é hidratado só ao abrir seu modelo', async () => {
+        const f = fixture();
+        f.ctx.state.ordens = [];
+        const hydrated = [];
+        f.ctx.prepararRestauracaoDeArte = async (osId, aindaAtual) => {
+            assert(aindaAtual());
+            hydrated.push(osId);
+            const order = { id: osId, numero: 1, status_interno: 'EM PRODUCAO' };
+            f.ctx.state.ordens.push(order);
+            await f.ctx.loadOSItens(osId);
+            return order;
+        };
+        await f.start();
+        assert.equal(hydrated.length, 0);
+        assert.equal(f.ctx.state.ordens.length, 0);
+        await f.api.openModel(11, 'vibe_1');
+        assert.deepEqual(hydrated, ['vibe_1']);
+        assert.equal(f.api.local.openItemId, 11);
+        assert.equal(f.ctx.PedidoJanelaExterna.validarGeracao()(), true);
     });
     await check('troca produto/cor fecha janela e invalida abertura pendente', async () => {
         const f = fixture(); await f.start(); const d = deferred();
@@ -214,7 +277,8 @@ async function statusFixture(response) {
         f.ctx.loadOSItens = () => { const d = deferred(); pending.push(d); return d.promise.then(() => {
             f.ctx.state.osItens.vibe_1 = f.tables.pedidos_modelos.map(row => ({ ...row, _dbLoaded: true }));
         }); };
-        const first = f.api.openModel(11, 'vibe_1'); const second = f.api.openModel(12, 'vibe_1'); await tick();
+        const first = f.api.openModel(11, 'vibe_1'); await tick();
+        const second = f.api.openModel(12, 'vibe_1'); await tick();
         pending[1].resolve(); await second; pending[0].resolve(); await first;
         assert.equal(f.calls.filter(c => c.open).length, 1); assert.equal(f.api.local.openItemId, 12);
     });
@@ -270,22 +334,47 @@ async function statusFixture(response) {
         await tick(); f.api.leavePage(); d.resolve(); await change; assert.equal(writes, 0);
     });
     await check('falha de atualização mantém erro visível, sem ações com dados antigos', async () => {
-        const f = fixture(); await f.start(); f.ctx.loadOrdens = async () => false;
+        const f = fixture(); await f.start(); f.ctx.consultarPropostas = async () => ({ error: new Error('offline') });
         await f.api.refresh(); f.api.render();
         assert.equal(f.api.local.records.length, 0); assert.equal(f.elements.get('ppc-message').hidden, false);
         assert(f.elements.get('ppc-message').textContent.includes('Não foi possível'));
         await f.api.openModel(11, 'vibe_1'); assert(!f.calls.some(c => c.open));
-        f.ctx.loadOrdens = async () => true; await f.api.refresh(); assert.equal(f.api.local.error, '');
+        f.ctx.consultarPropostas = f.consultarPropostas; await f.api.refresh(); assert.equal(f.api.local.error, '');
     });
     await check('catálogo indisponível não vira lista aparentemente válida', async () => {
         const f = fixture(); f.ctx.state.cores = []; f.ctx.api = async () => { throw new Error('offline'); };
-        await f.api.openPage(); assert(f.api.local.error.includes('offline')); assert.equal(f.api.local.records.length, 0);
+        await f.api.openPage();
+        assert.equal(f.elements.get('ppc-product-select').disabled, false);
+        await f.selectProduct('id:9');
+        assert(f.api.local.error.includes('offline')); assert.equal(f.api.local.records.length, 0);
     });
     await check('órfão usa identidade própria; desconhecidos não são agrupados pelo nome do modelo', async () => {
         const f = fixture(); f.tables.produtos_proposta = [];
         f.tables.pedidos_modelos = [model(11, 1, { id_produto: 9 }), model(12, 1, { id_produto_proposta_origem: null, nome_modelo: 'Igual' }), model(13, 1, { id_produto_proposta_origem: null, nome_modelo: 'Igual' })];
-        const rows = await f.api.loadRecords(); assert.equal(rows[0].productKey, 'id:9');
-        assert.notEqual(rows[1].productKey, rows[2].productKey);
+        await f.api.openPage();
+        const unknownKeys = [...f.elements.get('ppc-product-select').innerHTML.matchAll(/value="(origem:[^"]+)"/g)].map(match => match[1]);
+        assert.equal(new Set(unknownKeys).size, 2);
+        await f.selectProduct('id:9');
+        assert.deepEqual(Array.from(f.api.local.records, row => [row.modelId, row.productKey]), [[11, 'id:9']]);
+        for (const key of unknownKeys) {
+            await f.selectProduct(key);
+            assert.equal(f.api.local.records.length, 1);
+            assert.equal(f.api.local.records[0].productKey, key);
+        }
+    });
+    await check('consulta por produto respeita a origem válida e a precedência dos campos legados', async () => {
+        const f = fixture();
+        f.tables.produtos_proposta.push({ id: 100, id_int: 1, id_produto: 10, nome_produto: 'Produto B' });
+        f.tables.pedidos_modelos.push(
+            model(12, 1, { id_produto_proposta_origem: 100, id_produto: 9 }),
+            model(13, 1, { id_produto_proposta_origem: null, id_produto: 9, produto_id: 10 }),
+            model(14, 1, { id_produto_proposta_origem: null, id_produto: null, produto_id: 10 }),
+        );
+        await f.api.openPage();
+        await f.selectProduct('id:9');
+        assert.deepEqual(Array.from(f.api.local.records, row => row.modelId), [11, 13]);
+        await f.selectProduct('id:10');
+        assert.deepEqual(Array.from(f.api.local.records, row => row.modelId), [12, 14]);
     });
     await check('paginação percorre respostas truncadas sem perder modelos', async () => {
         const f = fixture(); const all = Array.from({ length: 1200 }, (_, id) => ({ id, id_int: 1 })); let requests = 0;
@@ -304,7 +393,60 @@ async function statusFixture(response) {
         f.tables.pedidos_modelos[0].amostra_cor_id = 7;
         f.tables.pedidos_modelos[0].amostra_num_id = 6;
         f.tables.pedidos_modelos[0].verso_tipo = 'Frente';
-        const [row] = await f.api.loadRecords(); assert.equal(row.colorKey, 'id:5'); assert.equal(row.back, 'FxVerso');
+        await f.start();
+        const [row] = f.api.local.records; assert.equal(row.colorKey, 'id:5'); assert.equal(row.back, 'FxVerso');
+    });
+    await check('QR Ideal só confere o modelo aberto e as numerações dos candidatos do pedido', async () => {
+        const f = fixture();
+        f.tables.pedidos_modelos = [
+            model(11, 1, { amostra_num_id: 'num-a' }), model(111, 1, { amostra_num_id: 'num-b' }),
+            model(12, 1, { amostra_num_id: 'fora' }), model(211, 1),
+        ];
+        let hydrations = 0;
+        let cleanups = 0;
+        const audits = [];
+        f.ctx.limparAvisosQrIdealPorCor = () => { cleanups++; };
+        f.ctx.recarregarNumeracoesDoPedido = async (osId, opts) => {
+            hydrations++;
+            assert.equal(osId, 'vibe_1');
+            assert.equal(opts.comBanco, false);
+            assert.equal(opts.aindaAtual(), true);
+            assert.deepEqual(Array.from(opts.itens, item => item.amostra_num_id), ['num-a', 'num-b']);
+            f.ctx.state.numeracoes.push(...['num-a', 'num-b'].map(id => ({ id, elements: [{ type: 'QR_IDEAL' }] })));
+        };
+        f.ctx.conferirQrIdealDoModeloPorCor = async scope => { audits.push(scope); };
+        await f.start();
+        assert.equal(hydrations, 0);
+        assert.equal(audits.length, 0);
+        assert(cleanups > 0);
+        await f.api.openModel(11, 'vibe_1');
+        await tick();
+        assert.equal(hydrations, 1);
+        assert.equal(audits.length, 1);
+        const [scope] = audits;
+        assert.equal(scope.pedido, 1);
+        assert.equal(scope.modelo, 11);
+        assert.deepEqual(Array.from(scope.modelos, row => row.id), [11, 111]);
+        assert(scope.numeracoes.some(row => row.id === 'num-a'));
+    });
+    await check('trocar o modelo durante a leitura de numerações descarta a conferência anterior', async () => {
+        const f = fixture();
+        f.tables.pedidos_modelos = [
+            model(11, 1, { amostra_num_id: 'num-a' }), model(111, 1, { amostra_num_id: 'num-b' }), model(12),
+        ];
+        const reading = deferred();
+        let calls = 0;
+        let guard;
+        f.ctx.recarregarNumeracoesDoPedido = async (_id, opts) => { guard = opts.aindaAtual; await reading.promise; };
+        f.ctx.conferirQrIdealDoModeloPorCor = async () => { calls++; };
+        await f.start();
+        await f.api.openModel(11, 'vibe_1');
+        assert.equal(guard(), true);
+        await f.api.openModel(12, 'vibe_1');
+        assert.equal(guard(), false);
+        reading.resolve();
+        await tick();
+        assert.equal(calls, 0);
     });
     await check('geração da janela usa arquivo e verso do Pedido, não da aba Imposição', async () => {
         const f = fixture(); f.ctx.state.pedArtFile = { name: 'certo.pdf' }; f.ctx.state.impArtFile = { name: 'errado.pdf' };
