@@ -55,6 +55,8 @@ const PAGINA = `
     <input id="a-upload" type="file">
     <button id="a-remove">Remover arte</button>
     <button id="a-pronto">MARCAR PRONTO</button>
+    <button id="a-concluir-correcao" data-concluir-correcao>MARCAR PRONTO</button>
+    <button id="a-correcao-travada" data-concluir-correcao disabled>MARCAR PRONTO</button>
     <button id="a-colar">Colar link da arte</button>
     <textarea id="a-obs" data-libera-aprovado="1"></textarea>
     <button id="a-alteracao" data-libera-aprovado="1">EM ALTERACAO</button>
@@ -139,6 +141,8 @@ async function travados(page, papel, containerId) {
     // unica coisa, a copia do link da arte -- que le o modelo sem altera-lo.
     const designer = await travados(page, 'designer', 'amostras-itens-container');
     ok(designer['a-cor'], 'para o designer a cor tambem trava');
+    ok(!designer['a-concluir-correcao'], 'Pronto fica disponível para concluir a correção da produção');
+    ok(designer['a-correcao-travada'], 'as validações de prontidão continuam bloqueando a conclusão');
     ok(designer['a-obs'], 'e a anotacao trava');
     ok(designer['a-alteracao'], 'e o botao Em Alteracao trava');
     ok(designer['a-colar'], 'e colar a arte trava');

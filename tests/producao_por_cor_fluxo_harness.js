@@ -258,6 +258,45 @@ async function statusFixture(response) {
         assert.equal(f.api.local.openItemId, 11);
         assert.equal(f.ctx.PedidoJanelaExterna.validarGeracao()(), true);
     });
+    for (const [statusEmCache, recargaOk, caso] of [
+        ['Corrigir Arte', true, 'abre com a arte corrigida mesmo com o status antigo no cache'],
+        ['Corrigir Arte', false, 'mantém a linha quando a recarga falha'],
+        ['Aguardando', true, 'abre com a arte corrigida quando só o carimbo do status mudou'],
+    ]) {
+        await check('modelo Aguardando ' + caso, async () => {
+            const f = fixture();
+            const modelo = f.tables.pedidos_modelos[0];
+            modelo.status_impressao = statusEmCache;
+            modelo.status_impressao_registrado_em = statusEmCache === 'Aguardando' ? '2026-12-09T12:00:00.123001+00:00' : null;
+            modelo.arte_url = 'arte-anterior.pdf';
+            await f.ctx.loadOSItens('vibe_1');
+            modelo.status_impressao = 'Aguardando';
+            if (statusEmCache === 'Aguardando') modelo.status_impressao_registrado_em = '2026-12-09T12:00:00.123002+00:00';
+            modelo.arte_url = 'arte-corrigida.pdf';
+            await f.start();
+
+            const carregar = f.ctx.loadOSItens;
+            const recargas = [];
+            f.ctx.loadOSItens = async (id, opcoes) => {
+                if (!opcoes?.atualizar) return true;
+                recargas.push(id);
+                if (!recargaOk) return false;
+                await carregar(id);
+                return true;
+            };
+
+            assert.equal(f.api.local.records[0].status, 'Aguardando');
+            await f.api.openModel(11, 'vibe_1');
+            assert.equal(f.api.local.records[0].status, 'Aguardando');
+            assert.deepEqual(recargas, ['vibe_1']);
+            assert.equal(f.calls.some(call => call.open && call.open[0] === 11), recargaOk);
+            if (recargaOk) {
+                assert.equal(f.ctx.state.osItens.vibe_1[0].arte_url, 'arte-corrigida.pdf');
+            } else {
+                assert(f.notices.some(([texto]) => texto.includes('Não foi possível carregar a arte completa')));
+            }
+        });
+    }
     await check('troca produto/cor fecha janela e invalida abertura pendente', async () => {
         const f = fixture(); await f.start(); const d = deferred();
         f.ctx.loadOSItens = async () => { await d.promise; f.ctx.state.osItens.vibe_1 = [{ ...model(), _dbLoaded: true }]; };

@@ -23476,11 +23476,13 @@ function planoDaAcaoEmLote(itens, acao, ctx) {
         const st = String(item.amostra_status || '').trim().toUpperCase();
         let motivo = null;
         if (acao === 'PRONTO') {
-            if (st === 'PRONTO') motivo = 'já está pronto';
-            else if (modeloEstaAprovado(item)) motivo = 'aprovado pelo cliente — não se altera';
+            const emCorrecao = modeloEmCorrecaoDeArte(item);
+            if (!emCorrecao && st === 'PRONTO') motivo = 'já está pronto';
+            else if (!emCorrecao && modeloEstaAprovado(item)) motivo = 'aprovado pelo cliente — não se altera';
             else motivo = divergencia(item) || bancoIncompleto(item) || semGlifo(item) || null;
         } else if (acao === 'APROVADA') {
-            if (modeloEstaAprovado(item)) motivo = 'já está aprovado';
+            if (modeloEmCorrecaoDeArte(item)) motivo = 'correção da produção: use Marcar Pronto';
+            else if (modeloEstaAprovado(item)) motivo = 'já está aprovado';
         } else if (acao === 'REPROVADA') {
             if (st === 'REPROVADA') motivo = 'já está em alteração';
             else if (modeloEstaAprovado(item) && !c.podeDestravar) {
@@ -23590,7 +23592,7 @@ function travarCardsDeModelosAprovados(container) {
         card.querySelectorAll('input, select, textarea, button').forEach(el => {
             // Folhear a arte aprovada é leitura; a escala continua bloqueada.
             if (el.hasAttribute('data-navegacao-pdf') || el.hasAttribute('data-recarregar-previa')) return;
-            if (el.hasAttribute('data-corel-conferencia')) return;
+            if (el.hasAttribute('data-corel-conferencia') || el.hasAttribute('data-concluir-correcao')) return;
             // Duas saídas, com listas de gente diferentes: `data-libera-aprovado`
             // é o que ALTERA o modelo (a anotação e a volta para alteração), e
             // `data-libera-copia` é o que só o LÊ (copiar o link da arte).
@@ -23666,6 +23668,9 @@ function bloqueioDeModeloAprovado(item, dataToUpdate) {
     // pessoa nenhuma tentou fazer.
     const soPrevia = campos.length > 0 && campos.every(c =>
         c === 'amostra_arte_base64' || c === 'verso_amostra_arte_base64');
+    // Marcar Pronto regenera a amostra também quando a arte já foi aprovada
+    // e a produção ainda está aguardando a conclusão da correção.
+    if (soPrevia && modeloEmCorrecaoDeArte(item)) return null;
 
     return {
         silencioso: soPrevia,
@@ -31425,6 +31430,11 @@ async function confirmarModeloPronto(itemId, osId, obs, modeloPersistido) {
         item.amostra_obs = obs;
         if (recibo.correcao) { item.status_impressao = 'Aguardando'; item.impressao = 'Aguardando'; }
     }
+    if (recibo.correcao === true) {
+        window.dispatchEvent(new CustomEvent('pedidos-modelo-status-impressao', {
+            detail: { itemId: modeloPersistido.id, osId, status: 'Aguardando' }
+        }));
+    }
     return recibo;
 }
 
@@ -36429,6 +36439,7 @@ function renderAmostrasOSItens(osId, opcoes = {}) {
         // controle novo de nascer solto dentro de um modelo aprovado.
         const ehTelaDoCliente = (state.amostrasContainerId === 'cliente-amostras-itens-container');
         const modeloTravado = !ehTelaDoCliente && modeloEstaAprovado(item);
+        const emCorrecaoDeArte = modeloEmCorrecaoDeArte(item);
         const podeDestravar = podeDestravarModeloAprovado();
         const podeCopiarNoTravado = podeCopiarDeModeloAprovado();
 
@@ -36539,7 +36550,7 @@ function renderAmostrasOSItens(osId, opcoes = {}) {
                     <span style="font-size: 1rem;">🎨</span>
                     <span>A produção devolveu este modelo para <b>corrigir a arte</b> — a impressão dele está travada.<br>
                     ${modeloTravado
-                        ? 'Ele está <b>aprovado pelo cliente</b>, então nada aqui muda enquanto isso: primeiro coloque-o em <b>❌ EM ALTERAÇÃO</b> (atendimento, gerência ou administração), corrija a arte e então marque <b>🎨 PRONTO</b>.'
+                        ? 'Se precisar editar a arte aprovada, peça para colocá-la <b>EM ALTERAÇÃO</b>. Se a correção já foi feita, clique em <b>MARCAR PRONTO</b> para voltar a <b>Aguardando</b>.'
                         : 'Corrija a arte e clique em <b>🎨 MARCAR PRONTO</b>: o modelo volta para <b>Aguardando</b> na fila da produção e a impressão libera sozinha.'}</span>
                 </div>` : '';
 
@@ -36822,10 +36833,10 @@ function renderAmostrasOSItens(osId, opcoes = {}) {
                                 </button>
                                 `
                                 : `
-                                <button data-amostra-pronto="${idx}" class="btn" style="font-weight: 700; height: 32px; display: flex; align-items: center; justify-content: center; gap: 6px; border: 1px solid; ${status === 'PRONTO' ? 'background-color: #3b82f6; border-color: #3b82f6; color: #fff; box-shadow: 0 0 10px rgba(59,130,246,0.55);' : 'background-color: rgba(59,130,246,0.10); border-color: rgba(59,130,246,0.45); color: #60a5fa;'}" onclick="decisionAmostraItem('${item.id}', '${osId}', 'PRONTO')" ${status === 'APROVADA' || travaDeCelulas || travaDeBanco || travaDeGlifo ? 'disabled' : ''} ${travaDeCelulas ? `title="${escapeHtml(textoDaDivergenciaDeCelulas(divergenciaCelulas))}"` : (travaDeBanco ? `title="${escapeHtml(bancoIncompleto.texto)}"` : (travaDeGlifo ? `title="${escapeHtml(semGlifo.texto)}"` : ''))}>
+                                <button data-amostra-pronto="${idx}" ${emCorrecaoDeArte ? 'data-concluir-correcao' : ''} class="btn" style="font-weight: 700; height: 32px; display: flex; align-items: center; justify-content: center; gap: 6px; border: 1px solid; ${status === 'PRONTO' ? 'background-color: #3b82f6; border-color: #3b82f6; color: #fff; box-shadow: 0 0 10px rgba(59,130,246,0.55);' : 'background-color: rgba(59,130,246,0.10); border-color: rgba(59,130,246,0.45); color: #60a5fa;'}" onclick="decisionAmostraItem('${item.id}', '${osId}', 'PRONTO')" ${(modeloTravado && !emCorrecaoDeArte) || travaDeCelulas || travaDeBanco || travaDeGlifo ? 'disabled' : ''} ${travaDeCelulas ? `title="${escapeHtml(textoDaDivergenciaDeCelulas(divergenciaCelulas))}"` : (travaDeBanco ? `title="${escapeHtml(bancoIncompleto.texto)}"` : (travaDeGlifo ? `title="${escapeHtml(semGlifo.texto)}"` : ''))}>
                                     🎨 MARCAR PRONTO
                                 </button>
-                                ${podeAprovarPeloPainel ? `
+                                ${podeAprovarPeloPainel && !emCorrecaoDeArte ? `
                                 <button class="btn" style="font-weight: 700; height: 32px; display: flex; align-items: center; justify-content: center; gap: 6px; border: 1px solid; ${status === 'APROVADA' ? 'background-color: #22c55e; border-color: #22c55e; color: #fff; box-shadow: 0 0 10px rgba(34,197,94,0.6);' : 'background-color: rgba(34,197,94,0.10); border-color: rgba(34,197,94,0.45); color: #4ade80;'}" onclick="decisionAmostraItem('${item.id}', '${osId}', 'APROVADA')" title="Aprovar a amostra pelo painel — mesmo efeito do Aprovar do link do cliente">
                                     ✅ APROVADO
                                 </button>
@@ -37274,6 +37285,7 @@ function atualizarDadosDosCardsAmostra(osId, container, html, itens) {
         const atual = container.querySelector(`[data-amostra-pronto="${novo.dataset.amostraPronto}"]`);
         if (!atual) return;
         atual.disabled = novo.disabled;
+        atual.toggleAttribute('data-concluir-correcao', novo.hasAttribute('data-concluir-correcao'));
         if (novo.hasAttribute('title')) atual.setAttribute('title', novo.getAttribute('title'));
         else atual.removeAttribute('title');
     });
@@ -41984,6 +41996,12 @@ async function decisionAmostraItem(itemId, osId, status, opts = {}) {
     }
     
     try {
+        const itemParaLiberar = (state.osItens[osId] || []).find(i => String(i.id) === String(itemId));
+        const isClientePage = state.amostrasContainerId === 'cliente-amostras-itens-container';
+        if (status === 'APROVADA' && !isClientePage && modeloEmCorrecaoDeArte(itemParaLiberar)) {
+            toast('Use Marcar Pronto para concluir a correção e devolver o modelo à impressão.', 'warning');
+            return false;
+        }
         const gravar = { amostra_status: status, amostra_obs: obs };
         if (status === 'REPROVADA') gravar.reprovacao_acao = opts?.reprovacaoAcao || crypto.randomUUID();
 
@@ -42001,7 +42019,6 @@ async function decisionAmostraItem(itemId, osId, status, opts = {}) {
         //
         // Só o PRONTO do painel: o APROVAR do link do cliente também chega
         // aqui, e o cliente não é quem destrava a impressora.
-        const itemParaLiberar = (state.osItens[osId] || []).find(i => String(i.id) === String(itemId));
         const decisaoInternaPronta = status === 'PRONTO'
             && state.amostrasContainerId !== 'cliente-amostras-itens-container';
         // O banco é a última palavra. Duas ocorrências reais deixaram
@@ -42061,7 +42078,6 @@ async function decisionAmostraItem(itemId, osId, status, opts = {}) {
         }
         
         // Se for na página do cliente, vamos notificar no chat do pedido!
-        const isClientePage = (state.amostrasContainerId === 'cliente-amostras-itens-container');
         if (isClientePage) {
             const item = state.osItens[osId].find(i => String(i.id) === String(itemId));
             const prodNome = item ? item.produto : 'Produto';
@@ -42282,7 +42298,7 @@ function renderAcoesEmLoteDoPedido(osId) {
         <span class="banner-grupo-rotulo">Todos os modelos:</span>
         <button class="btn btn-sm" id="btn-lote-pronto" style="${base} background: rgba(59,130,246,0.10); border-color: rgba(59,130,246,0.45); color: #60a5fa;"
                 onclick="acaoEmLoteNoPedido('${id}', 'PRONTO')"
-                title="Marca PRONTO todos os modelos do pedido que podem ser marcados — pula os já prontos, os aprovados e os com banco ou células em divergência, e diz quais antes de fazer.">🎨 Marcar todos PRONTO</button>
+                title="Conclui as correções da produção e marca os modelos aptos como Pronto. A confirmação mostra quais modelos podem avançar.">🎨 Marcar todos PRONTO</button>
         ${podeDecidir ? `
         <button class="btn btn-sm" id="btn-lote-alteracao" style="${base} background: rgba(239,68,68,0.10); border-color: rgba(239,68,68,0.45); color: #f87171;"
                 onclick="acaoEmLoteNoPedido('${id}', 'REPROVADA')"

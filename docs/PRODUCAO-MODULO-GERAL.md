@@ -186,9 +186,10 @@ está numa situação de cada vez.
 marcada: um `<select>` sem opção para o valor guardado mostra a primeira, e o
 modelo apareceria como *Aguardando* nas outras telas.
 
-Pedido cancelado não volta: a marca é conferida depois do `pedidoCancelado`.
-Num modelo já aprovado pelo cliente o botão PRONTO nasce desabilitado, e a faixa
-manda passar antes por **❌ EM ALTERAÇÃO**.
+A lista verifica o cancelamento antes de colocar o pedido em **Em Arte**.
+Se a arte já estiver aprovada e a impressão ainda estiver em **Corrigir Arte**,
+**Marcar Pronto** continua disponível para concluir o retrabalho. Para editar a
+arte já aprovada, coloque o modelo **Em Alteração**.
 
 Guardado por `tests/corrigir_arte_harness.js` e `tests/test_corrigir_arte.py`.
 

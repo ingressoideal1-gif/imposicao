@@ -205,7 +205,7 @@
 
     async function findProductModels(client, productKey, orderNumbers, aindaAtual) {
         const linkFields = `${productIdentity},modelo_descri,amostra_cor_id,amostra_num_id`;
-        const modelFields = `${modelIdentity},nome_modelo,quantidade,padrao,amostra_cor_id,amostra_num_id,gabarito_operacional,numeracao_inicio,numeracao_fim,verso_tipo`;
+        const modelFields = `${modelIdentity},status_impressao_registrado_em,nome_modelo,quantidade,padrao,amostra_cor_id,amostra_num_id,gabarito_operacional,numeracao_inicio,numeracao_fim,verso_tipo`;
         let linked = [];
         let candidates;
         const catalogProduct = productKey.startsWith('id:');
@@ -337,6 +337,7 @@
                 numbering: [model.numeracao_inicio, model.numeracao_fim].filter(v => v !== null && v !== undefined && v !== '').join(' – ') || (model.gabarito_operacional || '—'),
                 back,
                 status: model.status_impressao || model.status_producao || 'Aguardando',
+                printStatusRecordedAt: model.status_impressao_registrado_em ?? null,
             };
         });
     }
@@ -554,7 +555,14 @@
         }
     }
 
-    async function loadFullItem(itemId, osId, aindaAtual) {
+    function statusDoItemCompleto(item) {
+        return item.status_impressao || item.impressao || item.status_producao || 'Aguardando';
+    }
+
+    async function loadFullItem(record, aindaAtual) {
+        const { modelId: itemId, osId } = record;
+        const buscarItem = () => (window.getOSItens?.(osId) || [])
+            .find(item => String(item.id) === String(itemId) && item._dbLoaded === true);
         await waitForItemLoad(osId);
         if (!aindaAtual()) return null;
         if (typeof window.prepararRestauracaoDeArte === 'function' && !window.findOSInState?.(osId)) {
@@ -563,22 +571,26 @@
             const order = await window.prepararRestauracaoDeArte(osId, aindaAtual, catalogosProntos);
             if (!order || !aindaAtual() || !window.pedidoNaGrafica(order)
                 || (typeof window.pedidoIgnoradoNosPaineis === 'function' && window.pedidoIgnoradoNosPaineis(order))) return null;
-            return window.getOSItens(osId).find(item => String(item.id) === String(itemId) && item._dbLoaded) || null;
+            return buscarItem() || null;
         }
-        await window.loadOSItens(osId);
-        await waitForItemLoad(osId);
-        let items = typeof window.getOSItens === 'function' ? window.getOSItens(osId) : [];
-        let item = items.find(candidate => String(candidate.id) === String(itemId));
-        if (item && item._dbLoaded === true) return item;
 
-        // Se outra abertura havia deixado apenas a pré-carga global, pede a
-        // carga completa novamente e só então permite que a imposição escolha
-        // entre a arte do modelo e a cor. É o mesmo item usado pelo Pedido.
-        await window.loadOSItens(osId);
+        // O carimbo também detecta uma correção concluída entre duas leituras
+        // de Aguardando, quando só a arte e a hora mudaram.
+        const itemEmCache = buscarItem();
+        const atualizar = !!itemEmCache && (
+            printStatus(statusDoItemCompleto(itemEmCache)) !== printStatus(record.status)
+            || (itemEmCache.status_impressao_registrado_em ?? null) !== (record.printStatusRecordedAt ?? null)
+        );
+        const carregou = await window.loadOSItens(osId, { atualizar });
+        if (carregou === false || !aindaAtual()) return null;
         await waitForItemLoad(osId);
-        items = typeof window.getOSItens === 'function' ? window.getOSItens(osId) : [];
-        item = items.find(candidate => String(candidate.id) === String(itemId));
-        return item && item._dbLoaded === true ? item : null;
+        const item = buscarItem();
+        if (item || atualizar) return item || null;
+
+        // A pré-carga global ainda pode ter chegado durante a abertura.
+        if (!aindaAtual() || await window.loadOSItens(osId, { atualizar: true }) === false) return null;
+        await waitForItemLoad(osId);
+        return buscarItem() || null;
     }
 
     async function conferirQrDoModeloAberto(record, fullItem, aindaAtual) {
@@ -623,7 +635,7 @@
         const aindaAtual = () => local.active && request === local.opening && modeloEstaAguardando(record);
         let fullItem = null;
         try {
-            fullItem = await loadFullItem(itemId, osId, aindaAtual);
+            fullItem = await loadFullItem(record, aindaAtual);
         } catch (error) {
             console.error('[Produção por Cor] Falha ao carregar modelo completo:', error);
         }
@@ -632,7 +644,7 @@
             if (typeof window.toast === 'function') window.toast('Não foi possível carregar a arte completa deste modelo.', 'error');
             return;
         }
-        record.status = fullItem.status_impressao || fullItem.impressao || fullItem.status_producao || 'Aguardando';
+        record.status = statusDoItemCompleto(fullItem);
         if (!modeloEstaAguardando(record)) {
             reconcileProductAvailability();
             render();
@@ -678,7 +690,7 @@
         local.statusBusy.add(String(itemId));
         select.disabled = true;
         try {
-            const item = await loadFullItem(itemId, osId, aindaAtual);
+            const item = await loadFullItem(record, aindaAtual);
             if (!aindaAtual()) return;
             if (!item) throw new Error('Modelo não carregado. Atualize a lista e tente novamente.');
             const confirmed = await window.updateItemImpressao(itemId, osId, status);

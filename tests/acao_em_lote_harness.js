@@ -66,13 +66,14 @@ function extrairFuncao(src, nome) {
     return src.slice(i, fim + 2);
 }
 
-const NOMES = ['papelAtual', 'modeloEstaAprovado',
+const NOMES = ['papelAtual', 'modeloEstaAprovado', 'modeloEmCorrecaoDeArte', 'normalizarStatusImpressao',
                'podeAgirEmLoteNoPedido', 'nomeDoModeloParaLista',
                'planoDaAcaoEmLote', 'textoDoPlanoEmLote'];
 
 let CODIGO;
 try {
-    CODIGO = [extrairConst(SCRIPT, 'ROTULO_DA_ACAO_EM_LOTE', '};')]
+    CODIGO = [extrairConst(SCRIPT, 'ROTULO_DA_ACAO_EM_LOTE', '};'),
+        SCRIPT.match(/^const STATUS_CORRIGIR_ARTE = .*;$/m)[0]]
         .concat(NOMES.map(n => extrairFuncao(SCRIPT, n)))
         .join('\n');
 } catch (e) {
