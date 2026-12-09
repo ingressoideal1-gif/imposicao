@@ -222,5 +222,125 @@ class EntregaImpacto(unittest.TestCase):
             self.assertEqual((dest / 'painel/style.css').read_text(), 'painel embutido antigo')
 
 
+class PerfilManifestoPonte(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.manifesto = self.root / e.MANIFESTO_PONTE
+        self.manifesto.parent.mkdir()
+        self.dados = {
+            'version': '1.10.39', 'file_id': 'arquivo_sintetico', 'folder_id': 'pasta_sintetica',
+            'sha256': 'a' * 64, 'size': 100, 'revision_id': 'revisao_sintetica_1',
+            'url': 'https://drive.google.com/file/d/arquivo_sintetico/view',
+        }
+        self.html = self.manifesto.parent / 'index.html'
+        self.html.write_text('<script src="a.js?v=1"></script>', encoding='utf-8')
+        self.git('init')
+        self.gravar()
+        self.base = self.git('rev-parse', 'HEAD')
+        self.proxima = {**self.dados, 'version': '1.10.40', 'size': 101,
+                        'sha256': 'b' * 64, 'revision_id': 'revisao_sintetica_2'}
+
+    def git(self, *args):
+        return e.git(self.root, '-c', 'user.name=Teste sintetico', '-c', 'user.email=teste@example.invalid',
+                     '-c', 'commit.gpgSign=false', '-c', f'core.hooksPath={self.root / "sem-hooks"}', *args)
+
+    def gravar(self, dados=None):
+        e.escrever(self.manifesto, self.dados if dados is None else dados)
+        self.commit()
+
+    def commit(self):
+        self.git('add', '--all')
+        self.git('commit', '-qm', 'fixture local')
+
+    def perfil(self):
+        return e.plano(e.impacto_testes(self.root, self.base), root=self.root, base=self.base)['perfil']
+
+    def test_nova_revisao_isolada_roda_contratos_e_teste_do_download(self):
+        self.gravar(self.proxima)
+        paths = e.impacto_testes(self.root, self.base)
+        self.assertEqual(self.perfil(), 'manifesto-ponte')
+        with patch.object(c, 'ROOT', self.root):
+            testes, harnesses = c.selecionar(paths, base=self.base)
+            self.assertEqual(c.selecionar(paths), (c.TESTES, c.HARNESSES))
+        self.assertEqual(set(testes), {'test_canais_newprod.py', 'test_seguranca_estacao.py',
+                                      'test_compatibilidade_painel.py', 'test_painel_estacao.py'})
+        self.assertEqual(harnesses, ['token_estacao_harness.js', 'ponte_download_harness.js'])
+        self.assertEqual(c.suites_por_perfil('desconhecido'), (c.TESTES, c.HARNESSES))
+
+    def test_campos_invalidos_sao_recusados(self):
+        for alteracao in (
+            {'version': '01.10.40'},
+            {'sha256': 'z' * 64},
+            {'size': True},
+            {'size': 0},
+            {'size': 2**53},
+            {'file_id': 'https://fora.invalid'},
+            {'revision_id': ''},
+            {'url': 'https://fora.invalid/file/d/arquivo_sintetico/view'},
+            {'campo_novo': 'qualquer'},
+        ):
+            with self.subTest(alteracao=alteracao):
+                with self.assertRaises(ValueError):
+                    e.ler_manifesto_ponte(json.dumps({**self.proxima, **alteracao}))
+
+    def test_revisao_anomala_fica_na_bateria_completa(self):
+        for alteracao in (
+            {'version': '1.10.38'},
+            {'version': '1.10.39'},
+            {'sha256': self.dados['sha256']},
+            {'revision_id': self.dados['revision_id']},
+            {'file_id': 'arquivo_diferente', 'url': 'https://drive.google.com/file/d/arquivo_diferente/view'},
+            {'folder_id': 'pasta_diferente'},
+        ):
+            with self.subTest(alteracao=alteracao):
+                self.gravar({**self.proxima, **alteracao})
+                self.assertEqual(self.perfil(), 'completo')
+
+    def test_json_com_chave_duplicada_ou_exclusao_fica_na_bateria_completa(self):
+        conteudo = json.dumps(self.proxima)
+        self.manifesto.write_text('{"size":102,' + conteudo[1:], encoding='utf-8')
+        self.commit()
+        self.assertEqual(self.perfil(), 'completo')
+        self.manifesto.unlink()
+        self.commit()
+        self.assertEqual(self.perfil(), 'completo')
+
+    def test_bump_html_impede_o_perfil_estrito(self):
+        self.gravar(self.proxima)
+        self.html.write_text('<script src="a.js?v=2"></script>', encoding='utf-8')
+        self.commit()
+        self.assertIn('frontend/index.html', e.impacto_testes(self.root, self.base))
+        self.assertEqual(self.perfil(), 'completo')
+
+    def test_documentacao_adicional_impede_o_perfil_estrito(self):
+        self.gravar(self.proxima)
+        (self.root / 'NOTA.md').write_text('nota sintetica', encoding='utf-8')
+        self.commit()
+        self.assertEqual(self.perfil(), 'completo')
+
+    def test_base_divergente_e_manifesto_grande_impedem_o_perfil_estrito(self):
+        self.gravar(self.proxima)
+        self.git('switch', '-q', '-c', 'base-divergente', self.base)
+        self.html.write_text('<html>base avancada</html>', encoding='utf-8')
+        self.commit()
+        base_divergente = self.git('rev-parse', 'HEAD')
+        self.git('switch', '-q', '-')
+        paths = e.impacto_testes(self.root, base_divergente)
+        self.assertEqual(e.plano(paths, root=self.root, base=base_divergente)['perfil'], 'completo')
+        self.manifesto.write_text(json.dumps(self.proxima) + ' ' * 16_384, encoding='utf-8')
+        self.commit()
+        self.assertEqual(self.perfil(), 'completo')
+
+    def test_modificacao_local_ou_no_indice_impede_o_perfil_estrito(self):
+        self.gravar(self.proxima)
+        e.escrever(self.manifesto, {**self.proxima, 'size': 200})
+        self.assertEqual(self.perfil(), 'completo')
+        self.git('add', '--', e.MANIFESTO_PONTE)
+        e.escrever(self.manifesto, self.proxima)
+        self.assertEqual(self.perfil(), 'completo')
+
+
 if __name__ == '__main__':
     unittest.main()

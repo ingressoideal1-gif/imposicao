@@ -9,15 +9,13 @@ concurrency:
   group: integridade-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  compatibilidade-dois-canais:
-    name: NewProd e Piloto - ${{ matrix.canal }}
+  compatibilidade-producao:
+    name: NewProd e Piloto - producao
     runs-on: windows-latest
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        canal: [producao, piloto, oficial]
-    steps:
+    env:
+      CANAL_VALIDACAO: producao
+    steps: &verificar_canal
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           fetch-depth: 0
@@ -45,10 +43,43 @@ jobs:
           $navegadores = @('C:\Program Files\Google\Chrome\Application\chrome.exe', 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe')
           $env:PUPPETEER_EXECUTABLE_PATH = $navegadores | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
           if (-not $env:PUPPETEER_EXECUTABLE_PATH) { throw 'Navegador de regressao ausente' }
-          $argumentos = @('ferramentas/conferir_duas_versoes.py', '${{ matrix.canal }}', '--relatorio', 'dist/entrega/tempos-canais.json')
+          $argumentos = @('ferramentas/conferir_duas_versoes.py', $env:CANAL_VALIDACAO, '--relatorio', 'dist/entrega/tempos-canais.json')
           if ($env:ENTREGA_BASE -and $env:ENTREGA_BASE -notmatch '^0+$') { $argumentos += @('--base', $env:ENTREGA_BASE) }
           python @argumentos
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Registrar tempos do canal
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $arquivo = Get-Item -LiteralPath 'dist/entrega/tempos-canais.json' -ErrorAction SilentlyContinue
+          if (-not $arquivo -or $arquivo.PSIsContainer -or $arquivo.Length -gt 65536 -or
+              ($arquivo.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return }
+          $tempos = Get-Content -LiteralPath $arquivo.FullName -Raw | ConvertFrom-Json
+          $padraoEtapa = '^' + $env:CANAL_VALIDACAO + '/(?:pytest|[a-zA-Z][a-zA-Z0-9_]{0,70}_harness\.c?js)$'
+          $linhas = @('### Tempos do canal ' + $env:CANAL_VALIDACAO, '', '| Etapa | Segundos | Sucesso |', '| --- | ---: | --- |')
+          foreach ($tempo in $tempos) {
+            if ($tempo.etapa -notmatch $padraoEtapa -or
+                ($tempo.segundos -isnot [double] -and $tempo.segundos -isnot [int] -and $tempo.segundos -isnot [long]) -or
+                $tempo.segundos -lt 0 -or $tempo.segundos -gt 900 -or
+                $tempo.sucesso -isnot [bool]) { continue }
+            $linhas += '| {0} | {1:F3} | {2} |' -f $tempo.etapa, $tempo.segundos, $tempo.sucesso
+          }
+          Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value $linhas -Encoding utf8
+  compatibilidade-piloto:
+    name: NewProd e Piloto - piloto
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      CANAL_VALIDACAO: piloto
+    steps: *verificar_canal
+  compatibilidade-oficial:
+    name: NewProd e Piloto - oficial
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      CANAL_VALIDACAO: oficial
+    steps: *verificar_canal
   consulta-piloto:
     name: Piloto - consulta autenticada sem escrita
     runs-on: windows-latest
@@ -72,8 +103,7 @@ jobs:
         shell: pwsh
         run: ./node_modules/@deno/win32-x64/deno.exe test --no-config --node-modules-dir=none --allow-env --allow-read --quiet supabase/functions/_compartilhado/piloto_catalogo_test.ts supabase/functions/_compartilhado/piloto_estacao_test.ts supabase/functions/_compartilhado/piloto_local_test.ts supabase/functions/_compartilhado/piloto_vinculo_test.ts supabase/functions/_compartilhado/piloto_pedido_test.ts supabase/functions/_compartilhado/piloto_multiplas_estacoes_test.ts supabase/functions/_compartilhado/historico_impressao_test.ts
   validacao-local:
-    needs: [compatibilidade-dois-canais, consulta-piloto]
-    name: Windows - seguranca e recuperacao
+    name: Windows - testes de seguranca e recuperacao
     runs-on: windows-latest
     timeout-minutes: 15
     env:
@@ -133,5 +163,31 @@ jobs:
           if (-not (Get-PSRepository -Name PSGallery -ErrorAction SilentlyContinue)) { Register-PSRepository -Default }
           if (-not (Get-Module -ListAvailable Pester | Where-Object Version -eq ([version]'5.9.0'))) { Install-Module Pester -RequiredVersion 5.9.0 -Scope CurrentUser -Repository PSGallery -Force }
           Import-Module Pester -RequiredVersion 5.9.0 -Force
-          $resultado = Invoke-Pester -Path @('tests/Publicacao.Tests.ps1','tests/EntregaSegura.Tests.ps1') -PassThru
+          $resultado = Invoke-Pester -Path @('tests/Publicacao.Tests.ps1','tests/EntregaSegura.Tests.ps1','tests/ConferirSegredos.Tests.ps1') -PassThru
           if ($resultado.FailedCount -gt 0) { throw 'Regressao nos freios da publicacao' }
+  validacao-integrada:
+    name: Windows - seguranca e recuperacao
+    if: ${{ always() }}
+    needs: [compatibilidade-producao, compatibilidade-piloto, compatibilidade-oficial, consulta-piloto, validacao-local]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    env:
+      RESULTADO_PRODUCAO: ${{ needs.compatibilidade-producao.result }}
+      RESULTADO_PILOTO: ${{ needs.compatibilidade-piloto.result }}
+      RESULTADO_OFICIAL: ${{ needs.compatibilidade-oficial.result }}
+      RESULTADO_CONSULTA: ${{ needs.consulta-piloto.result }}
+      RESULTADO_WINDOWS: ${{ needs.validacao-local.result }}
+    steps:
+      - name: Exigir sucesso de todas as verificacoes
+        shell: bash
+        run: |
+          falha=0
+          for nome in RESULTADO_PRODUCAO RESULTADO_PILOTO RESULTADO_OFICIAL RESULTADO_CONSULTA RESULTADO_WINDOWS; do
+            resultado="${!nome:-}"
+            if [[ "$resultado" != 'success' ]]; then
+              printf '%s: %s\n' "$nome" "${resultado:-ausente}" >&2
+              falha=1
+            fi
+          done
+          exit "$falha"

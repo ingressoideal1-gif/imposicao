@@ -168,6 +168,168 @@ Describe 'Freios do orquestrador' {
     }
 }
 
+Describe 'CI e retomada da publicacao frontend' {
+    BeforeAll {
+        $raiz = Split-Path -Parent $PSScriptRoot
+        Import-Module (Join-Path $raiz 'ferramentas\EntregaSeguraGitHub.psm1') -Force
+        $tokens = $null
+        $erros = $null
+        $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $raiz 'entrega-segura.ps1'), [ref]$tokens, [ref]$erros)
+        foreach ($funcao in $ast.FindAll({
+            param($no)
+            $no -is [Management.Automation.Language.FunctionDefinitionAst] -and
+                $no.Name -in @('Invoke-FluxoFrontendPr', 'Invoke-Etapa', 'Assert-SnapshotFrontend', 'Assert-BaseFrontendAtual',
+                    'Assert-DestinoPushFrontend', 'ConvertFrom-RemoteGitHub',
+                    'Save-RegistroFrontend', 'Invoke-ProvasLocaisFrontend', 'Complete-PublicacaoFrontend', 'Write-JsonEntrega',
+                    'Get-ProvaPacoteFrontend', 'Get-HashBytes', 'Publish-TagFrontendConferida')
+        }, $false)) {
+            . ([scriptblock]::Create($funcao.Extent.Text))
+        }
+        function Invoke-Git {
+            param([string[]]$Argumentos)
+            throw 'O ensaio exige Git simulado.'
+        }
+    }
+
+    It 'nao aceita CI de outra base ainda que o SHA da branch seja o mesmo' {
+        Mock Invoke-ApiGitHubEntrega -ModuleName EntregaSeguraGitHub {
+            @{ workflow_runs = @(@{ id = 7; event = 'pull_request'; head_sha = 'head'; status = 'completed'; conclusion = 'success'
+                pull_requests = @(@{ number = 1; base = @{ sha = 'outra-base' }; head = @{ sha = 'head' } }) }) }
+        }
+        $registro = @{ Pr = 1; Head = 'head'; Base = 'base' }
+        Get-CiFrontendEntrega @{ Repositorio = 'teste/repo' } $registro | Should -BeNullOrEmpty
+    }
+
+    It 'recusa check pulado ainda que o workflow seja verde' {
+        Mock Invoke-ApiGitHubEntrega -ModuleName EntregaSeguraGitHub {
+            @{ workflow_runs = @(@{ id = 7; run_attempt = 2; event = 'pull_request'; head_sha = 'head'; status = 'completed'; conclusion = 'success'
+                pull_requests = @(@{ number = 1; base = @{ sha = 'base' }; head = @{ sha = 'head' } }) }) }
+        } -ParameterFilter { $Caminho -like '/actions/workflows/*' }
+        Mock Invoke-ApiGitHubEntrega -ModuleName EntregaSeguraGitHub {
+            @{ jobs = @(@{ name = 'Windows - seguranca e recuperacao'; status = 'completed'; conclusion = 'skipped' }) }
+        } -ParameterFilter { $Caminho -like '/actions/runs/7/attempts/2/*' }
+        { Get-CiFrontendEntrega @{ Repositorio = 'teste/repo' } @{ Pr = 1; Head = 'head'; Base = 'base' } } |
+            Should -Throw '*sem sucesso explicito*'
+    }
+
+    It 'aceita apenas os cinco checks bem-sucedidos da tentativa selecionada' {
+        Mock Invoke-ApiGitHubEntrega -ModuleName EntregaSeguraGitHub {
+            @{ workflow_runs = @(@{ id = 7; run_attempt = 2; event = 'pull_request'; head_sha = 'head'; status = 'completed'; conclusion = 'success'
+                pull_requests = @(@{ number = 1; base = @{ sha = 'base' }; head = @{ sha = 'head' } }) }) }
+        } -ParameterFilter { $Caminho -like '/actions/workflows/*' }
+        Mock Invoke-ApiGitHubEntrega -ModuleName EntregaSeguraGitHub {
+            $nomes = @('Windows - seguranca e recuperacao', 'Piloto - consulta autenticada sem escrita',
+                'NewProd e Piloto - producao', 'NewProd e Piloto - piloto', 'NewProd e Piloto - oficial')
+            @{ jobs = @($nomes | ForEach-Object { @{ name = $_; status = 'completed'; conclusion = 'success' } }) }
+        } -ParameterFilter { $Caminho -like '/actions/runs/7/attempts/2/*' }
+        $resultado = Get-CiFrontendEntrega @{ Repositorio = 'teste/repo' } @{ Pr = 1; Head = 'head'; Base = 'base' }
+        $resultado.Id | Should -Be 7
+        $resultado.Tentativa | Should -Be 2
+    }
+
+    It 'preserva recibos atomicos e detecta alteracao nos bytes do pacote' {
+        $pasta = Join-Path $TestDrive 'prova-piloto'
+        $destino = Join-Path $pasta 'painel'
+        New-Item -ItemType Directory -Path $destino -Force | Out-Null
+        $asset = Join-Path $destino 'index.html'
+        Set-Content -LiteralPath $asset -Value 'antes'
+        $recibo = Join-Path $pasta 'resultado-entrega.json'
+        Write-JsonEntrega $recibo @{ destino = $destino; acao = 'painel' }
+        $prova = Get-ProvaPacoteFrontend $pasta
+        $prova | Should -Match '^[a-f0-9]{64}$'
+        Set-Content -LiteralPath $asset -Value 'depois'
+        (Get-ProvaPacoteFrontend $pasta) | Should -Not -Be $prova
+        Write-JsonEntrega $recibo @{ destino = $TestDrive }
+        Get-ProvaPacoteFrontend $pasta | Should -BeNullOrEmpty
+    }
+
+    It 'reconhece a tag anotada do mesmo merge em vez de enviar de novo' {
+        Mock Invoke-Git { "111 refs/tags/v100"; "222 refs/tags/v100^{}" }
+        Publish-TagFrontendConferida @{ Versao = 100; Integrado = '222' }
+        Should -Invoke Invoke-Git -Times 0 -ParameterFilter { $Argumentos[0] -eq 'push' }
+        { Publish-TagFrontendConferida @{ Versao = 100; Integrado = '333' } } | Should -Throw '*outro resultado*'
+    }
+
+    It 'recusa pushurl adicional ou divergente do repositorio conferido' {
+        Mock Invoke-Git { 'git@github.com:teste/repo.git' }
+        { Assert-DestinoPushFrontend 'teste/repo' } | Should -Not -Throw
+        Mock Invoke-Git { 'https://github.com/teste/repo.git'; 'https://github.com/fora/repo.git' }
+        { Assert-DestinoPushFrontend 'teste/repo' } | Should -Throw '*destino de push*'
+    }
+
+    Context 'publicacao isolada com servicos simulados' {
+        BeforeEach {
+            $script:Tempos = [Collections.Generic.List[object]]::new()
+            $script:TimeoutIntegracaoSegundos = 0
+            $script:historicoEntrega = [Collections.Generic.List[string]]::new()
+            $script:ciAprovado = $false
+            $script:gerouMerge = $false
+            $script:prPronto = $false
+            $script:baseMudou = $false
+            $script:basePr = 'base'
+            Mock Assert-SnapshotFrontend {}
+            Mock Assert-DestinoPushFrontend {}
+            Mock Assert-BaseFrontendAtual { if ($script:baseMudou) { throw 'Base mudou.' } }
+            Mock Save-RegistroFrontend {}
+            Mock Get-PrFrontendEntrega {
+                if ($Criar) { $script:historicoEntrega.Add('rascunho') }
+                if ($Criar -or $Registro.Pr) {
+                    return [pscustomobject]@{ number = 1; state = 'open'; draft = -not $script:prPronto; base = @{ sha = $script:basePr }; merged = $script:gerouMerge }
+                }
+            }
+            Mock Invoke-Git { $script:historicoEntrega.Add('push') } -ParameterFilter { $Argumentos[0] -eq 'push' }
+            Mock Invoke-ProvasLocaisFrontend {
+                if ($SomenteConferir) { $script:historicoEntrega.Add('rever-provas') }
+                else { $script:historicoEntrega.Add('conferir-provas') }
+            }
+            Mock Get-CiFrontendEntrega { if ($script:ciAprovado) { return @{ Id = 7 } } }
+            Mock Set-PrFrontendPronto { $script:prPronto = $true; $script:historicoEntrega.Add('pronto') }
+            Mock Complete-PublicacaoFrontend { $script:historicoEntrega.Add('provas-publicas'); return 0 }
+            Mock Invoke-ApiGitHubEntrega {
+                if ($Metodo -eq 'Put') {
+                    $script:historicoEntrega.Add('merge')
+                    $script:gerouMerge = $true
+                    return @{ merged = $true }
+                }
+            }
+            $registro = [pscustomobject]@{
+                Head = 'head'; Branch = 'fix/caso'; Base = 'base'; SegredosUtc = '2026-12-09T15:00:00Z'
+                Pr = $null; PrCriadoUtc = $null; Ci = $null
+            }
+            $contexto = @{ Repositorio = 'teste/repo' }
+        }
+
+        It 'abre o rascunho antes do trabalho local e retoma o mesmo PR sem novo push' {
+            (Invoke-FluxoFrontendPr $registro $contexto) | Should -Be 2
+            ($script:historicoEntrega -join ',') | Should -Be 'push,rascunho,conferir-provas'
+            $script:ciAprovado = $true
+            (Invoke-FluxoFrontendPr $registro $contexto) | Should -Be 0
+            ($script:historicoEntrega -join ',') | Should -Be 'push,rascunho,conferir-provas,conferir-provas,rever-provas,pronto,merge,provas-publicas'
+        }
+
+        It 'nao libera PR quando a base mudou' {
+            $registro.Pr = 1
+            $script:baseMudou = $true
+            { Invoke-FluxoFrontendPr $registro $contexto } | Should -Throw '*Base mudou*'
+            $script:historicoEntrega.Count | Should -Be 0
+        }
+
+        It 'encerra a espera quando o PR ja aponta para outra base' {
+            $registro.Pr = 1
+            $script:basePr = 'base-nova'
+            { Invoke-FluxoFrontendPr $registro $contexto } | Should -Throw '*mudou enquanto o CI*'
+            ($script:historicoEntrega -join ',') | Should -Be 'conferir-provas'
+        }
+
+        It 'exige rascunho enquanto faltarem provas registradas' {
+            $registro.Pr = 1
+            $script:prPronto = $true
+            { Invoke-FluxoFrontendPr $registro $contexto } | Should -Throw '*Volte o PR ao rascunho*'
+            $script:historicoEntrega.Count | Should -Be 0
+        }
+    }
+}
+
 Describe 'Ensaio em repositorio temporario' {
     It 'preparar preserva checkout principal sujo e cria base em origin/main' {
         $fonte = Split-Path -Parent $PSScriptRoot
@@ -183,6 +345,7 @@ Describe 'Ensaio em repositorio temporario' {
         New-Item -ItemType Directory -Path (Join-Path $principal 'ferramentas') | Out-Null
         Copy-Item (Join-Path $fonte 'entrega-segura.ps1') $principal
         Copy-Item (Join-Path $fonte 'ferramentas\EntregaSegura.psm1') (Join-Path $principal 'ferramentas')
+        Copy-Item (Join-Path $fonte 'ferramentas\EntregaSeguraGitHub.psm1') (Join-Path $principal 'ferramentas')
         Copy-Item (Join-Path $fonte 'ferramentas\Publicacao.psm1') (Join-Path $principal 'ferramentas')
         Set-Content (Join-Path $principal 'frontend\placeholder.txt') 'painel'
         Set-Content (Join-Path $principal 'README.md') 'base'
@@ -293,7 +456,7 @@ Describe 'Atualizacao da base e commit local da entrega' {
             foreach ($pasta in @('frontend', 'ferramentas', 'docs')) {
                 New-Item -ItemType Directory -Path (Join-Path $principal $pasta) | Out-Null
             }
-            foreach ($arquivo in @('entrega-segura.ps1', 'ferramentas/EntregaSegura.psm1', 'ferramentas/Publicacao.psm1')) {
+            foreach ($arquivo in @('entrega-segura.ps1', 'ferramentas/EntregaSegura.psm1', 'ferramentas/EntregaSeguraGitHub.psm1', 'ferramentas/Publicacao.psm1')) {
                 Copy-Item -LiteralPath (Join-Path $Fonte $arquivo) -Destination (Join-Path $principal $arquivo)
             }
             Set-Content -LiteralPath (Join-Path $principal '.gitignore') -Value '/docs/colisao.md'

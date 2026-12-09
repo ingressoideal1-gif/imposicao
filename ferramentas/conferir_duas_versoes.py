@@ -36,18 +36,29 @@ HARNESSES = ['montagem_harness.js', 'montagem_local_harness.cjs', 'montagem_esta
              'mapas_teatro_harness.js','mapas_teatro_browser_harness.js',
              'teatro_snapshot_harness.js','teatro_vertical_modelo_harness.js']
 
-def selecionar(paths=None):
-    perfil = plano(paths)['perfil'] if paths is not None else 'completo'
-    if perfil == 'completo':
+def suites_por_perfil(perfil):
+    if perfil not in {'documentacao', 'visual', 'manifesto-ponte'}:
         return TESTES, HARNESSES
     # Os contratos de isolamento, seguranca e painel nunca sao dispensados.
     obrigatorios = ['test_canais_newprod.py', 'test_seguranca_estacao.py',
                     'test_compatibilidade_painel.py', 'test_painel_estacao.py']
-    return obrigatorios, HARNESSES if perfil == 'visual' else ['token_estacao_harness.js']
+    if perfil == 'visual':
+        return obrigatorios, HARNESSES
+    harnesses = ['token_estacao_harness.js']
+    if perfil == 'manifesto-ponte':
+        harnesses.append('ponte_download_harness.js')
+    return obrigatorios, harnesses
 
 
-def conferir(canais=('producao','piloto'), paths=None, relatorio=None):
-    testes, harnesses = selecionar(paths)
+def selecionar(paths=None, *, base=None):
+    perfil = plano(paths, root=ROOT, base=base)['perfil'] if paths is not None else 'completo'
+    return suites_por_perfil(perfil)
+
+
+def conferir(canais=('producao','piloto'), paths=None, relatorio=None, *, base=None):
+    impacto = plano(paths, root=ROOT, base=base) if paths is not None else {'perfil': 'completo'}
+    print(json.dumps(impacto), flush=True)
+    testes, harnesses = suites_por_perfil(impacto['perfil'])
     tempos = []
     def executar(cmd, env, etapa):
         inicio = time.monotonic()
@@ -80,5 +91,4 @@ if __name__=='__main__':
     parser.add_argument('--relatorio')
     args = parser.parse_args()
     paths = impacto_testes(ROOT, args.base) if args.base else None
-    print(json.dumps(plano(paths) if paths is not None else {'perfil': 'completo'}), flush=True)
-    conferir((args.canal,) if args.canal else ('producao','piloto'), paths, args.relatorio)
+    conferir((args.canal,) if args.canal else ('producao','piloto'), paths, args.relatorio, base=args.base)

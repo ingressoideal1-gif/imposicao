@@ -20,7 +20,8 @@ preparar worktree isolada a partir de origin/main
   -> criar o commit local, se quiser guardar a entrega antes de publicar
   -> para publicar, atualizar a base e validar novamente
   -> versionar cache no frontend quando necessário
-  -> enviar e integrar
+  -> confirmar o commit e iniciar CI e provas locais em paralelo no PR web autenticado
+  -> integrar após confirmar as provas do mesmo commit e base
   -> comprovar a publicação
 ```
 
@@ -43,6 +44,7 @@ O comando será executado da raiz do repositório:
 | `verificar` | Valida com a referência local de `origin/main` | Não |
 | `commitar` | Valida e cria um commit local com os arquivos informados | Não |
 | `publicar` | Atualiza a base, valida, integra e comprova a publicação | Sim |
+| `retomar` | Continua uma publicação web registrada para o `HEAD` da worktree | Sim |
 | `sincronizar` | Confere o alinhamento da pasta principal e pode aplicá-lo com backup validado | Não |
 
 ## 1. Preparar uma entrega
@@ -118,7 +120,7 @@ dentro da pasta `tests/`.
 
 ### Freios obrigatórios
 
-O comando deve parar, sem commit ou publicação, quando:
+O comando bloqueia a publicação quando:
 
 - estiver na branch `main` ou no checkout principal;
 - encontrar arquivo modificado fora do escopo declarado;
@@ -128,6 +130,9 @@ O comando deve parar, sem commit ou publicação, quando:
 - durante a publicação, um asset alterado exigir ajuste de cache e a página
   que o carrega não tiver marcador de versão;
 - não houver nenhuma mudança para entregar.
+
+Quando um teste executado após o commit falha, o commit local pode existir e o
+PR web continua sem integração pelo comando.
 
 A prévia informa a branch, o commit-base, o escopo, os caminhos da entrega e os
 testes executados. A confirmação da publicação acrescenta os destinos e a
@@ -180,7 +185,7 @@ A ação `publicar` usa a mesma atualização da base e criação de commit das
 ações locais. Ela repete as verificações mesmo quando a entrega já tem commits
 locais.
 
-### Ordem obrigatória
+### Preparação comum
 
 1. consultar `origin/main` e avançar a branch se as regras de `atualizar` permitirem.
 2. validar escopo, arquivos e testes.
@@ -189,12 +194,6 @@ locais.
 5. pedir confirmação final.
 6. gravar o ajuste de cache e revalidar, quando aplicável.
 7. criar o commit com os arquivos revisados, caso haja mudanças pendentes.
-8. executar as validações e preparar os artefatos aplicáveis à publicação.
-9. enviar a branch remota e integrar por PR, por padrão.
-10. criar e enviar a tag anotada `vNNN` no commit integrado, quando aplicável.
-11. aguardar o check da hospedagem e a propagação no domínio público.
-12. baixar HTML e assets com cache-buster e comparar SHA-256 após normalizar BOM e finais de linha.
-13. emitir o relatório final.
 
 O comando não deve considerar a entrega concluída apenas porque o `git push`
 funcionou. Publicação concluída exige check da hospedagem bem-sucedido e os
@@ -206,14 +205,47 @@ valida a entrega e calcula o próximo cache. Se houver avanço direto pendente,
 ela mostra o plano e orienta executar `atualizar` antes da validação. O ajuste
 de cache é gravado após a confirmação e passa pelas validações antes do commit.
 
-### Integração no GitHub
+### Frontend por PR autenticado
 
-O padrão será PR. Se não houver ferramenta autenticada capaz de criar e integrar
-o PR, o comando deve enviar a branch, imprimir a URL para abertura e parar como
-`AGUARDANDO_INTEGRACAO`. Ele não pode mudar silenciosamente para push direto em
-`main`.
+O comando usa a credencial GitHub do `gh` ou do Git Credential Manager, quando
+disponível. A credencial fica em memória. O scanner verifica o `HEAD` inteiro
+antes de enviar o commit. Um novo PR abre em rascunho para o CI rodar junto com
+os testes locais de Produção/Piloto e a preparação do artefato do Piloto.
 
-Uma integração direta poderá existir como opção separada:
+O comando exige worktree limpa e confirma repositório, branch, commit, árvore e
+base do PR. Confere os hashes das provas locais e o sucesso explícito do CI do
+mesmo PR, commit e base. Só então marca o PR como pronto e solicita o merge
+protegido. Depois, confirma o commit integrado, cria a tag anotada aplicável,
+aguarda o check Cloudflare Pages e compara os hashes públicos com cache-buster.
+Registra o resultado da publicação e verifica a sincronia da pasta principal.
+
+### Retomar o mesmo PR
+
+O registro `entrega-tempos/frontend-<SHA>.json` fica no diretório Git da
+worktree. Ele vincula o PR, a versão do cache e as provas ao commit e à base.
+Quando o CI ainda estiver pendente ao atingir `-TimeoutIntegracaoSegundos`, o
+comando retorna `AGUARDANDO_INTEGRACAO`. O padrão é 900 segundos. Use `0` para
+consultar o CI uma vez, após a etapa de provas locais.
+
+```powershell
+.\entrega-segura.ps1 retomar -Simular
+.\entrega-segura.ps1 retomar -TimeoutIntegracaoSegundos 900
+```
+
+`-Simular` confere a correspondência do registro com a worktree e mostra os
+dados da retomada. `-Sim` responde à confirmação para continuar. `retomar`
+preserva o PR, o commit e a versão já escolhidos. Provas ainda ausentes ou
+divergentes precisam ser obtidas novamente antes do merge. Se a `main` mudou,
+incorpore a nova base na branch e valide uma nova entrega. Para um PR já
+integrado, o comando confirma as provas e completa a verificação pública.
+
+### Demais modos de integração
+
+Sem credencial para o fluxo autenticado, as validações locais e os artefatos
+aplicáveis precedem o envio da branch. Se `gh` estiver ausente, o comando
+apresenta a URL para integração manual e retorna `AGUARDANDO_INTEGRACAO`.
+Os demais escopos mantêm sua sequência própria.
+O push direto exige a opção explícita:
 
 ```powershell
 .\entrega-segura.ps1 publicar -Integracao Direta ...
@@ -290,6 +322,9 @@ O relatório deve incluir:
 
 ## Recuperação
 
+- PR web autenticado em andamento: use `retomar` na worktree com o mesmo `HEAD`.
+- CI reprovado: investigue a execução registrada antes de retomar. Qualquer
+  alteração no commit ou na base exige novas provas.
 - Antes da integração: corrigir na própria branch e repetir `verificar`.
 - Depois da integração, antes da propagação: não declarar sucesso; acompanhar ou
   investigar o check da hospedagem.
