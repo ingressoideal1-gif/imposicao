@@ -37829,13 +37829,19 @@ window.alterarEntregaDadosStatus = async function(osIntNum, currentStatus) {
     const valToSave = nextStatus === '----' ? null : nextStatus;
 
     try {
-        if (typeof supabaseClient !== 'undefined' && supabaseClient) {
-            await atualizarPedidoArteConfirmado(numInt, { entrega_dados: valToSave });
-            await sincronizarStatusConsolidadoPedidoArte(numInt);
-        }
+        const artesSalvas = await atualizarPedidoArteConfirmado(numInt, { entrega_dados: valToSave });
+        await sincronizarStatusConsolidadoPedidoArte(numInt);
 
-        const arteGlobal = state.todasArtes?.find(a => a.id_int === numInt);
-        if (arteGlobal) arteGlobal.entrega_dados = valToSave;
+        const idsConfirmados = new Set(artesSalvas.map(arte => arte.id).filter(id => id != null));
+        const artesDoPedido = (state.todasArtes || []).filter(arte => Number(arte.id_int) === numInt);
+        // As cargas da lista podem omitir IDs. Nesse caso, só espelhe uma confirmação integral.
+        const confirmacaoCompleta = idsConfirmados.size === artesDoPedido.length
+            && artesDoPedido.every(arte => arte.id == null || idsConfirmados.has(arte.id));
+        for (const arte of artesDoPedido) {
+            if (arte.id == null ? confirmacaoCompleta : idsConfirmados.has(arte.id)) {
+                arte.entrega_dados = valToSave;
+            }
+        }
 
         toast(`Status Entrega/Faturam. do Pedido #${numInt} alterado para "${nextStatus}"`, 'info');
         renderOrdens();
