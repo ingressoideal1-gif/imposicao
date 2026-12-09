@@ -306,8 +306,8 @@ const EM_ARTE = { id: 'm2', amostra_status: 'PRONTO' };
     const A = comoUsuario('designer');
     ok(A.bloqueioDeModeloAprovado(EM_CORRECAO, { amostra_status: 'REPROVADA' }) === null,
         'o modelo devolvido pela producao vai para Em Alteracao sem pedir papel');
-    // E so essa gravacao: o resto do modelo aprovado continua travado ate a
-    // arte sair de aprovada.
+    ok(A.bloqueioDeModeloAprovado(EM_CORRECAO, { amostra_arte_base64: 'data:image/png;base64,TESTE' }) === null,
+        'Pronto pode regenerar a amostra antes de liberar a correção');
     ok(A.bloqueioDeModeloAprovado(EM_CORRECAO, { arte_url: 'https://x/nova.pdf' }) !== null,
         'e nada alem dela passa antes de a arte sair de aprovada');
     // E a trava continua de pe para o modelo que ninguem devolveu.

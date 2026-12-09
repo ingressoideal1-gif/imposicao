@@ -132,13 +132,11 @@ def test_o_designer_ve_qual_modelo_corrigir():
     assert "MARCAR PRONTO" in faixa, "a faixa nao diz como sair dela"
     assert "${faixaCorrigirArte}" in script, "a faixa foi criada e nunca desenhada"
 
-    # Toda trava precisa de saida. Num modelo APROVADO pelo cliente o botao
-    # PRONTO nasce desabilitado, entao "clique em MARCAR PRONTO" seria um
-    # beco sem saida: ali a frase tem de mandar passar antes por EM ALTERACAO.
-    assert "modeloTravado" in faixa, (
-        "a faixa nao trata o modelo aprovado, onde o PRONTO esta desabilitado"
-    )
-    assert "EM ALTERA" in faixa, "a faixa nao diz o caminho de saida do modelo aprovado"
+    # Editar uma arte aprovada ainda exige reabertura. Uma correção já feita
+    # pode ser concluída pelo Pronto mesmo se alguém aprovou a arte em separado.
+    assert "modeloTravado" in faixa
+    assert "EM ALTERAÇÃO" in faixa
+    assert "Se a correção já foi feita" in faixa
 
 
 def test_o_aviso_ao_operador_existe_e_e_um_so():

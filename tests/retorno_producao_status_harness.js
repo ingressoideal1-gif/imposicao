@@ -167,8 +167,31 @@ for (const lote of [false, true]) {
         assert.equal(a.os.status_interno, 'EM PRODUCAO');
         assert.equal(a.banco.pedidos_links_cliente[0].status_arte, 'APROVADO');
         assert.equal(a.log.overrides.length, 0);
+        const evento = a.log.eventos.find(e => e.type === 'pedidos-modelo-status-impressao');
+        assert(evento);
+        assert.equal(evento.detail.itemId, 1002001);
+        assert.equal(evento.detail.osId, a.osId);
+        assert.equal(evento.detail.status, 'Aguardando');
     });
 }
+caso('Pronto em lote conclui correção de arte já aprovada', async () => {
+    const a = ambiente();
+    const modelo = a.banco.pedidos_modelos[0];
+    Object.assign(modelo, { status_arte: 'APROVADA', status_impressao: 'Corrigir Arte' });
+    await a.recarregar();
+    await a.contexto.window.acaoEmLoteNoPedido(a.osId, 'PRONTO');
+    assert.equal(modelo.status_impressao, 'Aguardando');
+    assert.equal(modelo.status_arte, 'APROVADA');
+    assert.equal(a.banco.pedidos_links_cliente[0].status_arte, 'APROVADO');
+});
+caso('aprovação pelo painel orienta a concluir a correção em Pronto', async () => {
+    const a = ambiente(); await a.recarregar();
+    assert.equal(await a.contexto.devolverArteParaAlteracao(1002001, a.osId), true);
+    assert.equal(await a.contexto.decisionAmostraItem(1002001, a.osId, 'APROVADA'), false);
+    assert.equal(a.banco.pedidos_modelos[0].status_arte, 'REPROVADA_CLIENTE');
+    assert.equal(a.banco.pedidos_modelos[0].status_impressao, 'Corrigir Arte');
+    assert(a.log.avisos.some(aviso => aviso.texto.includes('Marcar Pronto')));
+});
 for (const [tentativa, statusCorrecao] of [['Aguardando', 'Corrigir Arte'], ['Impresso', ' corrigir_arte ']]) {
     caso('aba de produção desatualizada não troca a correção por ' + tentativa, async () => {
         const a = ambiente(); await a.recarregar();
@@ -302,6 +325,8 @@ caso('falha atomica preserva modelo e exige nova acao explicita', async () => {
     a.falharConsolidado(true);
     assert.equal(await a.contexto.decisionAmostraItem(1002001, a.osId, 'PRONTO'), false);
     assert.equal(a.banco.pedidos_modelos[0].status_arte, 'REPROVADA_CLIENTE');
+    assert.equal(a.banco.pedidos_modelos[0].status_impressao, 'Corrigir Arte');
+    assert.equal(a.log.eventos.length, 0);
     const escritasModelo = a.log.updates.filter(u => u.tabela === 'pedidos_modelos').length;
     a.falharConsolidado(false);
     a.state.modelosGlobais = {}; // a recuperacao precisa reler os modelos persistidos
