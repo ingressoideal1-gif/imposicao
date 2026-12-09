@@ -59,10 +59,27 @@ quando aplicável.
 .\entrega-segura.ps1 publicar -Escopo Frontend -Mensagem "Corrige retorno para Arte"
 ```
 
-O sucesso do push não comprova a publicação. Espere o check Cloudflare Pages,
-consulte os domínios com parâmetro único para evitar cache e compare conteúdo
-ou hashes normalizados dos assets com a fonte entregue. Registre commit,
-versão, horário, arquivos, resultados e limitações. Edge Functions saem apenas
+Com credencial GitHub do `gh` ou Git Credential Manager, o comando verifica o
+commit com o scanner e abre o PR web em rascunho. Os testes locais e o pacote
+do Piloto avançam enquanto o CI executa. O PR só fica pronto para o merge
+protegido quando as provas locais e o CI confirmam o mesmo commit e a mesma
+base.
+
+Se a execução parar em `AGUARDANDO_INTEGRACAO`, use `retomar` na mesma worktree
+para manter o PR e a versão. Use `-Simular` para conferir o registro ou `-Sim`
+para confirmar a retomada. `-TimeoutIntegracaoSegundos` ajusta o tempo de
+espera do CI.
+
+```powershell
+.\entrega-segura.ps1 retomar -Simular
+.\entrega-segura.ps1 retomar -TimeoutIntegracaoSegundos 900
+```
+
+O fluxo autenticado confirma o commit integrado, o check Cloudflare Pages e os
+hashes normalizados dos arquivos públicos. Em integração manual, acompanhe o
+check, consulte os domínios com parâmetro único para evitar cache e compare
+conteúdo ou hashes com a fonte entregue. Registre commit, versão, horário,
+arquivos, resultados e limites das provas. Edge Functions saem apenas
 quando alteradas e autorizadas, no projeto identificado por `security_config.py`;
 SQL remoto é uma operação separada, com prévia e recuperação.
 

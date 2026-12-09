@@ -20,10 +20,13 @@
 
 .EXAMPLE
     .\entrega-segura.ps1 publicar -Escopo Frontend -Mensagem "Corrige retorno para Arte"
+
+.EXAMPLE
+    .\entrega-segura.ps1 retomar
 #>
 param(
     [Parameter(Mandatory = $true, Position = 0)]
-    [ValidateSet('preparar', 'atualizar', 'verificar', 'commitar', 'publicar', 'sincronizar')]
+    [ValidateSet('preparar', 'atualizar', 'verificar', 'commitar', 'publicar', 'retomar', 'sincronizar')]
     [string]$Acao,
 
     [string]$Nome,
@@ -52,6 +55,9 @@ param(
 
     [string]$Dominio = 'https://imposition.ai-ideal.com.br',
 
+    [ValidateRange(0, 1800)]
+    [int]$TimeoutIntegracaoSegundos = 900,
+
     [ValidateRange(30, 1800)]
     [int]$TimeoutHospedagemSegundos = 300
 )
@@ -62,15 +68,26 @@ $script:IntegracaoConcluida = $false
 $script:EfeitoRemotoIniciado = $false
 $script:BranchEnviada = $false
 $script:Tempos = [Collections.Generic.List[object]]::new()
+$script:InicioTentativa = [DateTimeOffset]::UtcNow
+$script:IdTentativa = [Guid]::NewGuid().ToString('N')
+$script:TravaPublicacao = $null
+$script:RegistroDaTentativa = $null
 
 function Invoke-Etapa {
     param([string]$NomeEtapa, [scriptblock]$Executar)
+    $inicio = [DateTimeOffset]::UtcNow
     $relogio = [Diagnostics.Stopwatch]::StartNew()
     $sucesso = $false
     try { & $Executar; $sucesso = $true }
     finally {
         $relogio.Stop()
-        $script:Tempos.Add([pscustomobject]@{ etapa=$NomeEtapa; segundos=[Math]::Round($relogio.Elapsed.TotalSeconds, 3); sucesso=$sucesso })
+        $script:Tempos.Add([pscustomobject]@{
+            etapa = $NomeEtapa
+            inicio_utc = $inicio.ToString('o')
+            fim_utc = [DateTimeOffset]::UtcNow.ToString('o')
+            segundos = [Math]::Round($relogio.Elapsed.TotalSeconds, 3)
+            sucesso = $sucesso
+        })
         Write-Host "  TEMPO: $NomeEtapa = $($relogio.Elapsed.TotalSeconds.ToString('F2'))s; sucesso=$sucesso"
     }
 }
@@ -587,10 +604,193 @@ function Invoke-Preparar {
     Write-Host 'ESTADO: PREPARADA' -ForegroundColor Green
 }
 
+function ConvertFrom-RemoteGitHub {
+    param([string]$Url)
+    if ($url -match '^(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)(?<repo>[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+?)(?:\.git)?/?$') {
+        return $Matches['repo']
+    }
+}
+
 function Get-RepositorioGitHub {
+    param([switch]$PermitirOutro)
     $url = ([string](Invoke-Git @('remote', 'get-url', 'origin') | Select-Object -Last 1)).Trim()
-    if ($url -match 'github\.com[/:](?<repo>[^/]+/[^/]+?)(?:\.git)?$') { return $Matches['repo'] }
-    throw "Remote origin nao e um repositorio GitHub reconhecido: $url"
+    $repositorio = ConvertFrom-RemoteGitHub $url
+    if (-not $repositorio -and -not $PermitirOutro) { throw 'Remote origin nao e um repositorio GitHub reconhecido.' }
+    return $repositorio
+}
+
+function Assert-DestinoPushFrontend {
+    param([string]$Repositorio)
+    $urls = @(Invoke-Git @('remote', 'get-url', '--push', '--all', 'origin'))
+    if ($urls.Count -ne 1 -or (ConvertFrom-RemoteGitHub $urls[0]) -ne $Repositorio) {
+        throw 'O destino de push de origin diverge do repositorio aprovado.'
+    }
+}
+
+function Get-PastaRegistrosEntrega {
+    $gitDir = ([string](Invoke-Git @('rev-parse', '--absolute-git-dir'))).Trim()
+    return Join-Path $gitDir 'entrega-tempos'
+}
+
+function Write-JsonEntrega {
+    param([string]$Caminho, $Dados)
+    $pasta = Split-Path -Parent $Caminho
+    [IO.Directory]::CreateDirectory($pasta) | Out-Null
+    $temporario = Join-Path $pasta ([IO.Path]::GetRandomFileName())
+    try {
+        [IO.File]::WriteAllText($temporario, (ConvertTo-Json -InputObject $Dados -Depth 10), [Text.UTF8Encoding]::new($false))
+        if ([IO.File]::Exists($Caminho)) {
+            [IO.File]::Replace($temporario, $Caminho, [NullString]::Value)
+        } else {
+            [IO.File]::Move($temporario, $Caminho)
+        }
+    } finally {
+        if ([IO.File]::Exists($temporario)) { [IO.File]::Delete($temporario) }
+    }
+}
+
+function Enter-TravaPublicacao {
+    $pasta = Get-PastaRegistrosEntrega
+    [IO.Directory]::CreateDirectory($pasta) | Out-Null
+    try {
+        $script:TravaPublicacao = [IO.File]::Open((Join-Path $pasta 'publicacao.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+    } catch [IO.IOException] {
+        throw 'Ja existe uma publicacao ou retomada nesta worktree.'
+    }
+}
+
+function Get-CaminhoRegistroFrontend {
+    param([string]$Head)
+    if ($Head -notmatch '^[a-f0-9]{40}$') { throw 'SHA invalido para o registro de publicacao.' }
+    return Join-Path (Get-PastaRegistrosEntrega) "frontend-$Head.json"
+}
+
+function Save-RegistroFrontend {
+    param($Registro)
+    Write-JsonEntrega -Caminho (Get-CaminhoRegistroFrontend $Registro.Head) -Dados $Registro
+}
+
+function Assert-SnapshotFrontend {
+    param($Registro)
+    $branch = Assert-WorktreeEntrega
+    $head = ([string](Invoke-Git @('rev-parse', 'HEAD'))).Trim()
+    $arvore = ([string](Invoke-Git @('rev-parse', 'HEAD^{tree}'))).Trim()
+    $repo = Get-RepositorioGitHub
+    if ($Registro.Esquema -ne 1 -or $Registro.Base -notmatch '^[a-f0-9]{40}$' -or
+        ($Registro.Pr -and $Registro.Pr -notmatch '^[1-9][0-9]*$') -or
+        $Registro.Branch -cne $branch -or $Registro.Head -ne $head -or $Registro.Arvore -ne $arvore -or
+        $Registro.Repositorio -ne $repo -or $Registro.Versao -le 0 -or
+        @(Invoke-Git @('status', '--porcelain', '--untracked-files=normal')).Count -gt 0) {
+        throw 'O registro nao corresponde a worktree limpa, repositorio, commit e arvore da entrega.'
+    }
+    Invoke-Git @('merge-base', '--is-ancestor', $Registro.Base, $head) | Out-Null
+    $paths = @(Get-CaminhosGit @('diff', '--name-only', '--no-renames', '-z', $Registro.Base, $head, '--') |
+        Sort-Object -CaseSensitive)
+    if (($paths -join "`0") -cne (($Registro.Arquivos | Sort-Object -CaseSensitive) -join "`0") -or
+        (Get-EscopoEntrega -Caminhos $paths) -ne 'Frontend') {
+        throw 'Os arquivos no registro nao correspondem ao escopo do commit.'
+    }
+}
+
+function Assert-BaseFrontendAtual {
+    param($Registro)
+    $linhas = @(Invoke-Git @('ls-remote', '--exit-code', 'origin', 'refs/heads/main'))
+    if ($linhas.Count -ne 1 -or ($linhas[0] -split '\s+')[0] -ne $Registro.Base) {
+        throw 'A main remota mudou. Incorpore a nova base na branch e valide uma nova entrega.'
+    }
+}
+
+function Assert-CaminhoProvaFrontend {
+    param([string]$Caminho)
+    $raiz = [IO.Path]::GetFullPath($script:Raiz).TrimEnd('\', '/')
+    $atual = [IO.Path]::GetFullPath($Caminho)
+    if (-not $atual.StartsWith($raiz + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'Artefato fora da worktree de entrega.'
+    }
+    while ($atual -ne $raiz) {
+        $item = Get-Item -LiteralPath $atual -Force -ErrorAction SilentlyContinue
+        if ($item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'O caminho do artefato passa por um link ou juncao.'
+        }
+        $atual = [IO.Path]::GetDirectoryName($atual)
+    }
+}
+
+function Get-ProvaPacoteFrontend {
+    param([string]$Pasta)
+    $recibo = Join-Path $Pasta 'resultado-entrega.json'
+    if (-not (Test-Path -LiteralPath $recibo -PathType Leaf)) { return }
+    foreach ($item in @($Pasta, $recibo)) {
+        if ((Get-Item -LiteralPath $item -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { return }
+    }
+    $dados = [IO.File]::ReadAllText($recibo) | ConvertFrom-Json
+    $raizPacote = [IO.Path]::GetFullPath($Pasta).TrimEnd('\', '/')
+    $destino = [IO.Path]::GetFullPath([string]$dados.destino)
+    if ([IO.Path]::GetDirectoryName($destino) -ne $raizPacote -or
+        -not (Test-Path -LiteralPath $destino -PathType Container)) { return }
+    if ((Get-Item -LiteralPath $destino -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { return }
+    $pastas = [Collections.Generic.Stack[string]]::new()
+    $arquivos = [Collections.Generic.List[IO.FileInfo]]::new()
+    $pastas.Push($destino)
+    while ($pastas.Count) {
+        foreach ($item in Get-ChildItem -LiteralPath ($pastas.Pop()) -Force) {
+            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return }
+            if ($item.PSIsContainer) { $pastas.Push($item.FullName) }
+            else { $arquivos.Add($item) }
+        }
+    }
+    if ($arquivos.Count -eq 0) { return }
+    $linhas = @((Get-FileHash -LiteralPath $recibo -Algorithm SHA256).Hash)
+    $linhas += foreach ($item in ($arquivos | Sort-Object FullName -CaseSensitive)) {
+        $hash = (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash
+        "$($item.FullName.Substring($destino.Length)) $hash"
+    }
+    return Get-HashBytes ([Text.Encoding]::UTF8.GetBytes(($linhas -join "`n")))
+}
+
+function Invoke-ProvasLocaisFrontend {
+    param($Registro, [switch]$SomenteConferir)
+    $pasta = Join-Path $script:Raiz "dist\entrega\$($Registro.Head)"
+    $relatorio = Join-Path $pasta 'tempos-canais.json'
+    $saidaPiloto = Join-Path $pasta 'piloto'
+    $relatorioAtual = Join-Path $script:Raiz 'dist\entrega\tempos-canais.json'
+    $reciboAtual = Join-Path $script:Raiz 'dist\piloto\resultado-entrega.json'
+    foreach ($caminho in @($relatorio, $saidaPiloto, $relatorioAtual, $reciboAtual)) {
+        Assert-CaminhoProvaFrontend $caminho
+    }
+    $hashTeste = if (Test-Path -LiteralPath $relatorio -PathType Leaf) {
+        (Get-FileHash -LiteralPath $relatorio -Algorithm SHA256).Hash
+    }
+    $hashPacote = if ($Registro.ProvaPacote) { Get-ProvaPacoteFrontend $saidaPiloto }
+    if ($Registro.ProvaTestes -and $hashTeste -eq $Registro.ProvaTestes -and
+        $Registro.ProvaPacote -and $hashPacote -eq $Registro.ProvaPacote) {
+        Write-Host '  Testes locais e artefato conferidos para o mesmo commit e base.'
+        return
+    }
+    if ($SomenteConferir) { throw 'As provas locais do PR integrado estao ausentes ou divergentes.' }
+    $pythonCanais = Get-PythonEntrega
+    if (-not $Registro.ProvaTestes -or $hashTeste -ne $Registro.ProvaTestes) {
+        Invoke-Etapa 'testes-dois-canais' {
+            & $pythonCanais (Join-Path $script:Raiz 'ferramentas\conferir_duas_versoes.py') --base $Registro.Base --relatorio $relatorio | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw 'Entrega bloqueada por regressao na producao ou Piloto.' }
+            $Registro.ProvaTestes = (Get-FileHash -LiteralPath $relatorio -Algorithm SHA256).Hash
+            $dados = [IO.File]::ReadAllText($relatorio) | ConvertFrom-Json
+            Write-JsonEntrega -Caminho $relatorioAtual -Dados $dados
+            Save-RegistroFrontend $Registro
+        }
+    }
+    if (-not $Registro.ProvaPacote -or $hashPacote -ne $Registro.ProvaPacote) {
+        Invoke-Etapa 'pacote-piloto' {
+            & (Join-Path $script:Raiz 'ferramentas\compilar-piloto.ps1') -Python $pythonCanais -PermitirPainel -Saida $saidaPiloto | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw 'Artefato atualizado do Piloto nao foi preparado.' }
+            $Registro.ProvaPacote = Get-ProvaPacoteFrontend $saidaPiloto
+            if (-not $Registro.ProvaPacote) { throw 'Artefato preparado do Piloto nao foi comprovado.' }
+            $dados = [IO.File]::ReadAllText((Join-Path $saidaPiloto 'resultado-entrega.json')) | ConvertFrom-Json
+            Write-JsonEntrega -Caminho $reciboAtual -Dados $dados
+            Save-RegistroFrontend $Registro
+        }
+    }
+    Assert-SnapshotFrontend $Registro
 }
 
 function Invoke-DeployEdge {
@@ -677,14 +877,208 @@ function Test-ArquivosPublicos {
     } finally { $http.Dispose() }
 }
 
+function Publish-TagFrontendConferida {
+    param($Registro)
+    $tag = "v$($Registro.Versao)"
+    $ref = "refs/tags/$tag"
+    $remota = @(Invoke-Git @('ls-remote', '--tags', 'origin', $ref, "$ref^{}"))
+    if ($remota.Count -gt 0) {
+        $alvo = @($remota | Where-Object { ($_ -split '\s+')[1] -ceq "$ref^{}" })
+        if ($alvo.Count -ne 1 -or ($alvo[0] -split '\s+')[0] -ne $Registro.Integrado) {
+            throw "A tag remota $tag pertence a outro resultado ou nao e anotada."
+        }
+        return
+    }
+    if (@(Invoke-Git @('tag', '--list', $tag)).Count -gt 0) {
+        Invoke-Git @('rev-parse', '--verify', "$ref^{tag}") | Out-Null
+        if (([string](Invoke-Git @('rev-parse', '--verify', "$ref^{}"))).Trim() -ne $Registro.Integrado) {
+            throw "A tag local $tag aponta para outro commit."
+        }
+    } else {
+        Invoke-Git @('tag', '-a', $tag, $Registro.Integrado, '-m', $Registro.Mensagem) | Out-Null
+    }
+    Assert-DestinoPushFrontend $Registro.Repositorio
+    Invoke-Git @('push', 'origin', $ref) | ForEach-Object { Write-Host "  $_" }
+}
+
+function Complete-PublicacaoFrontend {
+    param($Registro, $Pr)
+    Assert-SnapshotFrontend $Registro
+    $script:IntegracaoConcluida = $true
+    $script:EfeitoRemotoIniciado = $true
+    if ($Pr.merge_commit_sha -notmatch '^[a-f0-9]{40}$') { throw 'GitHub nao informou o SHA integrado.' }
+    Invoke-Git @('fetch', 'origin', '--prune') | Out-Null
+    $integrado = $Pr.merge_commit_sha
+    Invoke-Git @('merge-base', '--is-ancestor', $Registro.Head, $integrado) | Out-Null
+    Invoke-Git @('merge-base', '--is-ancestor', $integrado, 'origin/main') | Out-Null
+    if (([string](Invoke-Git @('rev-parse', "$integrado^1"))).Trim() -ne $Registro.Base -or
+        ([string](Invoke-Git @('rev-parse', "$integrado^{tree}"))).Trim() -ne $Registro.Arvore) {
+        throw 'A base ou a arvore integrada diverge das provas da entrega.'
+    }
+    if ($Registro.Integrado -and $Registro.Integrado -ne $integrado) { throw 'SHA integrado diverge do registro.' }
+    $Registro.Integrado = $integrado
+    $Registro.MergedUtc = $Pr.merged_at
+    Save-RegistroFrontend $Registro
+
+    if (-not $Registro.VerificadoUtc) {
+        Invoke-Etapa 'tag-publica' { Publish-TagFrontendConferida $Registro }
+        $detalhes = Invoke-Etapa 'propagacao-cloudflare' { Wait-CloudflarePages -Commit $integrado }
+        Write-Host "  Cloudflare Pages: sucesso ($detalhes)" -ForegroundColor Green
+        $Dominio = $Registro.Dominio
+        $Registro.HashesPublicos = @(Invoke-Etapa 'hashes-publicos' {
+            Test-ArquivosPublicos -Arquivos $Registro.Arquivos -Versao $Registro.Versao
+        })
+        $Registro.VerificadoUtc = [DateTimeOffset]::UtcNow.ToString('o')
+        Save-RegistroFrontend $Registro
+    }
+    Write-Host "  Commit integrado: $integrado" -ForegroundColor Green
+    Write-Host "  Tag: v$($Registro.Versao)" -ForegroundColor Green
+    $sincronia = Invoke-Etapa 'sincronia-principal' { Invoke-SincronizarPrincipal }
+    if ($sincronia -ne 0) {
+        Write-Host 'ESTADO: PUBLICADA_E_VERIFICADA_SINCRONIA_PENDENTE' -ForegroundColor Yellow
+        return 2
+    }
+    Write-Host 'ESTADO: PUBLICADA_E_VERIFICADA' -ForegroundColor Green
+    return 0
+}
+
+function Invoke-FluxoFrontendPr {
+    param($Registro, [hashtable]$Contexto)
+    $script:RegistroDaTentativa = $Registro
+    Assert-SnapshotFrontend $Registro
+    $pr = Get-PrFrontendEntrega $Contexto $Registro
+    if ($pr) { $script:BranchEnviada = $true }
+    if ($pr -and ($pr.merged -or $pr.merged_at)) {
+        $script:IntegracaoConcluida = $true
+        if (-not $Registro.ProvaTestes -or -not $Registro.ProvaPacote -or -not $Registro.Ci) {
+            throw 'GitHub encontrou o PR integrado, mas faltam provas anteriores registradas.'
+        }
+        Invoke-ProvasLocaisFrontend $Registro -SomenteConferir
+        return (Complete-PublicacaoFrontend $Registro $pr)
+    }
+    Assert-BaseFrontendAtual $Registro
+    if ($pr -and $pr.state -ne 'open') { throw 'O PR do registro foi encerrado sem integracao.' }
+    if ($pr -and -not $pr.draft) {
+        if (-not $Registro.Ci) { throw 'O PR ja esta pronto sem CI registrado. Volte o PR ao rascunho antes de retomar.' }
+        Invoke-ProvasLocaisFrontend $Registro -SomenteConferir
+    }
+
+    # A verificacao do commit inteiro precede sua exposicao no GitHub.
+    if (-not $Registro.SegredosUtc) {
+        Invoke-Etapa 'segredos-antes-do-pr' {
+            & (Join-Path $script:Raiz 'ferramentas\conferir-segredos.ps1') -TodosRastreados | Out-Host
+        }
+        $Registro.SegredosUtc = [DateTimeOffset]::UtcNow.ToString('o')
+        Save-RegistroFrontend $Registro
+    }
+    if (-not $pr) {
+        $owner = ($Contexto.Repositorio -split '/', 2)[0]
+        $seletor = [Uri]::EscapeDataString("${owner}:$($Registro.Branch)")
+        $abertos = Invoke-ApiGitHubEntrega $Contexto -Caminho "/pulls?state=open&base=main&head=$seletor&per_page=50"
+        if (@($abertos | Where-Object { $_.number -and -not $_.draft }).Count -gt 0) {
+            throw 'A branch ja tem PR pronto. Volte o PR ao rascunho antes do envio antecipado.'
+        }
+        Assert-SnapshotFrontend $Registro
+        Assert-BaseFrontendAtual $Registro
+        Assert-DestinoPushFrontend $Registro.Repositorio
+        Invoke-Etapa 'push-branch' {
+            Invoke-Git @('push', 'origin', "$($Registro.Head):refs/heads/$($Registro.Branch)") |
+                ForEach-Object { Write-Host "  $_" }
+        }
+        $script:BranchEnviada = $true
+        $pr = Invoke-Etapa 'pr-rascunho' { Get-PrFrontendEntrega $Contexto $Registro -Criar }
+    }
+    if (-not $pr.number -or $pr.state -ne 'open') { throw 'GitHub nao confirmou um PR aberto.' }
+    $Registro.Pr = $pr.number
+    $Registro.PrCriadoUtc = $pr.created_at
+    Save-RegistroFrontend $Registro
+    Write-Host "  PR #$($Registro.Pr): https://github.com/$($Contexto.Repositorio)/pull/$($Registro.Pr)"
+
+    Invoke-ProvasLocaisFrontend $Registro
+    $ci = Invoke-Etapa 'aguardar-ci' {
+        $limite = [DateTimeOffset]::UtcNow.AddSeconds($TimeoutIntegracaoSegundos)
+        do {
+            $corrente = Get-PrFrontendEntrega $Contexto $Registro
+            if ($corrente.state -ne 'open' -or $corrente.base.sha -ne $Registro.Base) {
+                throw 'O PR ou sua base mudou enquanto o CI estava em execucao.'
+            }
+            $resultado = Get-CiFrontendEntrega $Contexto $Registro
+            if ($resultado) { return $resultado }
+            $restante = ($limite - [DateTimeOffset]::UtcNow).TotalSeconds
+            if ($restante -le 0) { return }
+            Start-Sleep -Seconds ([int][Math]::Min(10, [Math]::Ceiling($restante)))
+        } while ($true)
+    }
+    if (-not $ci) {
+        Write-Host '  CI pendente. Use retomar para conferir este mesmo commit.' -ForegroundColor Yellow
+        Write-Host 'ESTADO: AGUARDANDO_INTEGRACAO' -ForegroundColor Yellow
+        return 2
+    }
+    $Registro.Ci = $ci
+    Save-RegistroFrontend $Registro
+    Assert-SnapshotFrontend $Registro
+    Invoke-ProvasLocaisFrontend $Registro -SomenteConferir
+    Assert-BaseFrontendAtual $Registro
+    $pr = Get-PrFrontendEntrega $Contexto $Registro
+    if ($pr.state -ne 'open' -or $pr.base.sha -ne $Registro.Base) { throw 'O PR ou sua base mudou antes do merge.' }
+
+    Invoke-Etapa 'integracao-pr' {
+        Set-PrFrontendPronto $Contexto $pr
+        $atual = Get-PrFrontendEntrega $Contexto $Registro
+        if ($atual.merged) { return }
+        if ($atual.draft -ne $false -or $atual.state -ne 'open' -or $atual.base.sha -ne $Registro.Base) {
+            throw 'O PR mudou apos sair do rascunho.'
+        }
+        Assert-BaseFrontendAtual $Registro
+        $script:EfeitoRemotoIniciado = $true
+        $r = Invoke-ApiGitHubEntrega $Contexto -Metodo Put -Caminho "/pulls/$($Registro.Pr)/merge" -Dados @{
+            sha = $Registro.Head
+            merge_method = 'merge'
+        }
+        if (-not $r.merged) { throw 'O GitHub nao confirmou o merge protegido.' }
+    }
+    $pr = Get-PrFrontendEntrega $Contexto $Registro
+    if (-not $pr.merged) { throw 'GitHub ainda nao comprovou a integracao do PR.' }
+    return (Complete-PublicacaoFrontend $Registro $pr)
+}
+
+function Invoke-Retomar {
+    Assert-WorktreeEntrega | Out-Null
+    $head = ([string](Invoke-Git @('rev-parse', 'HEAD'))).Trim()
+    $caminho = Get-CaminhoRegistroFrontend $head
+    if (-not (Test-Path -LiteralPath $caminho -PathType Leaf)) {
+        throw 'Este commit nao tem registro de publicacao frontend para retomar.'
+    }
+    $registro = [IO.File]::ReadAllText($caminho) | ConvertFrom-Json
+    Assert-SnapshotFrontend $registro
+    Write-Host "  Retomada do commit $head, base $($registro.Base), versao v$($registro.Versao)."
+    if ($registro.Pr) { Write-Host "  PR #$($registro.Pr); prova publica registrada: $([bool]$registro.VerificadoUtc)" }
+    if ($Simular) {
+        Write-Host 'ESTADO: VALIDADA'
+        return 0
+    }
+    if (-not $Sim -and (Read-Host 'Retomar a publicacao autorizada? (s/n)') -notmatch '^[sS]') {
+        Write-Host 'ESTADO: AGUARDANDO_INTEGRACAO'
+        return 2
+    }
+    Import-Module (Join-Path $script:Raiz 'ferramentas\EntregaSeguraGitHub.psm1') -Force
+    $contexto = Get-ContextoGitHubEntrega $registro.Repositorio $script:Raiz
+    if (-not $contexto) { throw 'Autenticacao do GitHub indisponivel para retomar este PR.' }
+    return (Invoke-FluxoFrontendPr $registro $contexto)
+}
+
 function Invoke-Publicar {
     if (-not $Mensagem) { throw 'Informe -Mensagem para publicar.' }
+    $headInicial = ([string](Invoke-Git @('rev-parse', 'HEAD'))).Trim()
+    if (Test-Path -LiteralPath (Get-CaminhoRegistroFrontend $headInicial) -PathType Leaf) {
+        throw 'Este commit ja tem registro de publicacao. Use retomar para preservar o PR e a versao.'
+    }
     Write-Titulo 'SINCRONIZANDO ANTES DA PUBLICACAO'
     Invoke-AtualizarBase -ExigirBaseAtual
     $plano = Invoke-Etapa 'validacao' { Invoke-Validacao $Escopo }
     if ($plano.Escopo -eq 'Frontend' -and (-not $Simular -or $Python)) {
         $pythonCanais = Get-PythonEntrega
-        & $pythonCanais (Join-Path $script:Raiz 'ferramentas\entrega_impacto.py') plano --base origin/main
+        & $pythonCanais (Join-Path $script:Raiz 'ferramentas\entrega_impacto.py') plano --base origin/main | Out-Host
         if ($LASTEXITCODE -ne 0) { throw 'Nao foi possivel determinar o impacto.' }
     }
     $versao = 0
@@ -746,13 +1140,48 @@ function Invoke-Publicar {
     $commitLocal = Invoke-CommitValidado -Plano $plano -MensagemCommit $mensagemCommit
     if (-not $commitLocal) { $commitLocal = $plano.Head }
 
+    if ($plano.Escopo -eq 'Frontend' -and $Integracao -eq 'PR') {
+        $repoFrontend = Get-RepositorioGitHub -PermitirOutro
+        $contexto = if ($repoFrontend) {
+            Import-Module (Join-Path $script:Raiz 'ferramentas\EntregaSeguraGitHub.psm1') -Force
+            Get-ContextoGitHubEntrega $repoFrontend $script:Raiz
+        }
+        if ($contexto) {
+            $registro = [pscustomobject]@{
+                Esquema = 1
+                Head = $commitLocal
+                Arvore = ([string](Invoke-Git @('rev-parse', "$commitLocal^{tree}"))).Trim()
+                Base = $plano.Base
+                Repositorio = $repoFrontend
+                Branch = $plano.Branch
+                Arquivos = $arquivos
+                Mensagem = $Mensagem
+                Dominio = $Dominio
+                Versao = $versao
+                SegredosUtc = $null
+                ProvaTestes = $null
+                ProvaPacote = $null
+                Pr = $null
+                PrCriadoUtc = $null
+                Ci = $null
+                Integrado = $null
+                MergedUtc = $null
+                VerificadoUtc = $null
+                HashesPublicos = @()
+            }
+            Assert-SnapshotFrontend $registro
+            Save-RegistroFrontend $registro
+            return (Invoke-FluxoFrontendPr $registro $contexto)
+        }
+    }
+
     if ($plano.Escopo -eq 'Frontend') {
         Invoke-Etapa 'testes-dois-canais' {
-            & $pythonCanais (Join-Path $script:Raiz 'ferramentas\conferir_duas_versoes.py') --base origin/main --relatorio (Join-Path $script:Raiz 'dist\entrega\tempos-canais.json')
+            & $pythonCanais (Join-Path $script:Raiz 'ferramentas\conferir_duas_versoes.py') --base origin/main --relatorio (Join-Path $script:Raiz 'dist\entrega\tempos-canais.json') | Out-Host
             if ($LASTEXITCODE -ne 0) { throw 'Entrega bloqueada por regressao na producao ou Piloto.' }
         }
         Invoke-Etapa 'pacote-piloto' {
-            & (Join-Path $script:Raiz 'ferramentas\compilar-piloto.ps1') -Python $pythonCanais -PermitirPainel
+            & (Join-Path $script:Raiz 'ferramentas\compilar-piloto.ps1') -Python $pythonCanais -PermitirPainel | Out-Host
             if ($LASTEXITCODE -ne 0) { throw 'Artefato atualizado do Piloto nao foi preparado.' }
         }
     }
@@ -870,7 +1299,16 @@ try {
             exit 0
         }
         'commitar' { Invoke-Commitar; exit 0 }
-        'publicar' { $codigo = Invoke-Publicar; exit $codigo }
+        'publicar' {
+            if (-not $Simular) { Enter-TravaPublicacao }
+            $codigo = Invoke-Publicar
+            exit $codigo
+        }
+        'retomar' {
+            if (-not $Simular) { Enter-TravaPublicacao }
+            $codigo = Invoke-Retomar
+            exit $codigo
+        }
     }
 } catch {
     Write-Host ''
@@ -888,13 +1326,31 @@ try {
     }
     exit 1
 } finally {
+    if ($script:TravaPublicacao) { $script:TravaPublicacao.Dispose() }
     if ($script:Tempos.Count -gt 0) {
         try {
-            $gitTempos = ([string](& git -C $script:Raiz rev-parse --absolute-git-dir)).Trim()
-            if ($LASTEXITCODE -ne 0 -or -not $gitTempos) { throw 'Diretorio Git ausente.' }
-            $pastaTempos = Join-Path $gitTempos 'entrega-tempos'
-            New-Item -ItemType Directory -Path $pastaTempos -Force | Out-Null
-            $script:Tempos | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $pastaTempos 'tempos-entrega.json') -Encoding UTF8
+            $pastaTempos = Get-PastaRegistrosEntrega
+            $shaTempos = ([string](Invoke-Git @('rev-parse', 'HEAD'))).Trim()
+            $baseTempos = @(Invoke-Git -Argumentos @('rev-parse', '--verify', 'origin/main') -PermitirFalha)
+            $prefixo = $script:InicioTentativa.ToString('yyyyMMddTHHmmssfffffff')
+            $nomeTempos = "$prefixo-$shaTempos-$script:IdTentativa.json"
+            Write-JsonEntrega -Caminho (Join-Path $pastaTempos "tentativas\$nomeTempos") -Dados @{
+                esquema = 1
+                acao = $Acao
+                simulacao = [bool]$Simular
+                head = $shaTempos
+                origin_main_ao_terminar = $baseTempos | Select-Object -Last 1
+                base_validada = $script:RegistroDaTentativa.Base
+                pr = $script:RegistroDaTentativa.Pr
+                pr_criado_utc = $script:RegistroDaTentativa.PrCriadoUtc
+                ci = $script:RegistroDaTentativa.Ci
+                merge_utc = $script:RegistroDaTentativa.MergedUtc
+                hashes_publicos_utc = $script:RegistroDaTentativa.VerificadoUtc
+                inicio_utc = $script:InicioTentativa.ToString('o')
+                fim_utc = [DateTimeOffset]::UtcNow.ToString('o')
+                etapas = $script:Tempos.ToArray()
+            }
+            Write-JsonEntrega -Caminho (Join-Path $pastaTempos 'tempos-entrega.json') -Dados $script:Tempos.ToArray()
         } catch { Write-Warning 'Nao foi possivel salvar os tempos; consulte a saida do comando.' }
     }
 }

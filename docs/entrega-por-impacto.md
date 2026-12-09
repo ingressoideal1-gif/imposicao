@@ -29,7 +29,9 @@ O comando antigo `compilar-piloto.ps1 -Python ...` continua fornecendo um EXE
 completo em `dist/piloto/NewProdPiloto.exe`, como exige `publicar_agente.ps1`.
 Com `-PermitirPainel`, usado pela entrega frontend, o resultado fica em uma pasta
 nova, identificada por `dist/piloto/resultado-entrega.json`. O caminho deve ser
-lido desse recibo: arquivos antigos na pasta principal nao sao a nova entrega.
+lido desse recibo. No fluxo frontend por PR autenticado, a prova do pacote fica
+em `dist/entrega/<SHA>/piloto/` e o recibo de compatibilidade continua em
+`dist/piloto/resultado-entrega.json`.
 
 ## Painel sem recompilar
 
@@ -67,18 +69,33 @@ completo. Sem base informada, continua executando a bateria completa.
 - JS, HTML funcional, Python, dependencias, testes ou arquivos desconhecidos:
   bateria completa. Alteracoes apenas de `?v=` em imports JS/CSS de HTML nao
   transformam uma entrega visual em alteracao de logica.
+- Manifesto de download da Ponte: o perfil reduzido exige uma worktree limpa e
+  um diff que altere exclusivamente `frontend/ponte-download.json`. Confere o
+  esquema, os identificadores e a URL esperada, a mesma origem de download e o
+  avanco da versao com revisao e SHA-256 diferentes. Nessa entrega, os contratos
+  obrigatorios incluem o harness de download da Ponte. Mudancas adicionais,
+  inclusive ajustes de cache em outro arquivo, ou entrada fora do perfil
+  exigem a bateria completa. A comprovacao do instalador baixado continua no
+  fluxo de publicacao da Ponte.
 - Documentacao: contratos obrigatorios preservados no CI; sem compilacao.
 
-Os checks obrigatorios e suas dependencias no GitHub permanecem. Cache de pip/npm
-reduz downloads nos jobs dos canais; nenhum teste obrigatorio foi desabilitado.
-O check de seguranca continua com sua bateria propria completa.
+Producao, Piloto, Oficial, consulta do Piloto e a suite Windows executam em
+paralelo no GitHub. O check obrigatorio `Windows - seguranca e recuperacao`
+so conclui com sucesso quando todas as cinco verificacoes passaram. Falha,
+cancelamento, execucao pulada ou resultado ausente bloqueiam o check. Cache
+de pip/npm reduz downloads nos jobs dos canais.
 
 Os tempos de validacao, cache, canais, pacote, hospedagem, hashes publicos e
-sincronia aparecem no console. O resumo fica em `entrega-tempos/tempos-entrega.json`
-dentro do diretorio Git da worktree (`git rev-parse --absolute-git-dir`). O detalhe
-de cada canal/teste fica em `dist/entrega/tempos-canais.json`, inclusive em falhas.
-O recibo do pacote inclui tempo e decisao. Tempos reais de CI/compilacao devem ser
-medidos na primeira entrega autorizada; testes simulados nao os comprovam.
+sincronia aparecem no console. Dentro do diretorio Git da worktree
+(`git rev-parse --absolute-git-dir`), `entrega-tempos/tentativas/` preserva um
+JSON por tentativa cronometrada e SHA. O registro inclui inicio, fim, etapas e, quando
+disponiveis, horario do PR, CI, merge e hashes publicos. O resumo de
+compatibilidade da ultima tentativa fica em `entrega-tempos/tempos-entrega.json`.
+O detalhe dos testes fica em `dist/entrega/tempos-canais.json`. No PR web
+autenticado, a prova por commit fica em `dist/entrega/<SHA>/tempos-canais.json`.
+O CI apresenta os tempos no resumo do job de cada canal. O recibo do pacote
+inclui tempo e decisao. A medicao em uma publicacao real autorizada confirma o
+ganho de tempo.
 
 ## Verificacao local da mudanca
 

@@ -16,6 +16,7 @@ import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMA = 1
+MANIFESTO_PONTE = 'frontend/ponte-download.json'
 
 
 def digest(path):
@@ -41,8 +42,59 @@ def alterados(root, base):
     return sorted(result)
 
 
-def plano(paths):
+def ler_manifesto_ponte(texto):
+    def objeto_sem_duplicatas(pares):
+        objeto = dict(pares)
+        if len(objeto) != len(pares):
+            raise ValueError('Campo repetido no manifesto da Ponte.')
+        return objeto
+
+    dados = json.loads(texto, object_pairs_hook=objeto_sem_duplicatas)
+    campos = {'version', 'file_id', 'folder_id', 'sha256', 'size', 'url', 'revision_id'}
+    if not isinstance(dados, dict) or dados.keys() != campos:
+        raise ValueError('Campos desconhecidos ou ausentes no manifesto da Ponte.')
+    if type(dados['size']) is not int or not 0 < dados['size'] <= 2**53 - 1:
+        raise ValueError('Tamanho invalido no manifesto da Ponte.')
+    if not all(isinstance(dados[campo], str) for campo in campos - {'size'}):
+        raise ValueError('Tipo invalido no manifesto da Ponte.')
+    if not re.fullmatch(r'(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){2}', dados['version']):
+        raise ValueError('Versao invalida no manifesto da Ponte.')
+    if not re.fullmatch(r'[a-f0-9]{64}', dados['sha256']):
+        raise ValueError('SHA-256 invalido no manifesto da Ponte.')
+    if not all(re.fullmatch(r'[A-Za-z0-9_-]{10,128}', dados[campo])
+               for campo in ('file_id', 'folder_id', 'revision_id')):
+        raise ValueError('Identificador invalido no manifesto da Ponte.')
+    if dados['url'] != f"https://drive.google.com/file/d/{dados['file_id']}/view":
+        raise ValueError('URL nao corresponde ao instalador declarado.')
+    return dados
+
+
+def revisao_manifesto_ponte(root, base):
+    try:
+        base = git(root, 'rev-parse', '--verify', '--end-of-options', f'{base}^{{commit}}')
+        head = git(root, 'rev-parse', 'HEAD')
+        if git(root, 'status', '--porcelain=v1', '--untracked-files=all', '--ignore-submodules=none'):
+            return False
+        git(root, 'merge-base', '--is-ancestor', base, head)
+        alteracao = git(root, 'diff-tree', '--no-commit-id', '-r', '--raw', '--no-abbrev',
+                        '--no-renames', '--ignore-submodules=none', base, head)
+        blobs = re.fullmatch(r':100644 100644 ([a-f0-9]+) ([a-f0-9]+) M\t' + re.escape(MANIFESTO_PONTE),
+                             alteracao)
+        if blobs is None or any(int(git(root, 'cat-file', '-s', oid)) > 16_384 for oid in blobs.groups()):
+            return False
+        antes, depois = [ler_manifesto_ponte(git(root, 'cat-file', 'blob', oid)) for oid in blobs.groups()]
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        return False
+    return (all(antes[campo] == depois[campo] for campo in ('file_id', 'folder_id', 'url'))
+            and all(antes[campo] != depois[campo] for campo in ('revision_id', 'sha256'))
+            and tuple(map(int, depois['version'].split('.'))) > tuple(map(int, antes['version'].split('.'))))
+
+
+def plano(paths, *, root=None, base=None):
     paths = sorted(set(p.replace('\\', '/') for p in paths))
+    if paths == [MANIFESTO_PONTE] and root is not None and base and revisao_manifesto_ponte(root, base):
+        return {'arquivos': paths, 'componentes': ['painel'], 'perfil': 'manifesto-ponte',
+                'motivo': 'Nova revisao no mesmo destino; contratos e teste de download da Ponte.'}
     relevantes = [p for p in paths if not p.startswith(('docs/', 'design/')) and not p.endswith('.md')]
     visual = bool(relevantes) and all(
         p.startswith('frontend/') and Path(p).suffix.lower() in {'.css', '.png', '.jpg', '.jpeg', '.ico', '.webp'}
@@ -60,6 +112,8 @@ def plano(paths):
 
 def impacto_testes(root, base):
     paths = alterados(root, base)
+    if MANIFESTO_PONTE in paths:
+        return paths  # Para a Ponte, ate um bump de cache conta como caminho adicional.
     efetivos = []
     for name in paths:
         if name.startswith('frontend/') and name.endswith('.html') and (root / name).is_file():
@@ -265,7 +319,7 @@ def main():
     parser.add_argument('--executavel-base', type=Path)
     args = parser.parse_args()
     if args.acao == 'plano':
-        result = plano(alterados(ROOT, args.base))
+        result = plano(alterados(ROOT, args.base), root=ROOT, base=args.base)
     elif args.acao == 'montar-painel':
         if not args.pacote or not args.executavel_base:
             parser.error('montar-painel exige --pacote, --executavel-base e --saida nova')
