@@ -246,3 +246,249 @@ Describe 'Ensaio em repositorio temporario' {
         (& git -C $remoto rev-parse main) | Should -Be $mainAntes
     }
 }
+
+Describe 'Atualizacao da base e commit local da entrega' {
+    BeforeAll {
+        function Invoke-GitEnsaio {
+            param([string]$Raiz, [string[]]$Argumentos)
+
+            $ErrorActionPreference = 'Continue'
+            $encoding = [Console]::OutputEncoding
+            try {
+                [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+                $saida = @(& git -C $Raiz @Argumentos 2>&1)
+                $codigo = $LASTEXITCODE
+            } finally {
+                [Console]::OutputEncoding = $encoding
+            }
+            if ($codigo -ne 0) {
+                throw "Git do ensaio falhou ($($Argumentos -join ' ')): $($saida -join ' ')"
+            }
+            return $saida
+        }
+
+        function Invoke-AcaoEnsaio {
+            param([string]$Raiz, [string]$Comando)
+
+            $scriptEntrega = (Join-Path $Raiz 'entrega-segura.ps1').Replace("'", "''")
+            $invocacao = "& '$scriptEntrega' $Comando" + [Environment]::NewLine + 'exit $LASTEXITCODE'
+            $codificado = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($invocacao))
+            $saida = @(& powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $codificado 2>&1)
+            return [pscustomobject]@{
+                Codigo = $LASTEXITCODE
+                Texto = $saida -join [Environment]::NewLine
+            }
+        }
+
+        function New-EntregaEnsaio {
+            param([string]$Fonte, [string]$Area)
+
+            $principal = Join-Path $Area 'ideal-imposition'
+            $remoto = Join-Path $Area 'origin.git'
+            $emissor = Join-Path $Area 'emissor'
+            $hooks = Join-Path $Area 'hooks-vazios'
+            New-Item -ItemType Directory -Path $Area, $hooks | Out-Null
+            Invoke-GitEnsaio $Area @('init', '--bare', $remoto) | Out-Null
+            Invoke-GitEnsaio $Area @('init', '-b', 'main', $principal) | Out-Null
+            foreach ($pasta in @('frontend', 'ferramentas', 'docs')) {
+                New-Item -ItemType Directory -Path (Join-Path $principal $pasta) | Out-Null
+            }
+            foreach ($arquivo in @('entrega-segura.ps1', 'ferramentas/EntregaSegura.psm1', 'ferramentas/Publicacao.psm1')) {
+                Copy-Item -LiteralPath (Join-Path $Fonte $arquivo) -Destination (Join-Path $principal $arquivo)
+            }
+            Set-Content -LiteralPath (Join-Path $principal '.gitignore') -Value '/docs/colisao.md'
+            Set-Content -LiteralPath (Join-Path $principal 'frontend/index.html') -Value '<main>base</main><script src="script.js?v=10"></script>'
+            Set-Content -LiteralPath (Join-Path $principal 'frontend/script.js') -Value 'console.log("base");'
+            Set-Content -LiteralPath (Join-Path $principal 'ferramentas/entrega_impacto.py') -Value 'raise SystemExit(0)'
+            Set-Content -LiteralPath (Join-Path $principal 'ferramentas/conferir_duas_versoes.py') -Value 'raise SystemExit(42)'
+            Set-Content -LiteralPath (Join-Path $principal 'docs/alterar.md') -Value 'base alterar'
+            Set-Content -LiteralPath (Join-Path $principal 'docs/remover.md') -Value 'base remover'
+            Invoke-GitEnsaio $principal @('config', 'user.name', 'Teste Entrega Segura')
+            Invoke-GitEnsaio $principal @('config', 'user.email', 'teste@example.invalid')
+            Invoke-GitEnsaio $principal @('config', 'commit.gpgsign', 'false')
+            Invoke-GitEnsaio $principal @('config', 'core.hooksPath', $hooks)
+            Invoke-GitEnsaio $principal @('add', '.')
+            Invoke-GitEnsaio $principal @('commit', '-m', 'base') | Out-Null
+            Invoke-GitEnsaio $principal @('remote', 'add', 'origin', $remoto)
+            Invoke-GitEnsaio $principal @('push', '-u', 'origin', 'main') | Out-Null
+
+            $preparar = Invoke-AcaoEnsaio $principal 'preparar -Nome teste-git'
+            if ($preparar.Codigo -ne 0) { throw $preparar.Texto }
+
+            Invoke-GitEnsaio $Area @('clone', '--branch', 'main', $remoto, $emissor) | Out-Null
+            Invoke-GitEnsaio $emissor @('config', 'user.name', 'Teste Entrega Segura')
+            Invoke-GitEnsaio $emissor @('config', 'user.email', 'teste@example.invalid')
+            Invoke-GitEnsaio $emissor @('config', 'commit.gpgsign', 'false')
+            Invoke-GitEnsaio $emissor @('config', 'core.hooksPath', $hooks)
+            Set-Content -LiteralPath (Join-Path $principal 'docs/alterar.md') -Value 'mudanca local principal'
+            Set-Content -LiteralPath (Join-Path $principal 'mudanca-local.txt') -Value 'arquivo local principal'
+            return [pscustomobject]@{
+                Principal = $principal
+                Isolada = Join-Path $Area 'ideal-imposition-teste-git'
+                Remoto = $remoto
+                Emissor = $emissor
+                Base = Invoke-GitEnsaio $principal @('rev-parse', 'HEAD')
+            }
+        }
+
+        function Add-AvancoRemoto {
+            param($Ensaio, [string]$Arquivo = 'docs/upstream.md')
+
+            Set-Content -LiteralPath (Join-Path $Ensaio.Emissor $Arquivo) -Value 'mudanca remota'
+            Invoke-GitEnsaio $Ensaio.Emissor @('add', '-f', '--', $Arquivo)
+            Invoke-GitEnsaio $Ensaio.Emissor @('commit', '-m', 'avanco remoto') | Out-Null
+            Invoke-GitEnsaio $Ensaio.Emissor @('push', 'origin', 'main') | Out-Null
+            return Invoke-GitEnsaio $Ensaio.Emissor @('rev-parse', 'HEAD')
+        }
+    }
+
+    BeforeEach {
+        $ensaio = New-EntregaEnsaio (Split-Path -Parent $PSScriptRoot) (Join-Path $TestDrive ([Guid]::NewGuid().ToString('N')))
+    }
+
+    It 'simula e aplica o avanco direto somente na worktree isolada' {
+        $estadoPrincipal = @(Invoke-GitEnsaio $ensaio.Principal @('status', '--porcelain')) -join ','
+        $avanco = Add-AvancoRemoto $ensaio
+
+        $simulacao = Invoke-AcaoEnsaio $ensaio.Isolada 'atualizar -Simular'
+        $simulacao.Texto | Should -Match 'ESTADO: ATUALIZACAO_SIMULADA'
+        $simulacao.Codigo | Should -Be 0
+        (Invoke-GitEnsaio $ensaio.Isolada @('rev-parse', 'origin/main')) | Should -Be $avanco
+        (Invoke-GitEnsaio $ensaio.Isolada @('rev-parse', 'HEAD')) | Should -Be $ensaio.Base
+        (Test-Path -LiteralPath (Join-Path $ensaio.Isolada 'docs/upstream.md')) | Should -Be $false
+
+        foreach ($tentativa in 1..2) {
+            $atualizacao = Invoke-AcaoEnsaio $ensaio.Isolada 'atualizar'
+            $atualizacao.Texto | Should -Match 'ESTADO: BASE_ATUALIZADA'
+            $atualizacao.Codigo | Should -Be 0
+            (Invoke-GitEnsaio $ensaio.Isolada @('rev-parse', 'HEAD')) | Should -Be $avanco
+        }
+        (Get-Content -LiteralPath (Join-Path $ensaio.Isolada 'docs/upstream.md')) | Should -Be 'mudanca remota'
+        (Invoke-GitEnsaio $ensaio.Principal @('rev-parse', 'HEAD')) | Should -Be $ensaio.Base
+        (@(Invoke-GitEnsaio $ensaio.Principal @('status', '--porcelain')) -join ',') | Should -Be $estadoPrincipal
+        (Get-Content -LiteralPath (Join-Path $ensaio.Principal 'docs/alterar.md')) | Should -Be 'mudanca local principal'
+        (Get-Content -LiteralPath (Join-Path $ensaio.Principal 'mudanca-local.txt')) | Should -Be 'arquivo local principal'
+    }
+
+    It 'preserva um arquivo modificado ou preparado ao bloquear o avanco' {
+        Add-AvancoRemoto $ensaio | Out-Null
+        $documento = Join-Path $ensaio.Isolada 'docs/alterar.md'
+        Set-Content -LiteralPath $documento -Value 'trabalho em andamento'
+
+        foreach ($preparado in @($false, $true)) {
+            if ($preparado) {
+                Invoke-GitEnsaio $ensaio.Isolada @('add', '--', 'docs/alterar.md')
+            }
+            $estadoAntes = @(Invoke-GitEnsaio $ensaio.Isolada @('status', '--porcelain')) -join ','
+            $resultado = Invoke-AcaoEnsaio $ensaio.Isolada 'atualizar'
+            $resultado.Codigo | Should -Be 1
+            (Invoke-GitEnsaio $ensaio.Isolada @('rev-parse', 'HEAD')) | Should -Be $ensaio.Base
+            (@(Invoke-GitEnsaio $ensaio.Isolada @('status', '--porcelain')) -join ',') | Should -Be $estadoAntes
+            (Get-Content -LiteralPath $documento) | Should -Be 'trabalho em andamento'
+        }
+    }
+
+    It 'bloqueia historicos divergentes sem merge nem reescrita' {
+        Set-Content -LiteralPath (Join-Path $ensaio.Isolada 'docs/alterar.md') -Value 'mudanca independente'
+        Invoke-GitEnsaio $ensaio.Isolada @('add', '--', 'docs/alterar.md')
+        Invoke-GitEnsaio $ensaio.Isolada @('commit', '-m', 'mudanca independente') | Out-Null
+        $antes = Invoke-GitEnsaio $ensaio.Isolada @('rev-parse', 'HEAD')
+        $avanco = Add-AvancoRemoto $ensaio
+
+        $resultado = Invoke-AcaoEnsaio $ensaio.Isolada 'atualizar'
+        $resultado.Codigo | Should -Be 1
+        (Invoke-GitEnsaio $ensaio.Isolada @('rev-parse', 'HEAD')) | Should -Be $antes
+        (Invoke-GitEnsaio $ensaio.Isolada @('rev-parse', 'origin/main')) | Should -Be $avanco
+        (@(Invoke-GitEnsaio $ensaio.Isolada @('status', '--porcelain'))).Count | Should -Be 0
+    }
+
+    It 'preserva arquivo ignorado que colide com caminho novo de origin/main' {
+        $colisao = Join-Path $ensaio.Isolada 'docs/colisao.md'
+        Set-Content -LiteralPath $colisao -Value 'arquivo ignorado local'
+        Add-AvancoRemoto $ensaio 'docs/colisao.md' | Out-Null
+        (@(Invoke-GitEnsaio $ensaio.Isolada @('status', '--porcelain'))).Count | Should -Be 0
+
+        $resultado = Invoke-AcaoEnsaio $ensaio.Isolada 'atualizar'
+        $resultado.Codigo | Should -Be 1
+        (Invoke-GitEnsaio $ensaio.Isolada @('rev-parse', 'HEAD')) | Should -Be $ensaio.Base
+        (Get-Content -LiteralPath $colisao) | Should -Be 'arquivo ignorado local'
+    }
+
+    It 'simula e cria um unico commit com inclusao, alteracao e exclusao selecionadas' {
+        $novo = "docs/novo [texto] e a$([char]0xE7)$([char]0xE3)o.md"
+        Set-Content -LiteralPath (Join-Path $ensaio.Isolada $novo) -Value 'novo documento'
+        Set-Content -LiteralPath (Join-Path $ensaio.Isolada 'docs/alterar.md') -Value 'documento alterado'
+        Remove-Item -LiteralPath (Join-Path $ensaio.Isolada 'docs/remover.md')
+        Invoke-GitEnsaio $ensaio.Isolada @('add', '--', 'docs/alterar.md')
+        $estadoAntes = @(Invoke-GitEnsaio $ensaio.Isolada @('status', '--porcelain')) -join ','
+        $selecao = "commitar -Escopo Documentacao -Mensagem 'Documenta alteracoes' -Arquivos @('$novo','docs/alterar.md','docs/remover.md')"
+
+        $simulacao = Invoke-AcaoEnsaio $ensaio.Isolada "$selecao -Simular"
+        $simulacao.Texto | Should -Match 'ESTADO: VALIDADA'
+        $simulacao.Codigo | Should -Be 0
+        (Invoke-GitEnsaio $ensaio.Isolada @('rev-parse', 'HEAD')) | Should -Be $ensaio.Base
+        (@(Invoke-GitEnsaio $ensaio.Isolada @('status', '--porcelain')) -join ',') | Should -Be $estadoAntes
+
+        $commit = Invoke-AcaoEnsaio $ensaio.Isolada "$selecao -Sim"
+        $commit.Texto | Should -Match 'ESTADO: COMMIT_LOCAL'
+        $commit.Codigo | Should -Be 0
+        $head = Invoke-GitEnsaio $ensaio.Isolada @('rev-parse', 'HEAD')
+        (Invoke-GitEnsaio $ensaio.Isolada @('rev-parse', 'HEAD^')) | Should -Be $ensaio.Base
+        (Invoke-GitEnsaio $ensaio.Isolada @('log', '-1', '--format=%s')) | Should -Be 'Documenta alteracoes'
+        $nomes = @(Invoke-GitEnsaio $ensaio.Isolada @('-c', 'core.quotePath=false', 'diff-tree', '--no-commit-id', '--name-only', '-r', 'HEAD'))
+        ($nomes -join ',') | Should -Be "docs/alterar.md,$novo,docs/remover.md"
+        (@(Invoke-GitEnsaio $ensaio.Isolada @('status', '--porcelain'))).Count | Should -Be 0
+
+        $repeticao = Invoke-AcaoEnsaio $ensaio.Isolada "$selecao -Sim"
+        $repeticao.Texto | Should -Match 'ESTADO: VALIDADA'
+        $repeticao.Codigo | Should -Be 0
+        (Invoke-GitEnsaio $ensaio.Isolada @('rev-parse', 'HEAD')) | Should -Be $head
+        (Invoke-GitEnsaio $ensaio.Principal @('rev-parse', 'HEAD')) | Should -Be $ensaio.Base
+        ((Invoke-GitEnsaio $ensaio.Remoto @('for-each-ref', '--format=%(refname):%(objectname)')) -join ',') |
+            Should -Be "refs/heads/main:$($ensaio.Base)"
+    }
+
+    It 'inclui no commit local o cache do HTML previamente staged' {
+        $html = '<main>edicao staged</main><script src="script.js?v=10"></script>'
+        Set-Content -LiteralPath (Join-Path $ensaio.Isolada 'frontend/index.html') -Value $html
+        Invoke-GitEnsaio $ensaio.Isolada @('add', '--', 'frontend/index.html') | Out-Null
+        Set-Content -LiteralPath (Join-Path $ensaio.Isolada 'frontend/script.js') -Value 'console.log("teste do bump");'
+        $python = (Get-Command python -CommandType Application | Select-Object -First 1).Source.Replace("'", "''")
+
+        $resultado = Invoke-AcaoEnsaio $ensaio.Isolada "publicar -Escopo Frontend -Mensagem 'Publica edicao' -Python '$python' -Sim"
+        $resultado.Texto | Should -Match 'Entrega bloqueada por regressao na producao ou Piloto'
+        $resultado.Codigo | Should -Be 1
+        (Invoke-GitEnsaio $ensaio.Isolada @('rev-parse', 'HEAD^')) | Should -Be $ensaio.Base
+        (Invoke-GitEnsaio $ensaio.Isolada @('show', 'HEAD:frontend/index.html')) |
+            Should -Be ($html -replace 'v=10', 'v=11')
+        (@(Invoke-GitEnsaio $ensaio.Isolada @('status', '--porcelain'))).Count | Should -Be 0
+        ((Invoke-GitEnsaio $ensaio.Remoto @('for-each-ref', '--format=%(refname):%(objectname)')) -join ',') |
+            Should -Be "refs/heads/main:$($ensaio.Base)"
+    }
+
+    It 'recusa arquivo preparado fora da selecao sem modificar o indice' {
+        Set-Content -LiteralPath (Join-Path $ensaio.Isolada 'docs/alterar.md') -Value 'arquivo selecionado'
+        Set-Content -LiteralPath (Join-Path $ensaio.Isolada 'docs/remover.md') -Value 'trabalho fora da selecao'
+        Invoke-GitEnsaio $ensaio.Isolada @('add', '--', 'docs/remover.md')
+        $indiceAntes = Invoke-GitEnsaio $ensaio.Isolada @('write-tree')
+
+        $resultado = Invoke-AcaoEnsaio $ensaio.Isolada "commitar -Escopo Documentacao -Mensagem 'Documenta alteracoes' -Arquivos @('docs/alterar.md') -Sim"
+        $resultado.Codigo | Should -Be 1
+        (Invoke-GitEnsaio $ensaio.Isolada @('rev-parse', 'HEAD')) | Should -Be $ensaio.Base
+        (Invoke-GitEnsaio $ensaio.Isolada @('write-tree')) | Should -Be $indiceAntes
+    }
+
+    It 'recusa preparar o arquivo se o conteudo do indice difere da pasta' {
+        $documento = Join-Path $ensaio.Isolada 'docs/alterar.md'
+        Set-Content -LiteralPath $documento -Value 'versao preparada'
+        Invoke-GitEnsaio $ensaio.Isolada @('add', '--', 'docs/alterar.md')
+        $indiceAntes = Invoke-GitEnsaio $ensaio.Isolada @('write-tree')
+        Set-Content -LiteralPath $documento -Value 'base alterar'
+
+        $resultado = Invoke-AcaoEnsaio $ensaio.Isolada "commitar -Escopo Documentacao -Mensagem 'Documenta alteracoes' -Arquivos @('docs/alterar.md') -Sim"
+        $resultado.Codigo | Should -Be 1
+        (Invoke-GitEnsaio $ensaio.Isolada @('rev-parse', 'HEAD')) | Should -Be $ensaio.Base
+        (Invoke-GitEnsaio $ensaio.Isolada @('write-tree')) | Should -Be $indiceAntes
+        (Get-Content -LiteralPath $documento) | Should -Be 'base alterar'
+    }
+}

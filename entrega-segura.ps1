@@ -13,11 +13,17 @@
     .\entrega-segura.ps1 verificar -Escopo Frontend
 
 .EXAMPLE
+    .\entrega-segura.ps1 atualizar
+
+.EXAMPLE
+    .\entrega-segura.ps1 commitar -Escopo Documentacao -Mensagem "Atualiza guia" -Arquivos docs/guia.md
+
+.EXAMPLE
     .\entrega-segura.ps1 publicar -Escopo Frontend -Mensagem "Corrige retorno para Arte"
 #>
 param(
     [Parameter(Mandatory = $true, Position = 0)]
-    [ValidateSet('preparar', 'verificar', 'publicar', 'sincronizar')]
+    [ValidateSet('preparar', 'atualizar', 'verificar', 'commitar', 'publicar', 'sincronizar')]
     [string]$Acao,
 
     [string]$Nome,
@@ -26,6 +32,8 @@ param(
     [string]$Escopo = 'Auto',
 
     [string]$Mensagem,
+
+    [string[]]$Arquivos,
 
     [string]$BackupPrincipal,
 
@@ -183,20 +191,91 @@ function Get-BranchAtual {
 }
 
 function Get-DivergenciaOriginMain {
-    $linha = ([string](Invoke-Git @('rev-list', '--left-right', '--count', 'HEAD...origin/main') |
+    param([string]$Base = 'origin/main')
+    $linha = ([string](Invoke-Git @('rev-list', '--left-right', '--count', "HEAD...$Base") |
         Select-Object -Last 1)).Trim()
     $partes = $linha -split '\s+'
     if ($partes.Count -ne 2) { throw "Nao foi possivel interpretar a divergencia: $linha" }
     return [pscustomobject]@{ Adiante = [int]$partes[0]; Atras = [int]$partes[1] }
 }
 
-function Get-ArquivosDaEntrega {
-    $caminhos = @()
-    $caminhos += @(Invoke-Git @('diff', '--name-only', '--diff-filter=ACDMRTUXB', 'HEAD', '--'))
-    $caminhos += @(Invoke-Git @('ls-files', '--others', '--exclude-standard'))
-    $caminhos += @(Invoke-Git @('diff', '--name-only', '--diff-filter=ACDMRTUXB', 'origin/main...HEAD', '--'))
-    return @($caminhos | ForEach-Object { ([string]$_).Trim().Replace('\', '/') } |
-        Where-Object { $_ } | Sort-Object -Unique)
+function Get-CaminhosGit {
+    param([Parameter(Mandatory)][string[]]$Argumentos)
+    # -z entrega caminhos literais, inclusive espacos, acentos e metacaracteres.
+    $codificacao = [Console]::OutputEncoding
+    try {
+        [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+        $saida = (Invoke-Git -Argumentos $Argumentos) -join "`n"
+        return ($saida -split "`0") | Where-Object { $_ -ne '' }
+    } finally {
+        [Console]::OutputEncoding = $codificacao
+    }
+}
+
+function Get-PendenciasDaEntrega {
+    param([string[]]$BumpInterno)
+    $staged = @(Get-CaminhosGit @('diff', '--cached', '--name-only', '--no-renames', '-z', '--'))
+    $naoStaged = @(Get-CaminhosGit @('diff', '--name-only', '--no-renames', '-z', '--'))
+    $novos = @(Get-CaminhosGit @('ls-files', '--others', '--exclude-standard', '-z'))
+    $parciais = @($staged | Where-Object { ($_ -cin $naoStaged -or $_ -cin $novos) -and $_ -cnotin $BumpInterno })
+    if ($parciais.Count -gt 0) {
+        throw "Arquivo(s) com mudancas staged e unstaged simultaneas: $($parciais -join ', '). Resolva a selecao no Git antes de continuar."
+    }
+    return [pscustomobject]@{
+        Staged = $staged
+        Novos = $novos
+        Indice = (Invoke-Git @('diff', '--cached', '--raw', '--no-renames', '--no-abbrev', '--')) -join "`n"
+        Caminhos = @($staged + $naoStaged + $novos | Sort-Object -CaseSensitive -Unique)
+    }
+}
+
+function Assert-WorktreeEntrega {
+    Assert-Repositorio
+    $branch = Get-BranchAtual
+    if (-not $branch -or $branch -eq 'main') {
+        throw 'Use uma branch de entrega em worktree isolada; main e HEAD destacado sao proibidos.'
+    }
+    $principal = Get-CheckoutPrincipal
+    if ([IO.Path]::GetFullPath($principal).TrimEnd('\') -eq [IO.Path]::GetFullPath($script:Raiz).TrimEnd('\')) {
+        throw 'Esta e a worktree principal. Crie uma entrega isolada antes de continuar.'
+    }
+    $gitDir = [string](Invoke-Git @('rev-parse', '--absolute-git-dir') | Select-Object -Last 1)
+    foreach ($marcador in @('MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-apply', 'rebase-merge', 'sequencer')) {
+        if (Test-Path -LiteralPath (Join-Path $gitDir $marcador)) {
+            throw "Operacao Git em andamento ($marcador). Conclua ou aborte a operacao antes de continuar."
+        }
+    }
+    return $branch
+}
+
+function Invoke-AtualizarBase {
+    param([switch]$ExigirBaseAtual)
+    Assert-WorktreeEntrega | Out-Null
+    Invoke-Etapa 'fetch' { Invoke-Git @('fetch', 'origin', '--prune') | ForEach-Object { Write-Host "  $_" } }
+    $base = ([string](Invoke-Git @('rev-parse', '--verify', 'origin/main'))).Trim()
+    $divergencia = Get-DivergenciaOriginMain -Base $base
+    if ($divergencia.Atras -eq 0) {
+        Write-Host "  Base atual: origin/main @ $base"
+        return
+    }
+    if ($divergencia.Adiante -gt 0) {
+        throw "A branch divergiu de origin/main (adiante $($divergencia.Adiante); atras $($divergencia.Atras)). Integre o avanco na worktree e valide novamente."
+    }
+    if (@(Invoke-Git @('status', '--porcelain', '--untracked-files=normal')).Count -gt 0) {
+        throw "A branch esta $($divergencia.Atras) commit(s) atras de origin/main e a worktree tem alteracoes locais. Preserve-as antes de atualizar a base."
+    }
+    Write-Host "  Avanco direto de $($divergencia.Atras) commit(s) para origin/main @ $base"
+    if ($Simular) {
+        if ($ExigirBaseAtual) { throw 'Execute atualizar antes de validar a entrega sobre a base nova.' }
+        return
+    }
+    Invoke-Etapa 'atualizar-base' {
+        Invoke-Git @('merge', '--ff-only', '--no-autostash', '--no-overwrite-ignore', $base) |
+            ForEach-Object { Write-Host "  $_" }
+    }
+    if (([string](Invoke-Git @('rev-parse', 'HEAD'))).Trim() -ne $base) {
+        throw 'A worktree nao ficou no commit-base previsto. Confira o historico antes de prosseguir.'
+    }
 }
 
 function Test-LinksMarkdown {
@@ -263,26 +342,28 @@ function Invoke-TesteDeclarado {
 }
 
 function Invoke-Validacao {
-    param([string]$EscopoSolicitado)
+    param([string]$EscopoSolicitado, [string[]]$Selecao, [string[]]$BumpInterno)
 
-    Assert-Repositorio
-    $branch = Get-BranchAtual
-    if (-not $branch -or $branch -eq 'main') {
-        throw 'Verificar/publicar diretamente na main e proibido. Use uma worktree isolada.'
-    }
-    $principal = Get-CheckoutPrincipal
-    if ([IO.Path]::GetFullPath($principal).TrimEnd('\') -eq [IO.Path]::GetFullPath($script:Raiz).TrimEnd('\')) {
-        throw 'Esta e a worktree principal. Crie uma entrega isolada antes de continuar.'
-    }
-
-    $divergencia = Get-DivergenciaOriginMain
+    $branch = Assert-WorktreeEntrega
+    $head = ([string](Invoke-Git @('rev-parse', 'HEAD'))).Trim()
+    $base = ([string](Invoke-Git @('rev-parse', '--verify', 'origin/main'))).Trim()
+    $divergencia = Get-DivergenciaOriginMain -Base $base
     if ($divergencia.Atras -gt 0) {
-        throw "A branch esta $($divergencia.Atras) commit(s) atras de origin/main. Integre o avanco e valide novamente."
+        throw "A branch esta $($divergencia.Atras) commit(s) atras de origin/main. Execute atualizar e valide novamente."
     }
 
-    $arquivos = @(Get-ArquivosDaEntrega)
+    $pendencias = Get-PendenciasDaEntrega -BumpInterno $BumpInterno
+    $commitados = @(Get-CaminhosGit @('diff', '--name-only', '--no-renames', '-z', "$base...$head", '--'))
+    $arquivos = @($pendencias.Caminhos + $commitados | Sort-Object -CaseSensitive -Unique)
     if ($arquivos.Count -eq 0 -and $divergencia.Adiante -eq 0) {
         throw 'Nao ha mudanca nem commit para entregar.'
+    }
+    if ($Selecao.Count -gt 0) {
+        $validos = if ($pendencias.Caminhos.Count -gt 0) { $pendencias.Caminhos } else { $commitados }
+        $foraDaSelecao = @($pendencias.Caminhos | Where-Object { $_ -cnotin $Selecao })
+        $semMudanca = @($Selecao | Where-Object { $_ -cnotin $validos })
+        if ($foraDaSelecao.Count -gt 0) { throw "Arquivo(s) pendente(s) fora de -Arquivos: $($foraDaSelecao -join ', ')" }
+        if ($semMudanca.Count -gt 0) { throw "Arquivo(s) selecionado(s) sem mudanca para commitar: $($semMudanca -join ', ')" }
     }
     $detectado = Get-EscopoEntrega -Caminhos $arquivos
     if ($detectado -in @('Vazio', 'Misto', 'Desconhecido', 'Banco')) {
@@ -316,14 +397,16 @@ function Invoke-Validacao {
 
     $diffCheck = @()
     $diffCheck += @(Invoke-Git @('diff', '--check'))
-    $diffCheck += @(Invoke-Git @('diff', '--check', 'origin/main...HEAD'))
+    $diffCheck += @(Invoke-Git @('diff', '--cached', '--check'))
+    $diffCheck += @(Invoke-Git @('diff', '--check', "$base...$head"))
     if ($diffCheck.Count -gt 0) { throw "git diff --check encontrou problema: $($diffCheck -join '; ')" }
-    foreach ($arquivo in @($arquivos | Where-Object { $_ -in @(Invoke-Git @('ls-files', '--others', '--exclude-standard')) })) {
+    foreach ($arquivo in $pendencias.Novos) {
         $absoluto = Join-Path $script:Raiz $arquivo
         if ((Get-Content -LiteralPath $absoluto | Where-Object { $_ -match '[ \t]+$' }).Count -gt 0) {
             throw "Whitespace no fim de linha em arquivo novo: $arquivo"
         }
     }
+    $conteudos = Get-HashesPendentes $pendencias.Caminhos
 
     Test-SintaxePowerShell -Arquivos $arquivos
     Test-LinksMarkdown -Arquivos $arquivos
@@ -361,7 +444,7 @@ function Invoke-Validacao {
     Write-Titulo 'PREVIA DA ENTREGA'
     Write-Host "  Branch : $branch"
     Write-Host "  Escopo : $efetivo"
-    Write-Host "  Base   : origin/main ($($divergencia.Adiante) commit(s) adiante)"
+    Write-Host "  Base   : origin/main @ $base ($($divergencia.Adiante) commit(s) adiante)"
     Write-Host '  Arquivos:'
     $arquivos | ForEach-Object { Write-Host "    $_" }
     Write-Host '  Testes:'
@@ -370,12 +453,99 @@ function Invoke-Validacao {
 
     return [pscustomobject]@{
         Branch = $branch
+        Head = $head
+        Base = $base
         Escopo = $efetivo
         Arquivos = $arquivos
+        Pendentes = $pendencias.Caminhos
+        Staged = $pendencias.Staged
+        Indice = $pendencias.Indice
+        BumpInterno = $BumpInterno
+        Conteudos = $conteudos
         Assets = $assets
         Testes = $testesExecutados
         Adiante = $divergencia.Adiante
     }
+}
+
+function Get-HashesPendentes {
+    param([string[]]$Caminhos)
+    $hashes = @{}
+    foreach ($arquivo in $Caminhos) {
+        $absoluto = Join-Path $script:Raiz $arquivo
+        $hashes[$arquivo] = if (Test-Path -LiteralPath $absoluto -PathType Leaf) {
+            (Get-FileHash -LiteralPath $absoluto -Algorithm SHA256).Hash
+        }
+    }
+    return $hashes
+}
+
+function Assert-PlanoGitAtual {
+    param([Parameter(Mandatory)]$Plano)
+    $branch = Assert-WorktreeEntrega
+    $head = ([string](Invoke-Git @('rev-parse', 'HEAD'))).Trim()
+    $base = ([string](Invoke-Git @('rev-parse', '--verify', 'origin/main'))).Trim()
+    if ($branch -ne $Plano.Branch -or $head -ne $Plano.Head -or $base -ne $Plano.Base) {
+        throw 'A branch ou a base mudou durante a validacao. Repita a operacao.'
+    }
+    $pendencias = Get-PendenciasDaEntrega -BumpInterno $Plano.BumpInterno
+    if (($pendencias.Caminhos -join "`0") -cne ($Plano.Pendentes -join "`0") -or $pendencias.Indice -cne $Plano.Indice) {
+        throw 'Os arquivos ou o indice da entrega mudaram durante a validacao. Revise o diff e repita a operacao.'
+    }
+    $conteudos = Get-HashesPendentes $pendencias.Caminhos
+    foreach ($arquivo in $pendencias.Caminhos) {
+        if ($conteudos[$arquivo] -ne $Plano.Conteudos[$arquivo]) {
+            throw "O conteudo de '$arquivo' mudou durante a validacao. Revise o diff e repita a operacao."
+        }
+    }
+}
+
+function Invoke-CommitValidado {
+    param([Parameter(Mandatory)]$Plano, [Parameter(Mandatory)][string]$MensagemCommit)
+    Assert-PlanoGitAtual $Plano
+    if ($Plano.Pendentes.Count -eq 0) { return $null }
+
+    Invoke-Git (@('--literal-pathspecs', 'add', '--') + $Plano.Pendentes) | Out-Null
+    $pendencias = Get-PendenciasDaEntrega
+    if ((($pendencias.Staged | Sort-Object -CaseSensitive) -join "`0") -cne ($Plano.Pendentes -join "`0") -or
+        ($pendencias.Caminhos -join "`0") -cne ($Plano.Pendentes -join "`0")) {
+        throw 'O indice Git divergiu da selecao validada. Confira git status antes de repetir.'
+    }
+    Invoke-Git @('diff', '--cached', '--check') | Out-Null
+    $arvore = ([string](Invoke-Git @('write-tree'))).Trim()
+    Invoke-Etapa 'commit' {
+        Invoke-Git (@('--literal-pathspecs', 'commit', '--only', '-m', $MensagemCommit, '--') + $Plano.Pendentes) |
+            ForEach-Object { Write-Host "  $_" }
+    }
+    $commit = ([string](Invoke-Git @('rev-parse', 'HEAD'))).Trim()
+    $arvoreCommit = ([string](Invoke-Git @('rev-parse', 'HEAD^{tree}'))).Trim()
+    $pai = ([string](Invoke-Git @('rev-parse', 'HEAD^'))).Trim()
+    if ($arvoreCommit -ne $arvore -or $pai -ne $Plano.Head -or
+        @(Invoke-Git @('status', '--porcelain', '--untracked-files=normal')).Count -gt 0) {
+        throw "O commit local $commit ou a worktree divergiu do plano. Confira o commit e git status antes de continuar."
+    }
+    return $commit
+}
+
+function Invoke-Commitar {
+    if ([string]::IsNullOrWhiteSpace($Mensagem)) { throw 'Informe -Mensagem para commitar.' }
+    if (-not $Arquivos -or @($Arquivos | Where-Object { [string]::IsNullOrWhiteSpace($_) }).Count -gt 0) {
+        throw 'Informe os caminhos pendentes usando -Arquivos.'
+    }
+    $selecao = @($Arquivos | ForEach-Object { $_.Replace('\', '/') -replace '^\./', '' } |
+        Sort-Object -CaseSensitive -Unique)
+    Invoke-AtualizarBase -ExigirBaseAtual
+    $plano = Invoke-Etapa 'validacao' { Invoke-Validacao -EscopoSolicitado $Escopo -Selecao $selecao }
+    Write-Host "  Mensagem do commit local: $Mensagem"
+    if ($plano.Pendentes.Count -eq 0) {
+        Write-Host "  Nenhuma alteracao pendente. Commit atual: $($plano.Head)"
+    } elseif (-not $Simular -and ($Sim -or (Read-Host 'Criar commit local? (s/n)') -match '^[sS]')) {
+        $commit = Invoke-CommitValidado -Plano $plano -MensagemCommit $Mensagem
+        Write-Host "  Commit local: $commit" -ForegroundColor Green
+        Write-Host 'ESTADO: COMMIT_LOCAL' -ForegroundColor Green
+        return
+    }
+    Write-Host 'ESTADO: VALIDADA' -ForegroundColor Green
 }
 
 function Invoke-Preparar {
@@ -510,7 +680,7 @@ function Test-ArquivosPublicos {
 function Invoke-Publicar {
     if (-not $Mensagem) { throw 'Informe -Mensagem para publicar.' }
     Write-Titulo 'SINCRONIZANDO ANTES DA PUBLICACAO'
-    Invoke-Etapa 'fetch' { Invoke-Git @('fetch', 'origin', '--prune') | ForEach-Object { Write-Host "  $_" } }
+    Invoke-AtualizarBase -ExigirBaseAtual
     $plano = Invoke-Etapa 'validacao' { Invoke-Validacao $Escopo }
     if ($plano.Escopo -eq 'Frontend' -and (-not $Simular -or $Python)) {
         $pythonCanais = Get-PythonEntrega
@@ -557,23 +727,24 @@ function Invoke-Publicar {
         Write-Host '  Publicar? (s/n) s  [confirmado por -Sim]'
     }
 
+    Assert-PlanoGitAtual $plano
     if ($plano.Escopo -eq 'Frontend' -and $bumpados.Count -gt 0) {
+        # O cache pode alterar um HTML cuja versao anterior ja estava no indice.
+        $bumpEmStaged = @($bumpados | Where-Object { $_ -cin $plano.Staged })
+        $indiceAntesDoCache = $plano.Indice
         Update-ReferenciasDeAssets -Raiz $script:Raiz -Assets $plano.Assets -Versao $versao |
             Out-Null
         Write-Host "  Cache preparado em v$versao. Revalidando a entrega..."
-        $plano = Invoke-Etapa 'validacao-cache' { Invoke-Validacao $Escopo }
+        $plano = Invoke-Etapa 'validacao-cache' { Invoke-Validacao -EscopoSolicitado $Escopo -BumpInterno $bumpEmStaged }
+        if ($plano.Indice -cne $indiceAntesDoCache) {
+            throw 'O indice Git mudou durante o preparo do cache. Revise o diff e repita a operacao.'
+        }
     }
 
-    $arquivos = @(Get-ArquivosDaEntrega)
-    $trabalhoPendente = @(Invoke-Git @('status', '--porcelain'))
-    if ($trabalhoPendente.Count -gt 0) {
-        Invoke-Git (@('add', '--') + $arquivos) | Out-Null
-        $staged = @(Invoke-Git @('diff', '--cached', '--name-only'))
-        $inesperados = @($staged | Where-Object { $_.Replace('\', '/') -notin $arquivos })
-        if ($inesperados.Count -gt 0) { throw "Arquivo staged fora da entrega: $($inesperados -join ', ')" }
-        $mensagemCommit = if ($versao -gt 0) { "$Mensagem (v$versao)" } else { $Mensagem }
-        Invoke-Etapa 'commit' { Invoke-Git @('commit', '-m', $mensagemCommit) | ForEach-Object { Write-Host "  $_" } }
-    }
+    $arquivos = $plano.Arquivos
+    $mensagemCommit = if ($versao -gt 0) { "$Mensagem (v$versao)" } else { $Mensagem }
+    $commitLocal = Invoke-CommitValidado -Plano $plano -MensagemCommit $mensagemCommit
+    if (-not $commitLocal) { $commitLocal = $plano.Head }
 
     if ($plano.Escopo -eq 'Frontend') {
         Invoke-Etapa 'testes-dois-canais' {
@@ -585,9 +756,20 @@ function Invoke-Publicar {
             if ($LASTEXITCODE -ne 0) { throw 'Artefato atualizado do Piloto nao foi preparado.' }
         }
     }
+    Invoke-Etapa 'fetch-antes-do-envio' { Invoke-Git @('fetch', 'origin', '--prune') | Out-Null }
+    $baseEnvio = ([string](Invoke-Git @('rev-parse', '--verify', 'origin/main'))).Trim()
+    if ($baseEnvio -ne $plano.Base) {
+        throw 'origin/main mudou apos a validacao. Integre a base atual e revalide antes de enviar.'
+    }
+
+    $branch = Assert-WorktreeEntrega
+    $headEnvio = ([string](Invoke-Git @('rev-parse', 'HEAD'))).Trim()
+    if ($branch -ne $plano.Branch -or $headEnvio -ne $commitLocal -or
+        @(Invoke-Git @('status', '--porcelain', '--untracked-files=normal')).Count -gt 0) {
+        throw 'A worktree mudou depois da validacao. Confira a branch, o commit e git status antes de enviar.'
+    }
     if ($plano.Escopo -eq 'EdgeFunctions') { Invoke-Etapa 'deploy-edge' { Invoke-DeployEdge -Arquivos $arquivos } }
 
-    $branch = Get-BranchAtual
     Invoke-Etapa 'push-branch' { Invoke-Git @('push', '-u', 'origin', $branch) | ForEach-Object { Write-Host "  $_" } }
     $script:BranchEnviada = $true
 
@@ -664,8 +846,17 @@ function Invoke-Publicar {
 
 try {
     Set-Location $script:Raiz
+    if ($PSBoundParameters.ContainsKey('Arquivos') -and $Acao -ne 'commitar') {
+        throw 'Use -Arquivos somente com a acao commitar.'
+    }
     switch ($Acao) {
         'preparar' { Invoke-Preparar; exit 0 }
+        'atualizar' {
+            Invoke-AtualizarBase
+            if ($Simular) { Write-Host 'ESTADO: ATUALIZACAO_SIMULADA' }
+            else { Write-Host 'ESTADO: BASE_ATUALIZADA' -ForegroundColor Green }
+            exit 0
+        }
         'sincronizar' {
             Invoke-Git @('fetch', 'origin', '--prune') | Out-Null
             $codigo = Invoke-SincronizarPrincipal
@@ -678,6 +869,7 @@ try {
             Write-Host 'ESTADO: VALIDADA' -ForegroundColor Green
             exit 0
         }
+        'commitar' { Invoke-Commitar; exit 0 }
         'publicar' { $codigo = Invoke-Publicar; exit $codigo }
     }
 } catch {
