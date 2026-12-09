@@ -1,7 +1,7 @@
 # `entrega-segura.ps1` — fluxo seguro de preparação e publicação
 
-**Estado:** implementado, integrado e utilizado nas entregas web pela Cloudflare Pages.
-Cada entrega exige suas próprias validações e comprovação pública.
+O fluxo de entrega web usa Cloudflare Pages. Cada entrega exige suas próprias
+validações e comprovação pública.
 
 Este documento define o contrato do `entrega-segura.ps1`. O procedimento
 operacional está em [`PUBLICAR.md`](PUBLICAR.md). Os scripts `publicar.ps1` e
@@ -14,16 +14,14 @@ falhas ou anunciar uma publicação antes de comprová-la. O comando deve conduz
 o fluxo abaixo:
 
 ```text
-atualizar origin/main
-  -> criar worktree isolada
-  -> revisar escopo
-  -> validar
-  -> sincronizar novamente
-  -> versionar cache quando necessário
-  -> commitar somente a entrega
+preparar worktree isolada a partir de origin/main
+  -> atualizar a base da worktree se houver avanço direto
+  -> validar escopo e arquivos
+  -> criar o commit local, se quiser guardar a entrega antes de publicar
+  -> para publicar, atualizar a base e validar novamente
+  -> versionar cache no frontend quando necessário
   -> enviar e integrar
-  -> aguardar a hospedagem
-  -> comparar arquivos públicos
+  -> comprovar a publicação
 ```
 
 O comando não substitui a análise do problema nem decide regras de negócio. Ele
@@ -38,13 +36,14 @@ O comando será executado da raiz do repositório:
 .\entrega-segura.ps1 <acao> [parametros]
 ```
 
-As ações previstas são:
-
 | Ação | Finalidade | Publica? |
 |---|---|---:|
 | `preparar` | Atualiza as referências e cria branch/worktree isolada | Não |
-| `verificar` | Executa inventário e validações sem commit ou envio | Não |
-| `publicar` | Repete os freios, integra e comprova a publicação | Sim |
+| `atualizar` | Consulta a origem e avança a branch da entrega quando houver fast-forward seguro | Não |
+| `verificar` | Valida com a referência local de `origin/main` | Não |
+| `commitar` | Valida e cria um commit local com os arquivos informados | Não |
+| `publicar` | Atualiza a base, valida, integra e comprova a publicação | Sim |
+| `sincronizar` | Confere o alinhamento da pasta principal e pode aplicá-lo com backup validado | Não |
 
 ## 1. Preparar uma entrega
 
@@ -75,9 +74,27 @@ Base:     origin/main @ <commit>
 Nada foi publicado.
 ```
 
-## 2. Verificar antes de publicar
+## 2. Atualizar a base da entrega
 
-Executado dentro da worktree:
+Execute na worktree isolada antes de começar a editar.
+
+```powershell
+.\entrega-segura.ps1 atualizar
+```
+
+O comando consulta `origin/main`, compara os históricos e só avança a branch
+quando ela estiver apenas atrás e a worktree estiver limpa. O avanço é
+fast-forward e protege arquivos ignorados que ocupem caminhos novos da base.
+O comando interrompe a operação se houver divergência ou se o avanço for
+necessário e houver alterações pendentes. Uma branch que já contém a base atual
+pode continuar com seu trabalho local. A execução bem-sucedida informa
+`BASE_ATUALIZADA`. Use `-Simular` para ver o plano e obter
+`ATUALIZACAO_SIMULADA` sem avançar a branch.
+
+## 3. Verificar antes de publicar
+
+Execute dentro da worktree. A validação usa a referência local de `origin/main`.
+Use `atualizar` para consultar a origem.
 
 ```powershell
 .\entrega-segura.ps1 verificar -Escopo Frontend
@@ -88,8 +105,8 @@ O escopo pode ser `Auto`, `Frontend`, `EdgeFunctions`, `Documentacao`,
 `Auto` apenas classifica os arquivos; qualquer operação remota de maior impacto
 continua exigindo escopo explícito.
 
-Para validar toda a ação `publicar`, inclusive o bump de cache, e parar antes de
-commit, push ou deploy:
+Para simular a preparação de `publicar` até a confirmação, incluindo o plano
+de atualização do cache:
 
 ```powershell
 .\entrega-segura.ps1 publicar -Escopo Frontend `
@@ -103,22 +120,18 @@ dentro da pasta `tests/`.
 
 O comando deve parar, sem commit ou publicação, quando:
 
-- estiver na branch `main` ou no checkout principal com trabalho pendente;
+- estiver na branch `main` ou no checkout principal;
 - encontrar arquivo modificado fora do escopo declarado;
 - encontrar rascunho, artefato de build ou possível segredo na entrega;
 - a branch estiver atrás ou tiver divergido de `origin/main`;
 - um teste obrigatório, verificação de sintaxe ou `git diff --check` falhar;
-- um asset alterado não tiver referência de cache preparada nas páginas que o
-  carregam;
+- durante a publicação, um asset alterado exigir ajuste de cache e a página
+  que o carrega não tiver marcador de versão;
 - não houver nenhuma mudança para entregar.
 
-Antes dos testes, o comando deve mostrar:
-
-- arquivos modificados, novos e removidos;
-- estatística do diff;
-- escopo detectado;
-- testes que serão executados;
-- serviços que seriam afetados pela publicação.
+A prévia informa a branch, o commit-base, o escopo, os caminhos da entrega e os
+testes executados. A confirmação da publicação acrescenta os destinos e a
+versão do cache quando aplicável.
 
 ### Matriz mínima de validação
 
@@ -135,7 +148,27 @@ Se o ambiente necessário não existir, o comando deve falhar com uma mensagem
 objetiva. Não deve instalar dependências, pular testes ou usar produção como
 substituto de uma suíte local.
 
-## 3. Publicar
+## 4. Criar o commit local
+
+```powershell
+.\entrega-segura.ps1 commitar -Escopo Frontend -Mensagem "Corrige retorno para Arte" `
+    -Arquivos 'frontend/pedido.js'
+```
+
+Informe em `-Arquivos` a lista exata dos arquivos pendentes da entrega,
+com caminhos relativos à raiz. Inclua arquivos novos, modificados ou removidos.
+Se um arquivo tiver versões diferentes no índice e na worktree, ajuste a
+seleção no Git antes de repetir.
+O comando consulta `origin/main`, confere a lista e o escopo, roda as validações
+e mostra a prévia antes da confirmação. `-Sim` confirma a criação do commit e
+mantém todas as checagens. `-Simular` encerra na prévia e preserva o índice e
+o histórico.
+
+O resultado `COMMIT_LOCAL` informa o hash do commit, que fica na branch local.
+Quando a entrega já estiver toda commitada e passar nas validações, o comando
+retorna `VALIDADA`. O cache público é versionado por `publicar`.
+
+## 5. Publicar
 
 ```powershell
 .\entrega-segura.ps1 publicar `
@@ -143,37 +176,35 @@ substituto de uma suíte local.
     -Mensagem "Corrige retorno de pedido impresso para Arte"
 ```
 
-A ação `publicar` deve repetir todas as verificações. Um `verificar` executado
-antes não autoriza reutilizar resultados antigos.
+A ação `publicar` usa a mesma atualização da base e criação de commit das
+ações locais. Ela repete as verificações mesmo quando a entrega já tem commits
+locais.
 
 ### Ordem obrigatória
 
-1. executar `git fetch origin --prune` novamente;
-2. confirmar que a worktree continua baseada no `origin/main` atual;
-3. integrar qualquer avanço remoto e repetir os testes;
-4. calcular a próxima versão pública sem reutilizar número existente;
-5. atualizar o cache somente nas páginas que carregam assets alterados;
-6. mostrar a prévia final: arquivos, commit, versão, escopo e destinos;
-7. pedir confirmação final;
-8. adicionar somente os arquivos listados e criar o commit;
-9. enviar a branch remota;
-10. integrar por PR, por padrão;
-11. criar e enviar a tag anotada `vNNN` no commit integrado;
-12. acompanhar o check da hospedagem até sucesso ou falha;
-13. esperar a propagação no domínio público;
-14. baixar HTML e assets com cache-buster;
-15. comparar SHA-256 após normalizar BOM e finais de linha;
-16. emitir o relatório final.
+1. consultar `origin/main` e avançar a branch se as regras de `atualizar` permitirem.
+2. validar escopo, arquivos e testes.
+3. calcular a próxima versão pública e planejar o ajuste de cache nas páginas afetadas.
+4. mostrar arquivos, mensagem do commit, versão, escopo e destinos.
+5. pedir confirmação final.
+6. gravar o ajuste de cache e revalidar, quando aplicável.
+7. criar o commit com os arquivos revisados, caso haja mudanças pendentes.
+8. executar as validações e preparar os artefatos aplicáveis à publicação.
+9. enviar a branch remota e integrar por PR, por padrão.
+10. criar e enviar a tag anotada `vNNN` no commit integrado, quando aplicável.
+11. aguardar o check da hospedagem e a propagação no domínio público.
+12. baixar HTML e assets com cache-buster e comparar SHA-256 após normalizar BOM e finais de linha.
+13. emitir o relatório final.
 
 O comando não deve considerar a entrega concluída apenas porque o `git push`
 funcionou. Publicação concluída exige check da hospedagem bem-sucedido e os
 arquivos públicos correspondentes à fonte validada.
 
-`-Sim` responde à confirmação final depois que todos os freios passaram; ele não
-pula nenhuma validação. `-Simular` calcula inclusive o próximo cache, mas não
-modifica arquivos e encerra antes de commit, push e deploy. No fluxo real, o
-bump é gravado somente depois da confirmação e todos os freios rodam novamente
-antes do commit.
+`-Sim` responde à confirmação final e mantém todas as validações. `-Simular`
+preserva a branch, os arquivos e o índice. Se a base estiver atual, a simulação
+valida a entrega e calcula o próximo cache. Se houver avanço direto pendente,
+ela mostra o plano e orienta executar `atualizar` antes da validação. O ajuste
+de cache é gravado após a confirmação e passa pelas validações antes do commit.
 
 ### Integração no GitHub
 
@@ -233,8 +264,11 @@ O resumo deve terminar em exatamente um dos estados:
 
 | Estado | Significado |
 |---|---|
-| `PREPARADA` | Worktree criada; nada publicado |
-| `VALIDADA` | Verificações passaram; nada publicado |
+| `PREPARADA` | Worktree isolada criada |
+| `BASE_ATUALIZADA` | Branch da entrega contém a base atual consultada |
+| `ATUALIZACAO_SIMULADA` | Plano mostrado e branch preservada |
+| `VALIDADA` | Verificações passaram |
+| `COMMIT_LOCAL` | Commit criado na branch local da entrega |
 | `AGUARDANDO_INTEGRACAO` | Branch enviada, mas ainda fora de `main` |
 | `PUBLICADA_E_VERIFICADA` | Integração, prova pública aplicável e Git principal alinhado |
 | `PUBLICADA_E_VERIFICADA_SINCRONIA_PENDENTE` | Entrega comprovada; a pasta principal ainda exige preservação/alinhamento |
@@ -246,7 +280,7 @@ O resumo deve terminar em exatamente um dos estados:
 O relatório deve incluir:
 
 - worktree e branch;
-- commit integrado e tag, quando houver;
+- hash do commit local ou integrado e tag, quando houver;
 - arquivos incluídos;
 - testes executados e resultados;
 - hospedagem e URLs conferidas;
@@ -277,11 +311,9 @@ O `entrega-segura.ps1` somente poderá substituir o procedimento atual quando:
 - ter sido ensaiado com repositório e serviços simulados;
 - ter uma primeira execução real acompanhada e documentada.
 
-A implementação inicial cobre decisões, preparação em repositório temporário,
-simulação sem commit/push, validações locais, integração PR ou fast-forward
-explícito, check do Cloudflare Pages e comparação pública. Os estados que
-dependem de GitHub e Cloudflare reais só serão considerados aprovados depois da
-primeira publicação acompanhada.
+Os ensaios em repositório temporário cobrem preparação, atualização da base,
+commit local, simulação e freios da entrega. A comprovação de uma publicação
+exige as evidências do remoto e da hospedagem daquela entrega.
 
 ## Sincronia da pasta principal
 

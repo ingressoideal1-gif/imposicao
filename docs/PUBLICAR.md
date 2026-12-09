@@ -8,27 +8,55 @@ no ambiente errado. O código legado permanece para consulta.
 
 ## Preparar e verificar
 
-Preserve a pasta operacional e suas alterações. Parta de `origin/main` em uma
-worktree isolada. Faça commits com arquivos explicitamente selecionados; não
-use `git add -A` numa pasta compartilhada. Revise `git status`, `git diff
---check`, segredos e os testes pertinentes antes de integrar.
+Crie uma worktree a partir de `origin/main` para preservar o trabalho na pasta
+operacional.
 
 ```powershell
-.\entrega-segura.ps1 publicar -Escopo Frontend -Mensagem "fix(painel): descreva a alteração" -Simular
+.\entrega-segura.ps1 preparar -Nome retorno-arte
 ```
 
-Leia [ENTREGA_SEGURA.md](ENTREGA_SEGURA.md) e os parâmetros do script para o
-escopo real. `-Simular` prepara a avaliação sem envio remoto. O escopo NewProd
-exige build próprio; o script de frontend não distribui o agente. Não use
-importação de `app.py` como teste genérico: sua inicialização pode iniciar
+Na worktree criada, execute `atualizar` antes de editar se precisar consultar
+novos commits da base. A branch só avança automaticamente quando estiver
+apenas atrás e sem alterações pendentes.
+
+```powershell
+.\entrega-segura.ps1 atualizar
+```
+
+Depois de editar, revise a entrega e execute as validações da worktree.
+
+```powershell
+.\entrega-segura.ps1 verificar -Escopo Frontend
+```
+
+Use `commitar` se quiser salvar o trabalho na branch antes de publicar.
+Informe os caminhos exatos dos arquivos pendentes. Use `-Simular` para ver
+a prévia e `-Sim` para confirmar o commit após as validações.
+
+```powershell
+.\entrega-segura.ps1 commitar -Escopo Frontend -Mensagem "Corrige retorno para Arte" `
+    -Arquivos 'frontend/pedido.js'
+```
+
+O contrato completo e os escopos ficam em [ENTREGA_SEGURA.md](ENTREGA_SEGURA.md).
+O escopo NewProd exige build próprio. A importação de `app.py` pode iniciar
 serviços ou acessar o banco remoto.
 
 ## Entregar
 
-Depois dos testes e da revisão, uma entrega web explicitamente autorizada usa:
+Simule a publicação para revisar a versão de cache e as validações antes de
+confirmar a entrega web.
 
 ```powershell
-.\entrega-segura.ps1 publicar -Escopo Frontend -Mensagem "fix(painel): descreva a alteração"
+.\entrega-segura.ps1 publicar -Escopo Frontend -Mensagem "Corrige retorno para Arte" -Simular
+```
+
+Quando a entrega estiver autorizada, o comando atualiza a base, repete os
+testes e cria o commit de alterações pendentes, incluindo o ajuste de cache
+quando aplicável.
+
+```powershell
+.\entrega-segura.ps1 publicar -Escopo Frontend -Mensagem "Corrige retorno para Arte"
 ```
 
 O sucesso do push não comprova a publicação. Espere o check Cloudflare Pages,
