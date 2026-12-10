@@ -9,13 +9,25 @@
     dialog.setAttribute('aria-labelledby', 've-avulsa-titulo');
     dialog.innerHTML = `<form id="ve-avulsa-form">
       <header class="ve-avulsa-topo">
-        <span class="ve-avulsa-etiqueta">NOVA ENTREGA</span>
         <h2 id="ve-avulsa-titulo">Adicionar entrega</h2>
-        <p>Escolha um local salvo ou informe o endereço de destino.</p>
       </header>
       <div class="ve-avulsa-conteudo">
+        <fieldset id="ve-avulsa-agenda" aria-label="Agendamento">
+          <label class="ve-avulsa-metade">Tipo
+            <select id="ve-avulsa-tipo" required>
+              <option value="entrega">Entrega</option>
+              <option value="coleta">Coleta</option>
+            </select>
+          </label>
+          <label class="ve-avulsa-metade">Data e hora <span class="ve-avulsa-opcional">horário de Brasília</span>
+            <input id="ve-avulsa-agendamento" type="datetime-local" max="9999-12-31T23:59" required>
+          </label>
+          <label class="ve-avulsa-largo">Informações <span class="ve-avulsa-opcional">opcional</span>
+            <textarea id="ve-avulsa-informacoes" rows="3" maxlength="500"></textarea>
+          </label>
+        </fieldset>
         <section class="ve-avulsa-busca" aria-labelledby="ve-local-busca-titulo">
-          <h3 id="ve-local-busca-titulo">Já entregou neste local?</h3>
+          <h3 id="ve-local-busca-titulo">Local já cadastrado?</h3>
           <label for="ve-local-busca">Buscar por nome ou CEP</label>
           <div class="ve-avulsa-busca-linha">
             <input id="ve-local-busca" maxlength="120" autocomplete="off" placeholder="Digite o nome do local ou CEP">
@@ -24,10 +36,10 @@
           <div id="ve-local-resultados"></div>
         </section>
         <div class="ve-avulsa-endereco-topo">
-          <h3>Endereço da entrega</h3>
+          <h3>Endereço</h3>
           <button class="btn btn-ghost" type="button" id="ve-local-novo">Usar novo local</button>
         </div>
-        <fieldset id="ve-local-campos" aria-label="Local da entrega">
+        <fieldset id="ve-local-campos" aria-label="Local da entrega ou coleta">
           <label class="ve-avulsa-largo">Nome do local<input id="ve-local-nome" required minlength="2" maxlength="120" placeholder="Ex.: Recepção da empresa"></label>
           <label class="ve-avulsa-cep">CEP
             <span class="ve-avulsa-cep-linha"><input id="ve-local-cep" required inputmode="numeric" maxlength="9" pattern="[0-9]{5}-?[0-9]{3}" placeholder="00000-000"><button class="btn btn-secondary" type="button" id="ve-local-consultar-cep">Consultar CEP</button></span>
@@ -72,7 +84,7 @@
     botao.onclick = () => {
         if (!podeEditar() || salvando) return;
         limpar(); operacao = crypto.randomUUID(); dialog.showModal();
-        $('ve-local-busca').focus();
+        $('ve-avulsa-tipo').focus();
     };
     $('ve-avulsa-cancelar').onclick = () => { if (!salvando) limpar(); };
     dialog.addEventListener('cancel', e => { if (salvando) e.preventDefault(); else limpar(); });
@@ -95,7 +107,7 @@
                     if (salvando || !podeEditar()) return;
                     consultaCep++; local = item.id;
                     campos.forEach(c => { $('ve-local-'+c).value = item[c] || ''; });
-                    $('ve-local-campos').disabled = true; msg('Local selecionado. Confira o endereço e adicione a entrega.');
+                    $('ve-local-campos').disabled = true; msg('Local selecionado. Confira o endereço antes de salvar.');
                 };
                 $('ve-local-resultados').append(b);
             }
@@ -125,17 +137,28 @@
         if (salvando || !podeEditar()) return;
         const turno = geracao;
         const dados = local ? null : Object.fromEntries(campos.map(c => [c,$('ve-local-'+c).value.trim()]));
-        salvando = true; $('ve-avulsa-salvar').disabled = true; msg('Adicionando entrega…');
+        const tipo = $('ve-avulsa-tipo').value;
+        const operacaoNome = tipo === 'coleta' ? 'Coleta' : 'Entrega';
+        const agendamento = $('ve-avulsa-agendamento').value;
+        const informacoes = $('ve-avulsa-informacoes').value.trim();
+        salvando = true; $('ve-avulsa-salvar').disabled = true; msg('Salvando…');
         try {
-            const r = await rpc('ve_admin_criar_avulsa', { p_operacao: operacao, p_local: local, p_dados: dados });
-            if (r.confirmado !== true || !r.id) throw Error('Entrega não confirmada. Tente novamente.');
+            const r = await rpc('ve_admin_criar_avulsa_agendada', {
+                p_operacao: operacao,
+                p_local: local,
+                p_dados: dados,
+                p_agendamento: agendamento,
+                p_tipo: tipo,
+                p_informacoes: informacoes
+            });
+            if (r.confirmado !== true || !r.id) throw Error('Cadastro não confirmado. Tente novamente.');
             if (turno !== geracao || !podeEditar()) return;
             limpar();
             $('ve-busca').value = `AV-${r.numero}`; $('ve-status').value = 'disponivel';
             if (window.EntregasModalidade) window.EntregasModalidade.atual = 'todas';
             document.querySelectorAll('[data-ve-modalidade]').forEach(b => b.setAttribute('aria-pressed',String(b.dataset.veModalidade === 'todas')));
             await window.EntregasPainel?.abrir();
-            $('ve-mensagem').textContent = `Entrega AV-${r.numero} adicionada. Selecione o entregador para incluí-la em uma rota.`;
+            $('ve-mensagem').textContent = `${operacaoNome} AV-${r.numero} adicionada. Selecione o entregador para incluí-la em uma rota.`;
         } catch (e) { if (turno === geracao) msg(e.message); }
         finally { salvando = false; $('ve-avulsa-salvar').disabled = false; }
     };

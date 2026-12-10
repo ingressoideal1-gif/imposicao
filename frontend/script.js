@@ -49926,25 +49926,103 @@ window.EntregasAcesso = { consultar:false, editar:false, geracao:0,
     const permitido = () => window.EntregasAcesso?.consultar===true;
     const cliente = () => typeof vibeClient !== 'undefined' ? vibeClient : null;
     const data = valor => valor ? new Date(valor).toLocaleString('pt-BR') : '—';
+    const formatoAgendamento = new Intl.DateTimeFormat('pt-BR', {
+        dateStyle: 'short', timeStyle: 'short', timeZone: 'America/Sao_Paulo'
+    });
+    const tipoAvulsa = row => row.tipo === 'coleta' ? 'Coleta' : 'Entrega';
+    const tituloAvulsa = row => [tipoAvulsa(row), row.solicitante_login].filter(Boolean).join(' · ');
+    const agendamento = row => `Agendado para ${formatoAgendamento.format(new Date(row.agendada_em))}`;
+    const rpcAusente = erro => ['PGRST202', '42883'].includes(erro?.code);
     function texto(tag, valor) { const node = document.createElement(tag); node.textContent = valor ?? '—'; return node; }
     function limparFoto() { fotoGeracao++; el('ve-comprovante').hidden = true; el('ve-comprovante').removeAttribute('src'); }
+    function limparExclusaoAvulsa() {
+        el('ve-excluir-avulsa').hidden = true;
+        el('ve-excluir-avulsa-etapa').hidden = true;
+        el('ve-excluir-avulsa-pergunta').textContent = '';
+        el('ve-excluir-avulsa-status').textContent = '';
+    }
     function limparDados() { window.EntregasMapa?.limpar(); window.EntregasGestao?.limpar(); window.EntregasAvulsas?.limpar(); geracao++; el('ve-rotas-lista').replaceChildren(); el('ve-rotas-mensagem').textContent=''; el('ve-linhas').replaceChildren(); limparFoto(); el('ve-detalhe').close(); el('ve-detalhe-texto').textContent = ''; el('ve-historico').replaceChildren(); el('ve-detalhe-titulo').textContent = 'Detalhes da entrega'; }
     function atualizarAcesso() {
         if (!el('nav-entregas')) return;
         el('nav-entregas').style.display = permitido() ? '' : 'none';
         for(const id of ['ve-entregadores','ve-nova-rota','ve-adicionar-entrega'])el(id).hidden=window.EntregasAcesso?.editar!==true;
-        if(window.EntregasAcesso?.editar!==true)window.EntregasAvulsas?.limpar();
+        if (window.EntregasAcesso?.editar !== true) {
+            window.EntregasAvulsas?.limpar();
+            limparExclusaoAvulsa();
+        }
         if (!permitido()) { limparDados(); el('ve-mensagem').textContent = 'Acesso a Entregas não autorizado.'; el('view-entregas').classList.remove('active'); }
+    }
+    function prepararExclusaoAvulsa(row, turno) {
+        limparExclusaoAvulsa();
+        const podeExcluir = () => permitido() && window.EntregasAcesso.editar === true && !demonstracao
+            && turno === fotoGeracao && el('ve-detalhe').open;
+        if (window.EntregasAcesso?.editar !== true || demonstracao || !row.avulsa || !row.chave || row.concluida_em
+            || !['EXPEDICAO', 'EM TRANSITO'].includes(row.status_erp)) return;
+
+        const botao = el('ve-excluir-avulsa'), etapa = el('ve-excluir-avulsa-etapa');
+        const confirmar = el('ve-excluir-avulsa-confirmar'), cancelar = el('ve-excluir-avulsa-cancelar');
+        const status = el('ve-excluir-avulsa-status');
+        botao.hidden = false;
+        confirmar.disabled = cancelar.disabled = false;
+        botao.onclick = () => {
+            if (!podeExcluir()) return;
+            const efeito = row.entregador_id ? ' A parada será retirada da rota.' : '';
+            el('ve-excluir-avulsa-pergunta').textContent = `Excluir ${tipoAvulsa(row).toLowerCase()} ${row.pedido}?${efeito}`;
+            etapa.hidden = false;
+            botao.hidden = true;
+            cancelar.focus();
+        };
+        cancelar.onclick = () => {
+            etapa.hidden = true;
+            status.textContent = '';
+            botao.hidden = false;
+            botao.focus();
+        };
+        confirmar.onclick = async () => {
+            if (!podeExcluir() || confirmar.disabled) return;
+            confirmar.disabled = cancelar.disabled = true;
+            status.textContent = 'Excluindo…';
+            try {
+                const c = cliente();
+                if (!c) throw new Error('Entre novamente no Imposition.');
+                const { data: resultado, error } = await c.rpc('ve_admin_excluir_avulsa', {
+                    p_id: row.chave,
+                    p_entregador_anterior: row.entregador_id || null
+                });
+                if (error) throw new Error(rpcAusente(error) ? 'A exclusão de avulsas ainda não está disponível neste ambiente.' : error.message);
+                if (resultado?.confirmado !== true || resultado.id !== row.chave) throw new Error('Exclusão não confirmada. Tente novamente.');
+                if (turno === fotoGeracao) el('ve-detalhe').close();
+                if (permitido()) {
+                    await window.EntregasPainel.recarregar();
+                    if (permitido()) el('ve-mensagem').textContent = `${tipoAvulsa(row)} ${row.pedido} excluída.`;
+                }
+            } catch (e) {
+                if (podeExcluir()) status.textContent = e.message;
+            } finally {
+                if (turno === fotoGeracao) confirmar.disabled = cancelar.disabled = false;
+            }
+        };
     }
     async function detalhes(row) {
         if (!permitido()) return;
         limparFoto(); const turno = fotoGeracao;
-        el('ve-detalhe-titulo').textContent = `Pedido ${row.pedido}`;
-        el('ve-detalhe-texto').textContent = `Entregador: ${row.entregador || 'Não atribuído'} · Recebedor: ${row.recebedor || 'Não informado'} · ${row.tipo_conclusao==='repasse'?'Repasse à transportadora':'Entrega'}: ${data(row.concluida_em)}`;
+        el('ve-detalhe-titulo').textContent = row.avulsa ? tituloAvulsa(row) : `Pedido ${row.pedido}`;
+        const acao = row.tipo_conclusao === 'repasse' ? 'Repasse à transportadora' : tipoAvulsa(row);
+        el('ve-detalhe-texto').textContent = `Entregador: ${row.entregador || 'Não atribuído'} · Recebedor: ${row.recebedor || 'Não informado'} · ${acao}: ${data(row.concluida_em)}`;
         el('ve-historico').replaceChildren();
+        if (row.avulsa) {
+            el('ve-historico').append(texto('p', `${row.pedido} · ${row.cliente}`));
+            if (row.agendada_em) el('ve-historico').append(texto('p', agendamento(row)));
+            if (row.informacoes) {
+                const informacoes = texto('p', `Informações: ${row.informacoes}`);
+                informacoes.className = 've-informacoes-avulsa';
+                el('ve-historico').append(informacoes);
+            }
+        }
         if (row.observacao) el('ve-historico').append(texto('p', row.observacao));
         for (const t of row.tentativas || []) el('ve-historico').append(texto('p', `${data(t.registrada_em)} · ${t.motivo} · ${t.observacao || ''}`));
         el('ve-foto-erro').textContent = ''; el('ve-detalhe').showModal();
+        prepararExclusaoAvulsa(row, turno);
         if (!row.foto || demonstracao) { el('ve-foto-erro').textContent = demonstracao ? 'Demonstração sem foto real.' : 'Sem comprovante fotográfico.'; return; }
         try {
             const { data: resposta, error } = await cliente().storage.from('vibe-entregas-comprovantes').createSignedUrl(row.foto, 60);
@@ -49958,7 +50036,15 @@ window.EntregasAcesso = { consultar:false, editar:false, geracao:0,
         for (const row of rows.slice(0, 50)) {
             const tr = document.createElement('tr'), pedido = texto('td', row.pedido);
             tr.classList.toggle('ve-pedido-pronto', row.status_erp === 'EXPEDICAO' && !row.concluida_em);
-            pedido.append(texto('small', row.cliente));
+            if (row.avulsa) {
+                tr.classList.add('ve-pedido-avulso');
+                const titulo = texto('strong', tituloAvulsa(row));
+                titulo.className = 've-titulo-avulsa';
+                pedido.replaceChildren(titulo, texto('small', `${row.pedido} · ${row.cliente}`));
+                if (row.agendada_em) pedido.append(texto('small', agendamento(row)));
+            } else {
+                pedido.append(texto('small', row.cliente));
+            }
             const envio = texto('td', ''), modalidade = {motoboy:'Motoboy', veppo:'Veppo', aereo:'Aéreo'}[row.modalidade];
             envio.className = 've-forma-envio';
             // Aéreo reutiliza a logo Azul Cargo/SVT do painel de produção.
@@ -49970,9 +50056,15 @@ window.EntregasAcesso = { consultar:false, editar:false, geracao:0,
                 envio.append(imagem);
             }
             envio.append(texto('span', row.avulsa ? 'Avulsa' : modalidade || '—'));
+            const excluida = row.avulsa && row.status_erp === 'CANCELADO';
             const entregador = texto('td', '');
-            entregador.append(window.EntregasGestao?.seletor(row, contextoLinhas) || texto('span', row.entregador || 'Ainda disponível'));
-            tr.append(pedido, envio, entregador, texto('td', data(row.assumida_em)), texto('td', row.concluida_em ? (row.tipo_conclusao==='repasse'?'Repassado à transportadora':'Entregue') : row.status_erp==='EM TRANSITO' ? 'Em deslocamento' : row.entregador ? 'Planejado' : row.status_erp==='EXPEDICAO'?'Pronto para Expedir':'Expedição do dia · aguardando produção'), texto('td', data(row.prevista_em)));
+            entregador.append(excluida ? texto('span', '—')
+                : window.EntregasGestao?.seletor(row, contextoLinhas) || texto('span', row.entregador || 'Ainda disponível'));
+            const concluida = row.tipo_conclusao === 'repasse' ? 'Repassado à transportadora' : row.tipo === 'coleta' ? 'Coletado' : 'Entregue';
+            const situacao = excluida ? 'Excluída' : row.concluida_em ? concluida
+                : row.status_erp === 'EM TRANSITO' ? 'Em deslocamento' : row.entregador ? 'Planejado'
+                    : row.status_erp === 'EXPEDICAO' ? 'Pronto para Expedir' : 'Expedição do dia · aguardando produção';
+            tr.append(pedido, envio, entregador, texto('td', data(row.assumida_em)), texto('td', situacao), texto('td', data(row.prevista_em)));
             const entrega = texto('td', data(row.concluida_em)); entrega.append(texto('small', row.recebedor || '—')); tr.append(entrega);
             const td = document.createElement('td'), b = texto('button', 'Ver detalhes'); b.className = 'btn btn-ghost'; b.onclick = () => detalhes(row); td.append(b);
             const foto = texto('button', '📷'); foto.type='button'; foto.className='btn btn-ghost'; foto.title=row.foto?'Visualizar comprovante':'Sem foto de entrega'; foto.setAttribute('aria-label',row.foto?'Visualizar foto do pedido '+row.pedido:'Pedido sem foto'); foto.disabled=!row.foto; foto.onclick=()=>detalhes(row); td.append(foto); tr.append(td); el('ve-linhas').append(tr);
@@ -49995,8 +50087,10 @@ window.EntregasAcesso = { consultar:false, editar:false, geracao:0,
                 const c = cliente(); if (!c) throw new Error('Entre com sua conta Vibe para consultar.');
                 const { data: sessao, error: erroSessao } = await c.auth.getSession();
                 if (erroSessao || !sessao?.session) throw new Error('Entre com sua conta Vibe para consultar.');
-                const { data: resultado, error } = await c.rpc('ve_acompanhar_modalidades', { p_modalidade: window.EntregasModalidade.atual, p_busca: el('ve-busca').value.trim(), p_filtro: el('ve-status').value, p_de: de, p_ate: ate, p_offset: pagina * 50 });
-                if (error) throw new Error(['PGRST202', '42883'].includes(error.code) ? 'Integração Entregas ainda não implantada. Você pode visualizar a demonstração.' : 'Não foi possível consultar. Confira sua autorização de gestor e tente novamente.');
+                const filtros = { p_modalidade: window.EntregasModalidade.atual, p_busca: el('ve-busca').value.trim(), p_filtro: el('ve-status').value, p_de: de, p_ate: ate, p_offset: pagina * 50 };
+                let { data: resultado, error } = await c.rpc('ve_acompanhar_modalidades_agendadas', filtros);
+                if (rpcAusente(error)) ({ data: resultado, error } = await c.rpc('ve_acompanhar_modalidades', filtros));
+                if (error) throw new Error(rpcAusente(error) ? 'Integração Entregas ainda não implantada. Você pode visualizar a demonstração.' : 'Não foi possível consultar. Confira sua autorização de gestor e tente novamente.');
                 if (!Array.isArray(resultado)) throw new Error('Resposta de consulta inválida.'); rows = resultado;
             }
             const contextoLinhas = !demonstracao && rows.some(r=>r.chave) ? await window.EntregasGestao?.contextoLinhas() : null;
@@ -50045,7 +50139,8 @@ window.EntregasAcesso = { consultar:false, editar:false, geracao:0,
         el('ve-status').onchange = () => carregar(0);
         el('ve-anterior').onclick = () => { if(!ocupado) carregar(Math.max(0,pagina-1)); };
         el('ve-proxima').onclick = () => { if(!ocupado) carregar(pagina+1); };
-        el('ve-fechar').onclick = () => el('ve-detalhe').close(); el('ve-detalhe').addEventListener('close',limparFoto);
+        el('ve-fechar').onclick = () => el('ve-detalhe').close();
+        el('ve-detalhe').addEventListener('close', () => { limparFoto(); limparExclusaoAvulsa(); });
         cliente()?.auth?.onAuthStateChange?.(evento => { if(evento === 'SIGNED_OUT') { window.EntregasAcesso.geracao++;window.EntregasAcesso.consultar=false;window.EntregasAcesso.editar=false;atualizarAcesso(); limparDados(); el('ve-mensagem').textContent = 'Sessão encerrada. Entre novamente para consultar.'; } });
         const anterior = window.showView;
         window.showView = function(id) { if (id === 'view-entregas' && !permitido()) { atualizarAcesso(); return; } if(anterior) anterior.apply(this,arguments); if(id === 'view-entregas') { demonstracao = false; carregar(0); window.EntregasMapa?.atualizar(); el('ve-rotas-atualizar').click(); } };

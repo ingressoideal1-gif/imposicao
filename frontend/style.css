@@ -6499,18 +6499,17 @@ tr.linha-da-janela:hover { opacity: 1 !important; }
 #ve-avulsa::backdrop{background:rgba(2,6,23,.76);backdrop-filter:blur(4px)}
 #ve-avulsa-form{margin:0;background:#101827;color:inherit}
 #ve-avulsa .ve-avulsa-topo{padding:24px 28px 20px;border-bottom:1px solid var(--border)}
-#ve-avulsa .ve-avulsa-etiqueta{font-size:10px;letter-spacing:.12em;font-weight:700;color:#93c5fd}
 #ve-avulsa h2{font-size:23px;line-height:1.3;margin:8px 0}
-#ve-avulsa .ve-avulsa-topo p{font-size:13px;line-height:1.5;color:var(--text-dim)}
 #ve-avulsa .ve-avulsa-conteudo{padding:20px 28px 24px}
 #ve-avulsa h3{font-size:14px;font-weight:600;margin:0}
 #ve-avulsa .ve-avulsa-busca{padding:16px;background:#162237;border:1px solid #2b3c55;border-radius:12px;margin-bottom:20px}
 #ve-avulsa label{display:block;font-size:12px;font-weight:500;color:#cbd5e1;margin:0}
 #ve-avulsa .ve-avulsa-busca>label{margin:12px 0 7px}
-#ve-avulsa input{display:block;width:100%;min-width:0;box-sizing:border-box;min-height:42px;margin-top:7px;padding:10px 12px;border:1px solid #344156;border-radius:8px;background:#0b1220;color:#f1f5f9;font:inherit;font-size:13px;outline:none}
+#ve-avulsa :is(input,select,textarea){display:block;width:100%;min-width:0;box-sizing:border-box;min-height:42px;margin-top:7px;padding:10px 12px;border:1px solid #344156;border-radius:8px;background:#0b1220;color:#f1f5f9;font:inherit;font-size:13px;outline:none}
 #ve-avulsa input::placeholder{color:#8291a8;opacity:1}
-#ve-avulsa input:focus{border-color:#60a5fa;box-shadow:0 0 0 3px #3b82f626}
+#ve-avulsa :is(input,select,textarea):focus{border-color:#60a5fa;box-shadow:0 0 0 3px #3b82f626}
 #ve-avulsa input:disabled{background:#192336;color:#b9c7da;opacity:1}
+#ve-avulsa textarea{resize:vertical}
 #ve-avulsa button{margin:0;min-height:42px;font-size:12px;white-space:nowrap}
 #ve-avulsa .btn-secondary{background:#22324b;color:#e2e8f0;border:1px solid #405575}
 #ve-avulsa .btn-secondary:hover{background:#2c4160}
@@ -6520,7 +6519,8 @@ tr.linha-da-janela:hover { opacity: 1 !important; }
 #ve-avulsa .ve-avulsa-cep-linha{margin-top:7px}
 #ve-avulsa .ve-avulsa-cep-linha input{margin:0;flex:1}
 #ve-avulsa .ve-avulsa-endereco-topo{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
-#ve-local-campos{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:16px;min-width:0;border:0;padding:0;margin:0}
+#ve-local-campos,#ve-avulsa-agenda{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:16px;min-width:0;border:0;padding:0;margin:0}
+#ve-avulsa #ve-avulsa-agenda{margin-bottom:20px}
 #ve-avulsa .ve-avulsa-largo{grid-column:span 12}
 #ve-avulsa .ve-avulsa-cep{grid-column:span 8}
 #ve-avulsa .ve-avulsa-numero{grid-column:span 4}
@@ -6559,6 +6559,11 @@ tr.linha-da-janela:hover { opacity: 1 !important; }
 #view-entregas .ve-forma-envio span{display:block;white-space:nowrap}
 #view-entregas .ve-tabela tr.ve-pedido-pronto>td{background:rgba(59,130,246,.12)}
 #view-entregas .ve-tabela tr.ve-pedido-pronto>td:first-child{box-shadow:inset 3px 0 #3b82f6;color:#93c5fd}
+#view-entregas .ve-tabela tr.ve-pedido-avulso>td{background:rgba(234,179,8,.12)}
+#view-entregas .ve-tabela tr.ve-pedido-avulso>td:first-child{box-shadow:inset 3px 0 #ca8a04;color:inherit}
+#view-entregas .ve-titulo-avulsa{display:inline-block;padding:4px 8px;border-radius:6px;background:#fef3c7;color:#713f12;overflow-wrap:anywhere}
+#ve-detalhe-titulo,#ve-detalhe .ve-informacoes-avulsa{overflow-wrap:anywhere}
+#ve-detalhe .ve-informacoes-avulsa{white-space:pre-wrap}
 
 /* Gestao de entregadores e rotas: mesmo acabamento do cadastro avulso. */
 #view-entregas .ve-dialogo{position:fixed;inset:0;margin:auto;width:min(680px,calc(100vw - 32px));max-height:calc(100dvh - 32px);overflow:auto;padding:0;border:1px solid #344156;border-radius:18px;background:#101827;color:#e2e8f0;color-scheme:dark;box-shadow:0 24px 80px #0008}
