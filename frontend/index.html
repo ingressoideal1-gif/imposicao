@@ -16,7 +16,7 @@
     <meta name="description"
         content="Ideal Imposition — Sistema profissional de imposição gráfica com dados variáveis (VDP): numeração, QR Code, código de barras.">
     <link rel="stylesheet" href="/vendor/quill-2.0.3/quill.core.css">
-    <link rel="stylesheet" href="/style.css?v=20261136">
+    <link rel="stylesheet" href="/style.css?v=20261137">
     <link rel="stylesheet" href="/producao-por-cor.css?v=948">
     <link rel="stylesheet" href="/pedido-colunas.css?v=982">
     <script src="pdf-lib.min.js?v=948"></script>
@@ -4558,7 +4558,7 @@
                     </div>
                     <div class="ve-lista-cabecalho"><h3>Pedidos e comprovantes</h3><p>Use os filtros abaixo para consultar o histórico e atribuir entregadores.</p></div>
                     <form id="ve-filtros" class="ve-filtros">
-                        <label>Pedido<input id="ve-busca" inputmode="numeric" placeholder="Número exato" maxlength="30"></label>
+                        <label>Pedido ou avulsa<input id="ve-busca" placeholder="Ex.: 12345 ou AV-12" maxlength="30"></label>
                         <label>Situação<select id="ve-status"><option value="disponivel">Disponíveis</option><option value="minha">Com entregador</option><option value="deslocamento">Em deslocamento</option><option value="concluida">Concluídas</option><option value="tentativa">Tentativas</option></select></label>
                         <label>De<input id="ve-de" type="date" required></label><label>Até<input id="ve-ate" type="date" required></label>
                         <button class="btn btn-primary" type="submit" id="ve-atualizar">Consultar</button>
@@ -4569,7 +4569,21 @@
                     <div class="ve-rotas-painel" aria-labelledby="ve-rotas-titulo"><h2 id="ve-rotas-titulo">Rotas e previsões de entrega</h2><button class="btn btn-ghost" type="button" id="ve-rotas-atualizar">Atualizar rotas</button><p id="ve-rotas-mensagem" role="status"></p><div id="ve-rotas-lista"></div></div>
                     <div class="ve-tabela"><table><thead><tr><th>Pedido / cliente</th><th>Forma de envio</th><th>Entregador</th><th>Atribuído em</th><th>Situação</th><th>Previsão de entrega</th><th>Entrega / repasse confirmado em / recebedor</th><th>Comprovante</th></tr></thead><tbody id="ve-linhas"></tbody></table></div>
                     <div class="ve-paginacao"><button class="btn btn-ghost" id="ve-anterior" disabled>Anterior</button><span id="ve-pagina"></span><button class="btn btn-ghost" id="ve-proxima" disabled>Próxima</button></div>
-                    <dialog id="ve-detalhe"><h3 id="ve-detalhe-titulo">Detalhes da entrega</h3><p id="ve-detalhe-texto"></p><div id="ve-historico"></div><img id="ve-comprovante" alt="Foto do comprovante de entrega" hidden><p id="ve-foto-erro" role="alert"></p><button class="btn btn-ghost" id="ve-fechar">Fechar</button></dialog>
+                    <dialog id="ve-detalhe" aria-labelledby="ve-detalhe-titulo">
+                        <h3 id="ve-detalhe-titulo">Detalhes da entrega</h3>
+                        <p id="ve-detalhe-texto"></p>
+                        <div id="ve-historico"></div>
+                        <img id="ve-comprovante" alt="Foto do comprovante de entrega" hidden>
+                        <p id="ve-foto-erro" role="alert"></p>
+                        <div id="ve-excluir-avulsa-etapa" hidden>
+                            <p id="ve-excluir-avulsa-pergunta"></p>
+                            <button class="btn btn-ghost" type="button" id="ve-excluir-avulsa-cancelar">Cancelar</button>
+                            <button class="btn btn-danger" type="button" id="ve-excluir-avulsa-confirmar">Confirmar exclusão</button>
+                            <p id="ve-excluir-avulsa-status" role="status"></p>
+                        </div>
+                        <button class="btn btn-ghost" type="button" id="ve-fechar">Fechar</button>
+                        <button class="btn btn-danger" type="button" id="ve-excluir-avulsa" hidden>Excluir</button>
+                    </dialog>
                 </div>
             </section>
 
@@ -4696,8 +4710,8 @@
     <script src="navegacao-painel.js?v=20261165"></script>
     <script src="origem-aprovacao.js?v=967"></script>
     <script src="/entregas-mapa.js?v=1093"></script>
-    <script src="/entregas-avulsas.js?v=1092"></script>
-    <script src="script.js?v=20261198"></script>
+    <script src="/entregas-avulsas.js?v=1093"></script>
+    <script src="script.js?v=20261199"></script>
     <script src="acesso-estacao.js?v=1400"></script>
     <script src="dashboard-arte.js?v=20261058"></script>
     <script src="qr-evento-envio.js?v=948"></script>
