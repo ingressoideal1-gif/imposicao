@@ -37,8 +37,10 @@ const uuid = n => `00000000-0000-0000-0000-${String(n).padStart(12,'0')}`;
     await db.exec(fs.readFileSync(path.join(__dirname,'../sql/vibe_entregas_rotas_mistas.sql'),'utf8'));
     {for(const nome of ['avulsas','avulsas_rotas'])await db.exec(fs.readFileSync(path.join(__dirname,'../sql/vibe_entregas_'+nome+'.sql'),'utf8'));}
     await db.exec(fs.readFileSync(path.join(__dirname,'../sql/vibe_entregas_categoria_aereo.sql'),'utf8'));
+    await db.exec(fs.readFileSync(path.join(__dirname,'../sql/vibe_entregas_avulsas_agendamento.sql'),'utf8'));
+    await db.exec(fs.readFileSync(path.join(__dirname,'../sql/vibe_entregas_avulsas_excluir.sql'),'utf8'));
 
-    await db.exec(`INSERT INTO auth.users VALUES('${uuid(91)}'),('${uuid(92)}');
+    await db.exec(`INSERT INTO auth.users(id,email) VALUES('${uuid(91)}','autor@example.invalid'),('${uuid(92)}','consultor@example.invalid');
       INSERT INTO vibe_entregas_cadastros(operacao,email,nome,empresas,autor) VALUES('${uuid(90)}','teste@example.invalid','Motorista',ARRAY['A'],'${uuid(91)}');
       INSERT INTO vibe_entregas_entregadores(usuario,nome,email,ativo,operacao) VALUES('${uuid(91)}','Motorista','teste@example.invalid',true,'${uuid(90)}');
       INSERT INTO vibe_entregas_acessos(usuario,empresa,nome) VALUES('${uuid(91)}','A','Motorista');
