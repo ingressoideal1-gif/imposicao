@@ -536,6 +536,14 @@ verify_jwt = false
 # inclusive em cache. Chave Vibe nunca atravessa a Edge Function.
 verify_jwt = false
 
+[functions.cotacao-frete-vibe]
+# Portal sem sessão Supabase: o Vibe valida o número e o token do pedido.
+verify_jwt = false
+
+[functions.aplicar-frete-vibe]
+# Portal sem sessão Supabase: o Vibe valida o link e a elegibilidade da aplicação.
+verify_jwt = false
+
 [functions.nota-fiscal-cliente]
 # Portal sem login: cada clique exige número/token ativo na RPC e documento
 # autorizado daquele pedido antes de assinar somente seu PDF fiscal.
