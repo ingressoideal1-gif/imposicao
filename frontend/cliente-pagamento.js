@@ -305,7 +305,8 @@ async function carregarLinkPagamentoDoPortal(dados, numero, token) {
 function verificarEntregaAntesDePagar(evento) {
     if (window.portalConfirmacoes?.entrega === true
         && window.portalGravandoConfirmacao !== 'entrega'
-        && !window.portalErroConfirmacao?.entrega) return true;
+        && !window.portalErroConfirmacao?.entrega
+        && !fretePendenteParaPagamento(window.portalDados)) return true;
     if (evento) evento.preventDefault();
     if (document.getElementById('portal-pagamento-entrega')) return false;
     const popup = document.createElement('dialog');
@@ -330,11 +331,22 @@ function verificarEntregaAntesDePagar(evento) {
     return false;
 }
 
+function fretePendenteParaPagamento(dados) {
+    return (typeof estadoFreteEntregaPortal === 'function'
+        && estadoFreteEntregaPortal(dados)?.situacao === 'pendente')
+        || (typeof freteEntregaPendente === 'function' && freteEntregaPendente());
+}
+
 function desenharSecaoPagamento() {
     const secao = document.getElementById('secao-pagamento');
     if (!secao) return;
 
     const dados = window.portalDados || {};
+    if (fretePendenteParaPagamento(dados)) {
+        secao.innerHTML = '<div class="portal-cartao"><p class="portal-aviso pendente">'
+            + 'Confirme o frete na aba Entrega antes de pagar.</p></div>';
+        return;
+    }
     const pedido = dados.pedido || {};
     const cobrancas = dados.pagamentos || [];
 

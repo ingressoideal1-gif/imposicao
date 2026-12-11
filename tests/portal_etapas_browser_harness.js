@@ -43,7 +43,14 @@ function extract(file, name) {
             document.getElementById('portal-abas').hidden = false;
         });
         for (const f of ['icones-cliente.js','pagamento-do-pedido.js','cliente-shell.js','cliente-confirmacoes.js']) await page.addScriptTag({content: read(f)});
-        await page.addScriptTag({content: extract('cliente-entrega-form.js','cartaoDeDecisaoEntrega') + '\n' + extract('cliente-faturamento-form.js','cartaoDeDecisaoFaturamento')});
+        const fonteEntrega = read('cliente-entrega-form.js');
+        await page.addScriptTag({ content: [
+            ...fonteEntrega.match(/^const AVISO_(?:ENDERECO_COBRANCA|TROCA_BLOQUEADA) = .*$/gm),
+            'function lerPendenciaFrete() { return null; }',
+            extract('cliente-entrega-form.js', 'trocaEnderecoBloqueada'),
+            extract('cliente-entrega-form.js', 'cartaoDeDecisaoEntrega'),
+            extract('cliente-faturamento-form.js', 'cartaoDeDecisaoFaturamento')
+        ].join('\n') });
         await page.addScriptTag({content: extract('cliente.js','mostrarProximaEtapaAposArte')});
         await page.evaluate(() => {
             for (const qual of ['entrega','faturamento']) registrarSecao(qual, () => {

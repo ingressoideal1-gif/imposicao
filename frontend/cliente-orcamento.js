@@ -345,9 +345,21 @@ function desenharSecaoOrcamento() {
 
     const dados = window.portalDados || {};
     const pedido = dados.pedido || {};
+    const estadoFrete = typeof estadoFreteEntregaPortal === 'function' ? estadoFreteEntregaPortal(dados) : null;
+    if (estadoFrete?.situacao === 'pendente') {
+        secao.innerHTML = '<div class="portal-cartao"><p class="portal-aviso pendente">'
+            + 'Confirme o frete na aba Entrega para ver o total atualizado.</p></div>';
+        return;
+    }
 
     const resumo = resumoLimpo(pedido.texto_whatsapp);
     const estruturado = orcamentoEstruturado(resumo);
+    const freteAtualizado = estadoFrete?.situacao === 'aplicado' || dados.freteAtualizadoPeloPortal === true;
+    if (freteAtualizado && estruturado) {
+        const servico = pedido.frete_escolhido || dados.frete?.servico || '';
+        estruturado.frete = { rotulo: ('Frete ' + servico).trim(), valor: emReal(pedido.valor_frete) };
+        estruturado.total = emReal(pedido.valor_total);
+    }
 
     // O total em destaque, quando ele NÃO está dentro da tabela.
     const caixaDoTotal = '<div class="portal-total">'
@@ -365,7 +377,7 @@ function desenharSecaoOrcamento() {
              + '<h2>' + tituloDoCartao('orcamento', 'Resumo do seu orçamento') + '</h2>'
              + tabelaDoOrcamento(estruturado)
              + '</div>';
-    } else if (resumo) {
+    } else if (resumo && !freteAtualizado) {
         html += caixaDoTotal
              + '<div class="portal-cartao">'
              + '<h2>' + tituloDoCartao('orcamento', 'Seu orçamento') + '</h2>'

@@ -515,11 +515,33 @@ const linhasDoEnvio = new Function(
 function reidratar(portal) {
     const janela = { portalConfirmacoes: { entrega: null, faturamento: null, textoEntrega: '', textoFaturamento: '' } };
     const estado = {};
-    const fonte = recortar(CONFIRMACOES, 'reidratarConfirmacoes');
+    const fonte = ['normalizarEstadoFreteEntregaPortal', 'estadoFreteEntregaPortal', 'reidratarConfirmacoes']
+        .map(nome => recortar(CONFIRMACOES, nome)).join('\n');
     new Function('window', 'clienteState', fonte + '\nreidratarConfirmacoes(arguments[2]);')(
         janela, estado, portal);
     return { c: janela.portalConfirmacoes, estado };
 }
+
+(async function pendenciaDeFreteSobreviveAoReabrirPedido() {
+    const linhas = { 999001: { id: 'sintetico', id_int: 999001, observacoes: { nota_interna: 'preservada' } } };
+    const { fn, banco } = montar(linhas);
+    const decisoes = { entrega: true, faturamento: true, finalizado: true };
+    const pendencia = { situacao: 'pendente', cep: '13010000' };
+    const salvo = await fn(999001, {}, 'APROVADO', decisoes, pendencia);
+    const observacoes = banco.linhas[999001].observacoes;
+    ok(salvo.ok && observacoes.nota_interna === 'preservada'
+        && observacoes.frete_entrega_portal.cep === '13010000', 'guarda o frete com a confirmação existente');
+    const entrega = { entrega_dados: 'APROVADO', observacoes };
+    const comEnderecoNovo = reidratar({ endereco: { cep: '13010-000' }, entrega });
+    ok(comEnderecoNovo.c.entrega === null && !comEnderecoNovo.estado.pedidoFinalizado,
+        'ao reabrir, o CEP salvo com frete pendente impede a confirmação');
+    const comEnderecoAntigo = reidratar({ endereco: { cep: '01001-000' }, entrega });
+    ok(comEnderecoAntigo.c.entrega === true,
+        'uma tentativa recusada de trocar o CEP não bloqueia o endereço mantido');
+    const aplicado = await fn(999001, {}, 'APROVADO', decisoes, { ...pendencia, situacao: 'aplicado' });
+    ok(aplicado.ok && banco.linhas[999001].observacoes.frete_entrega_portal.situacao === 'aplicado',
+        'a confirmação depois da aplicação substitui a pendência');
+})();
 
 (function aprovadoVoltaConfirmado() {
     const { c, estado } = reidratar({ entrega: { entrega_dados: 'APROVADO', observacoes: {} } });

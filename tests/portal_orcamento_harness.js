@@ -524,6 +524,39 @@ function resumoModeloA(itens, frete, total) {
     ok(/isFinite/.test(contas), 'cobranca sem valor numerico conta como zero, e nao como NaN');
 })();
 
+(function freteReaplicadoAtualizaValoresDoResumo() {
+    const secao = {};
+    const window = { portalDados: { pedido: {
+        texto_whatsapp: '✅ *100* Cartão PVC: *R$ 100,00*\nFrete via SEDEX: R$ 20,00\n*Valor total do pedido:* R$ 120,00',
+        valor_total: 145, valor_frete: 45, frete_escolhido: 'MOTOBOY'
+    } } };
+    const documento = { getElementById: () => secao };
+    const estadoFreteEntregaPortal = () => ({ situacao: 'aplicado' });
+    const renderizar = new Function('window', 'document', 'estadoFreteEntregaPortal', 'resumoLimpo',
+        'orcamentoEstruturado', 'tituloDoCartao', 'comoProsseguir', 'botaoDeAjuda',
+        [ESCAPA, recortar(DADOS, 'emReal'), recortar(ORCAMENTO, 'linhaDoFecho'),
+            recortar(ORCAMENTO, 'tabelaDoOrcamento'), recortar(ORCAMENTO, 'desenharSecaoOrcamento'),
+            'return desenharSecaoOrcamento;'].join('\n'))(
+        window, documento, estadoFreteEntregaPortal, resumoLimpo, orcamentoEstruturado,
+        (_, titulo) => titulo, () => '', () => '');
+    renderizar();
+    ok(/Cartão PVC/.test(secao.innerHTML) && /R\$ 100,00/.test(secao.innerHTML),
+        'mantém os produtos e valores negociados do resumo');
+    ok(/MOTOBOY/.test(secao.innerHTML) && /R\$ 45,00/.test(secao.innerHTML) && /R\$ 145,00/.test(secao.innerHTML)
+        && !/R\$ 120,00|R\$ 20,00/.test(secao.innerHTML), 'mostra frete e total oficiais após aplicar');
+})();
+
+(function pagamentoNaoMostraLinkComFretePendente() {
+    const secao = {};
+    const renderizar = new Function('window', 'document', 'estadoFreteEntregaPortal',
+        recortar(PAGAMENTO, 'fretePendenteParaPagamento') + recortar(PAGAMENTO, 'desenharSecaoPagamento')
+        + '\nreturn desenharSecaoPagamento;')(
+        { portalDados: {} }, { getElementById: () => secao }, () => ({ situacao: 'pendente' }));
+    renderizar();
+    ok(/Confirme o frete na aba Entrega/.test(secao.innerHTML) && !/href/.test(secao.innerHTML),
+        'segura os links de pagamento até a conclusão do frete');
+})();
+
 if (falhas) {
     console.error('\n' + falhas + ' de ' + total + ' conferencias FALHARAM.');
     process.exit(1);

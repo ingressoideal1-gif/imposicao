@@ -39,6 +39,23 @@ window.portalConfirmacoes = {
 window.portalGravandoConfirmacao = false;
 window.portalErroConfirmacao = {};
 
+function normalizarEstadoFreteEntregaPortal(marcador) {
+    if (!marcador || !['pendente', 'aplicado'].includes(marcador.situacao)
+        || typeof marcador.cep !== 'string' || !/^\d{8}$/.test(marcador.cep)) return null;
+    return { situacao: marcador.situacao, cep: marcador.cep };
+}
+
+function estadoFreteEntregaPortal(dados = window.portalDados) {
+    const observacoes = dados?.entrega?.observacoes;
+    let obs = observacoes;
+    if (typeof obs === 'string') {
+        try { obs = JSON.parse(obs); } catch { obs = null; }
+    }
+    const estado = normalizarEstadoFreteEntregaPortal(dados?.freteEntregaPortal || obs?.frete_entrega_portal);
+    const cep = String(dados?.endereco?.cep || '').replace(/\D/g, '');
+    return estado?.cep === cep ? estado : null;
+}
+
 /**
  * O que o cliente já decidiu em VISITAS ANTERIORES, lido do banco.
  *
@@ -82,6 +99,9 @@ function reidratarConfirmacoes(portal) {
     }
     if (typeof obs !== 'object' || !obs) obs = {};
 
+    const estadoFrete = normalizarEstadoFreteEntregaPortal(obs.frete_entrega_portal);
+    if (estadoFrete) portal.freteEntregaPortal = estadoFrete;
+    const fretePendente = estadoFreteEntregaPortal(portal)?.situacao === 'pendente';
     // ALTERADO pede uma nova conferência, mesmo havendo decisões antigas.
     if (selo === 'ALTERADO') return;
     const salvas = obs.confirmacoes_portal;
@@ -92,13 +112,17 @@ function reidratarConfirmacoes(portal) {
         c.textoEntrega = String(obs.correcao_entrega || '');
         c.textoFaturamento = String(obs.correcao_faturamento || '');
         clienteState.pedidoFinalizado = salvas.finalizado === true;
+        if (fretePendente) {
+            c.entrega = null;
+            clienteState.pedidoFinalizado = false;
+        }
         return;
     }
     if (selo !== 'APROVADO' && selo !== 'CORRIGIR') return;
     if (selo === 'APROVADO') {
-        c.entrega = true;
+        c.entrega = fretePendente ? null : true;
         c.faturamento = true;
-        clienteState.pedidoFinalizado = true;
+        clienteState.pedidoFinalizado = !fretePendente;
         return;
     }
 
@@ -111,9 +135,9 @@ function reidratarConfirmacoes(portal) {
     // é o comportamento seguro.
     if (!daEntrega && !doFaturamento) return;
 
-    if (daEntrega) { c.entrega = false; c.textoEntrega = daEntrega; }
+    if (daEntrega && !fretePendente) { c.entrega = false; c.textoEntrega = daEntrega; }
     if (doFaturamento) { c.faturamento = false; c.textoFaturamento = doFaturamento; }
-    clienteState.pedidoFinalizado = true;
+    clienteState.pedidoFinalizado = !fretePendente;
 }
 
 const ROTULO_DA_ABA = {
@@ -261,11 +285,15 @@ function cartaoDeFinalizacao() {
 }
 
 /** Uma decisão do cliente. Redesenha as duas abas: o cartão do fim é o mesmo. */
-window.decidirDados = async function (qual, confirmou) {
+window.decidirDados = async function (qual, confirmou, freteEntrega) {
     if (!Object.prototype.hasOwnProperty.call(ROTULO_DA_ABA, qual)
         || window.portalGravandoConfirmacao || state.portalGravandoArte || state.arteSeguindoSozinho) return;
     const c = window.portalConfirmacoes;
-    if (c[qual] === confirmou) {
+    const novaPendencia = qual === 'entrega' && confirmou === null
+        ? normalizarEstadoFreteEntregaPortal(freteEntrega) : null;
+    const finalizandoFrete = qual === 'entrega' && confirmou === true
+        && estadoFreteEntregaPortal()?.situacao === 'pendente';
+    if (c[qual] === confirmou && !novaPendencia && !finalizandoFrete) {
         if (confirmou === true) {
             const proxima = typeof proximaEtapaPendente === 'function' ? proximaEtapaPendente() : null;
             abrirSecao(qual === 'faturamento' && proxima && proxima.secao === 'pagamento'
@@ -289,15 +317,28 @@ window.decidirDados = async function (qual, confirmou) {
     window.portalErroConfirmacao[qual] = false;
     redesenharSecao('entrega');
     redesenharSecao('faturamento');
+    let redesenharFrete = !!novaPendencia || finalizandoFrete;
     try {
         if (salvarEndereco) await persistirEnderecoEntrega();
         if (salvarFaturamento) await persistirFaturamento();
+        const freteAplicado = salvarEndereco && dados.freteEntregaAplicadoCep
+            ? normalizarEstadoFreteEntregaPortal({ cep: dados.freteEntregaAplicadoCep, situacao: 'aplicado' }) : null;
+        const freteDoEndereco = estadoFreteEntregaPortal(dados);
+        if (freteDoEndereco?.situacao === 'pendente' && qual === 'entrega' && confirmou === true
+            && freteAplicado?.cep !== freteDoEndereco.cep)
+            throw new Error('Escolha o frete para confirmar a entrega.');
+        const estadoFrete = freteAplicado || novaPendencia;
         const gravacao = await gravarCorrecaoDoCliente(parseInt(clienteState.numero), {
             entrega: proxima.entrega === false ? (proxima.textoEntrega || '(sem detalhes)') : '',
             faturamento: proxima.faturamento === false ? (proxima.textoFaturamento || '(sem detalhes)') : ''
-        }, selo, proxima);
+        }, selo, proxima, estadoFrete);
         if (!gravacao.ok) throw new Error(gravacao.erro || 'Falha ao salvar');
         Object.assign(c, proxima);
+        if (estadoFrete) {
+            dados.freteEntregaPortal = estadoFrete;
+            redesenharFrete = true;
+        }
+        if (freteAplicado) delete dados.freteEntregaAplicadoCep;
         if (qual === 'entrega' && confirmou === true && typeof concluirEdicaoEntrega === 'function') {
             concluirEdicaoEntrega();
         }
@@ -310,6 +351,10 @@ window.decidirDados = async function (qual, confirmou) {
         window.portalGravandoConfirmacao = false;
         redesenharSecao('entrega');
         redesenharSecao('faturamento');
+        if (redesenharFrete || (salvarEndereco && estadoFreteEntregaPortal(dados)?.situacao === 'pendente')) {
+            redesenharSecao('orcamento');
+            redesenharSecao('pagamento');
+        }
         atualizarPainelDoPedido();
     }
     if (confirmou === true && !window.portalErroConfirmacao[qual]) {
