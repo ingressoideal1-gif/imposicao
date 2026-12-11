@@ -15,7 +15,7 @@ Deno.test("conferência lê a revisão do Drive com o operador e entrega apenas 
       const h = new Headers(opts?.headers);
       assert.equal(h.get("authorization"),jwt);assert.equal(h.get("x-document"),"produto-3-coreldraw");
       assert.equal(h.get("x-model"),"21");assert.equal(h.get("x-order"),"15");
-      if(action==="latest"){
+      if(action==="conference"){
         if(caso==="sem acesso" || caso==="pendente")return new Response(null,{status:caso==="pendente"?409:403});
         return Response.json(caso==="ausente"?null:{receipt:recibo,metadata:{
           editor:"coreldraw", models:[{id:caso==="outro modelo"?22:21,pedido:15}]}});
@@ -31,6 +31,6 @@ Deno.test("conferência lê a revisão do Drive com o operador e entrega apenas 
     } else {
       await assert.rejects(download, {status:({"ausente":404,"outro modelo":409,"corrompido":502,"sem acesso":403,"pendente":409} as Record<string,number>)[caso]});
     }
-    assert.deepEqual(calls,caso==="ok"||caso==="corrompido"?["latest","download"]:["latest"]);
+    assert.deepEqual(calls,caso==="ok"||caso==="corrompido"?["conference","download"]:["conference"]);
   }
 });

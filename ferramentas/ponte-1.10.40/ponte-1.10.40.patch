@@ -1,0 +1,3405 @@
+diff --git a/laboratorio/tracedraw/atualizacao_por_modelo.py b/laboratorio/tracedraw/atualizacao_por_modelo.py
+new file mode 100644
+--- /dev/null
++++ b/laboratorio/tracedraw/atualizacao_por_modelo.py
+@@ -0,0 +1,143 @@
++"""Compara a arte publicada de cada modelo sem incorporar a revisão dos irmãos."""
++from hashlib import sha256
++import json
++import re
++from xml.etree import ElementTree
++
++import fitz
++
++from .importacao_pedido import contract
++from .oauth_local import AuthError
++from .pedidos_leitura import BASE
++
++
++
++class ProtectedArtMismatch(AuthError):
++    """O rascunho não comprova o original de uma face protegida."""
++
++    editor = None
++
++
++def require_recovery_sources(snapshot, group, model=None):
++    from .producao_local import protected_model_ids
++
++    if not group or not group[0].get('_documento'):
++        raise AuthError('A recuperação pelo original está disponível nos documentos habilitados.')
++    protected = protected_model_ids(snapshot, scoped=True)
++    if model is not None and str(model) in protected:
++        raise AuthError('Abra a recuperação pelo cartão do modelo que ainda pode ser editado.')
++    guarded = [row for row in group if row['id'] in protected]
++    if not guarded:
++        raise AuthError('Este documento não contém modelos protegidos para recuperar.')
++    for row in guarded:
++        files = contract(row).paginas_por_face()
++        if ('arte' in files and not row['frente']) or ('verso' in files and not row['verso']):
++            raise AuthError(f'O modelo protegido {row["id"]} não tem todos os PDFs oficiais verificáveis. '
++                            'O rascunho foi preservado. Confira a revisão aprovada antes de prosseguir.')
++
++
++def hash_pdf(content):
++    """Prova estrutural auxiliar. O arquivo original e seu SHA integral seguem na publicação."""
++    volatile = {
++        '{http://ns.adobe.com/xap/1.0/}' + field for field in ('CreateDate', 'ModifyDate', 'MetadataDate')
++    } | {'{http://ns.adobe.com/xap/1.0/mm/}' + field for field in ('InstanceID', 'DocumentID')}
++    with fitz.open(stream=content, filetype='pdf') as pdf:
++        pdf.xref_set_key(-1, 'ID', 'null')
++        kind, reference = pdf.xref_get_key(-1, 'Info')
++        if kind == 'xref':
++            info = int(reference.split()[0])
++            for key in ('CreationDate', 'ModDate'):
++                pdf.xref_set_key(info, key, 'null')
++        xml = pdf.get_xml_metadata()
++        if xml:
++            try:
++                root = ElementTree.fromstring(xml)
++            except ElementTree.ParseError:
++                pass
++            else:
++                for node in root.iter():
++                    for key in volatile.intersection(node.attrib):
++                        del node.attrib[key]
++                    for child in list(node):
++                        if child.tag in volatile:
++                            node.remove(child)
++                pdf.set_xml_metadata(ElementTree.tostring(root, encoding='unicode'))
++        return sha256(pdf.tobytes(garbage=4, deflate=True, no_new_id=True)).hexdigest()
++
++
++def assinatura_amostras(source, snapshot, group):
++    from ponte_imposition.corel_color import load_colors
++    from ponte_imposition.corel_service import numbering_signature
++
++    if not group:
++        return {}
++    colors = load_colors(source, group)
++    materials = source.sample_material(snapshot, group)
++    inputs = {sample['id']: numbering_signature([sample]) for sample in materials}
++    bases = {str(r['id']):r for r in snapshot['models']}
++    fields = ('quantidade','numeracao_inicio','numeracao_fim','c_ini','q_cam','l_cam','frente_verso',
++              'verso_tipo','modo_pdf','formato_id','largura','altura','csv_selecao','mapa_teatro_revisao',
++              'mapa_teatro_snapshot','mapa_teatro_setor_id','mapa_teatro_id')
++    signatures = {}
++    for row in group:
++        data = [row['cor_id'], row['num_id'], colors[str(row['cor_id'])], inputs[row['id']], row['modo'],
++                [bases[row['id']].get(field) for field in fields]]
++        signatures[row['id']] = sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
++    return signatures
++
++
++class PlanoAtualizacao:
++    def __init__(self, source, snapshot, group, states, protected):
++        self.source = source
++        self.bases = {str(r['id']):r for r in snapshot['models']}
++        self.states = states
++        self.protected = protected
++        self.signatures = assinatura_amostras(source, snapshot, [r for r in group if r['id'] not in protected])
++        self.hashes = {}
++        self.published_hashes = {}
++        self.changed = []
++
++    def conferir(self, model, pdfs):
++        base = self.bases[model]
++        manifest = self.states[int(model)].get('manifesto') or {}
++        previous = manifest.get('hashes') or {}
++        old_structure = manifest.get('estrutura_pdf_v2') or {}
++        hashes = {face:hash_pdf(raw) for face,raw in pdfs.items()}
++        self.hashes[model] = hashes
++        confirmed = {}
++        same = True
++        valid_samples = set(previous) == set(pdfs)
++        for face, content in pdfs.items():
++            prefix = '' if face == 'front' else 'verso_'
++            linked_pdf = base.get(prefix + 'arte_url')
++            linked_sample = base.get(prefix + 'amostra_arte_base64')
++            prior = previous.get(face, {})
++            raw_digest, sample_digest = prior.get('pdf'), prior.get('sample')
++            def matches(url, bucket, digest, ext):
++                return (isinstance(url, str) and isinstance(digest, str) and re.fullmatch('[0-9a-f]{64}', digest)
++                        and url.startswith(BASE+'/storage/v1/object/public/'+bucket+'/tracedraw/')
++                        and url.endswith('-'+digest+ext))
++            bound = matches(linked_pdf, 'artes', raw_digest, '.pdf')
++            valid_samples = valid_samples and bool(matches(linked_sample, 'amostras_renderizadas', sample_digest, '.png'))
++            equal = bound and (sha256(content).hexdigest() == raw_digest or hashes[face] == old_structure.get(face))
++            if model in self.protected and not equal and linked_pdf:
++                original = self.source.download_art(linked_pdf)
++                equal = hash_pdf(original) == hashes[face]
++                if equal:
++                    confirmed[face] = sha256(original).hexdigest()
++            elif equal:
++                confirmed[face] = raw_digest
++            same = same and equal
++        if 'back' not in pdfs and (base.get('verso_arte_url') or base.get('verso_amostra_arte_base64')):
++            same = False
++        if model in self.protected:
++            if not same:
++                raise ProtectedArtMismatch(f'A arte do modelo protegido {model} diverge do PDF publicado. '
++                                           'Você pode criar uma cópia de trabalho pelos PDFs vigentes.')
++        elif not (same and valid_samples and manifest.get('assinatura_amostra_v2') == self.signatures[model]):
++            self.changed.append(int(model))
++        if int(model) not in self.changed:
++            self.published_hashes[model] = confirmed
++
++    def journal(self, model):
++        return {'estrutura_pdf_v2':self.hashes[model], 'assinatura_amostra_v2':self.signatures[model]}
+diff --git a/laboratorio/tracedraw/documentos_arte.py b/laboratorio/tracedraw/documentos_arte.py
+new file mode 100644
+--- /dev/null
++++ b/laboratorio/tracedraw/documentos_arte.py
+@@ -0,0 +1,94 @@
++"""Escopo de edição de produção confirmado pelo servidor para a sessão do operador."""
++from dataclasses import dataclass
++import re
++import httpx
++
++from .oauth_local import AuthError
++from .pedidos_leitura import BASE
++
++
++@dataclass(frozen=True)
++class DocumentoArte:
++    nome: str
++    modelos: tuple[int, ...]
++    habilitado: bool = True
++
++    @classmethod
++    def resolver(cls, source, pedido, modelo, *, reservar):
++        if reservar:
++            try:
++                health = source.http.get(BASE + '/functions/v1/ponte-drive/health', headers=source.headers(),
++                                         follow_redirects=False)
++                info = health.json() if health.status_code == 200 else None
++            except (httpx.HTTPError, ValueError):
++                info = None
++            if (not isinstance(info, dict) or info.get('service') != 'ponte-drive'
++                    or info.get('protocol') != 1 or info.get('configured') is not True
++                    or 'documentos-arte-v2' not in (info.get('features') or [])):
++                raise AuthError('A conexão do Drive ainda não confirmou suporte aos documentos por modelo. Reabra o pedido após atualizar a Ponte e o serviço.')
++        response = source.http.post(
++            BASE + '/rest/v1/rpc/imposition_tracedraw_documento_resolver',
++            headers=source.headers(), follow_redirects=False,
++            json={'p_pedido': pedido, 'p_modelo': modelo, 'p_reservar': reservar},
++        )
++        if response.status_code != 200:
++            raise AuthError('A Ponte não conseguiu confirmar o documento do modelo. Reabra o pedido.')
++        try:
++            raw = response.json()
++        except ValueError as error:
++            raise AuthError('Resposta inválida ao consultar o documento do modelo.') from error
++        if not isinstance(raw, dict):
++            raise AuthError('Documento do modelo não confirmado.')
++        nome, membros = raw.get('documento'), raw.get('modelos')
++        if (not isinstance(nome, str) or not re.fullmatch(r'(?:produto|modelo)-[1-9][0-9]*', nome)
++                or raw.get('escopo') != nome.split('-')[0] or not isinstance(membros, list)
++                or any(type(member) is not int or member <= 0 for member in membros)
++                or len(set(membros)) != len(membros) or modelo not in membros
++                or (nome.startswith('modelo-') and (nome != f'modelo-{modelo}' or membros != [modelo]))):
++            raise AuthError('O mapa de modelos retornado pelo servidor é inválido.')
++        if type(raw.get('habilitado')) is not bool:
++            raise AuthError('O servidor não confirmou a habilitação deste pedido para documentos por modelo.')
++        return cls(nome, tuple(membros), raw['habilitado'])
++
++    def selecionar(self, snapshot, modelo):
++        from .importacao_pedido import select_group
++        ids = set(self.modelos)
++        subset = [r for r in snapshot['models'] if r['id'] in ids]
++        group = select_group({**snapshot, 'models': subset}, modelo)
++        if ({int(r['id']) for r in group} != ids or len(group) != len(ids)
++                or (self.nome.startswith('produto-') and
++                    any(r['multipaginas'] or self.nome != 'produto-' + str(r['produto']) for r in group))):
++            raise AuthError('O cadastro mudou depois da seleção do documento. Reabra o pedido.')
++        return [{**r, '_documento': self.nome} for r in group]
++
++
++def nome_documento(row):
++    return row.get('_documento') or ('modelo-' + row['id'] if row['multipaginas'] else 'produto-' + row['produto'])
++
++
++def modelo_independente(row):
++    return not row['multipaginas'] and row.get('_documento') == 'modelo-' + row['id']
++
++
++def expected_rows(value, members, *, scoped):
++    expected=[r for r in value['snapshot']['models'] if int(r['id']) in members]
++    if scoped:
++        versions = value.get('_arte_operacoes')
++        if not isinstance(versions,dict) or set(versions)!={str(i) for i in members}:
++            raise AuthError('Reabra o documento para confirmar todas as revisões do lote.')
++        return [{**r,'_arte_operacao':versions[str(r['id'])]} for r in expected]
++    return expected
++
++
++def fontes_confirmadas(group, result):
++    """Confirma cada face que o editor sincronizou e que ainda corresponde ao cadastro consultado."""
++    declared = result.get('document_sources', {})
++    checked = {}
++    for row in group:
++        faces = declared.get(row['id'], {}) if isinstance(declared, dict) else {}
++        if isinstance(faces, dict):
++            matched = {face: row[key] for face, key in (('front', 'frente'), ('back', 'verso'))
++                       if face in faces and faces[face] == row[key]}
++            if matched:
++                checked[row['id']] = matched
++    return {**result, 'document_sources': checked}
+diff --git a/laboratorio/tracedraw/producao_local.py b/laboratorio/tracedraw/producao_local.py
+--- a/laboratorio/tracedraw/producao_local.py
++++ b/laboratorio/tracedraw/producao_local.py
+@@ -14,9 +14,10 @@
+ from uuid import uuid4
+
+ import fitz
++import httpx
+
+ from tracedraw_drive import ProductionDrive
+-from tracedraw_publicacao import Candidate, SupabasePublication, publish, publish_document, PublicacaoRecusada, BASE, LIMIT
++from tracedraw_publicacao import Candidate, SupabasePublication, publish, publish_document, PublicacaoRecusada, DocumentoNaoPublicado, BASE, LIMIT
+ from .oauth_local import read_protected, AuthError
+ from .catalogo import Catalogo
+ from .conversao import Conversor
+@@ -25,10 +26,14 @@
+ from .pedidos_leitura import PedidosLeitura
+ from .previa import preview, inspect_pdf
+ from .tempos import etapa, operacao
+-
+-
+-def protected_model_ids(snapshot):
++from .documentos_arte import DocumentoArte, expected_rows, fontes_confirmadas, nome_documento
++from . import retomar_documento
++
++
++def protected_model_ids(snapshot, *, scoped=False):
+     approved = {'APROVADA', 'APROVADO', 'APROVADA_CLIENTE', 'ARTE_APROVADA'}
++    if scoped:
++        approved.update(('ARTE APROVADA', 'LIBERADA', 'DADOS PENDENTES'))
+     return {
+         str(row['id']) for row in snapshot['models']
+         if str(row.get('status_arte') or '').strip().upper() in approved
+@@ -117,7 +122,7 @@
+         group = self.group
+         if not group:raise AuthError('Documento de producao nao selecionado.')
+         target = group[0]
+-        document = ('modelo-'+target['id']) if target['multipaginas'] else ('produto-'+target['produto'])
++        document = nome_documento(target)
+         archive_kind = 'native'
+         if kind != 'native':
+             match = re.search(r'-r[0-9]+-([0-9]+)-art_(front|back)-',operation)
+@@ -150,6 +155,82 @@
+
+
+ class ProductionLocal:
++    active_document = None
++
++    def pilot_data(self, action, data, token):
++        if action == 'attachment':
++            return {**data, '_piloto_documentos': True}
++        order, model = data.get('order'), data.get('model')
++        if type(order) is not int or type(model) is not int or min(order,model) < 1:
++            raise AuthError('Pedido ou modelo inválido.')
++        if not isinstance(token, str) or not 32 < len(token) < 16384:
++            raise AuthError('Sessão do operador ausente.')
++        with self.lock:
++            self.source.token = token
++            try:
++                scope = DocumentoArte.resolver(self.source, order, model, reservar=False)
++            finally:
++                self.source.token = None
++        if scope.habilitado and action != 'status' and data.get('document_scope_v2') is not True:
++            raise AuthError('Recarregue a Lista de Arte para abrir e atualizar o documento do modelo.')
++        return {**data, 'document_scope_v2':scope.habilitado, '_escopo_consultado':scope}
++
++    def opening_file(self, order):
++        return self.root/'aberturas'/str(order)/(self.active_document.nome+'.json')
++
++    def checked_opening(self, order, model, action, snapshot, group, current):
++        if not self.active_document or action not in ('open', 'open_cdr', 'prepare'):
++            return
++        bases = {str(r['id']):r for r in snapshot['models']}
++        versions = {}
++        for member in group:
++            key = member['id']
++            state = current if key == str(model) else self.state(order, int(key))
++            versions[key] = self.member_version(bases[key], state)
++        if action == 'prepare':
++            path = self.opening_file(order)
++            if not path.is_file() or json.loads(path.read_text(encoding='utf-8')) != versions:
++                raise AuthError('A arte ou a revisão mudou desde a abertura nesta estação. Reabra o documento antes de Atualizar.')
++        else:
++            self.open_versions = versions
++
++    @staticmethod
++    def member_version(row, state):
++        links = [
++            row.get('arte_url') or row.get('url_arquivo_arte') or row.get('url_arquivo'),
++            row.get('verso_arte_url') or row.get('url_arquivo_arte_verso') or row.get('verso_url_arquivo'),
++            row.get('amostra_arte_base64'), row.get('verso_amostra_arte_base64'),
++        ]
++        return [state.get('operation') or state.get('operacao'), state.get('art_revision'), sha256(json.dumps(links).encode()).hexdigest()]
++
++    def save_opening(self, order, versions):
++        path = self.opening_file(order)
++        path.parent.mkdir(parents=True, exist_ok=True)
++        temp = path.with_suffix('.'+uuid4().hex+'.tmp')
++        temp.write_text(json.dumps(versions), encoding='utf-8')
++        temp.replace(path)
++
++    def update_opening(self, order, receipts):
++        path = self.opening_file(order)
++        if not path.is_file():
++            return
++        versions = json.loads(path.read_text(encoding='utf-8'))
++        rows = {int(row['id']):row for row in self.source.snapshot(order)['models']}
++        for receipt in receipts:
++            member = receipt['modelo']
++            row = rows.get(member)
++            state = self.state(order, member)
++            if (not row or str(member) not in versions or state.get('operation') != receipt['operacao']
++                    or any(row.get(k) != v for k,v in receipt['arquivos'].items())):
++                return
++            versions[str(member)] = self.member_version(row, state)
++        self.save_opening(order, versions)
++
++    def document_group(self, snapshot, model):
++        if self.active_document is not None:
++            return self.active_document.selecionar(snapshot, str(model))
++        return select_group(snapshot, str(model))
++
+     def __init__(self, session, root, program, *, remote_drive=False):
+         self.root=Path(root);self.root.mkdir(parents=True,exist_ok=True)
+         self.lock=threading.RLock()
+@@ -251,12 +332,70 @@
+         return path
+
+     def put(self, value):
++        if self.active_document is not None and 'documento' not in value:
++            value['documento'] = self.active_document.nome
++            if 'base' in value:
++                path = self.opening_file(value['order'])
++                if not path.is_file():
++                    raise AuthError('Abra o documento para confirmar as revisões antes de Atualizar.')
++                versions = json.loads(path.read_text(encoding='utf-8'))
++                value['_arte_operacoes'] = {str(i):versions[str(i)][0] for i in self.active_document.modelos}
+         path=self.file(value['operation']);temporary=path.with_suffix('.tmp')
+         if temporary.is_symlink():raise AuthError('Journal temporario invalido.')
+         temporary.write_text(json.dumps(value),encoding='utf-8');temporary.replace(path)
+
+     @operacao
+     def execute(self, action, data, token):
++        if action == 'attachment' or data.get('document_scope_v2') is not True:
++            return self.execute_model(action, data, token)
++        scope = data.get('_escopo_consultado')
++        if not isinstance(scope, DocumentoArte):
++            data = self.pilot_data(action, data, token)
++            scope = data['_escopo_consultado']
++            if not scope.habilitado:
++                return self.execute_model(action, data, token)
++        order, model = data.get('order'), data.get('model')
++        if not isinstance(token, str) or not 32 < len(token) < 16384:
++            raise AuthError('Sessão do operador ausente.')
++        if type(order) is not int or type(model) is not int or min(order, model) < 1:
++            raise AuthError('Pedido ou modelo inválido.')
++        if action not in ('open', 'open_cdr', 'status', 'clear', 'prepare', 'publish_document'):
++            raise AuthError('Atualize o documento completo pela Lista de Arte.')
++        with self.lock:
++            self.source.token = token
++            try:
++                opening = action in ('open', 'open_cdr')
++                if opening:
++                    scope = DocumentoArte.resolver(self.source, order, model, reservar=True)
++                    if not scope.habilitado:
++                        raise AuthError('A habilitação do pedido mudou. Reabra o modelo na Lista de Arte.')
++                if data.get('documento') is not None and data['documento'] != scope.nome:
++                    raise AuthError('O documento do modelo mudou. Reabra pelo pedido.')
++                if action == 'prepare' and '_modelos_abertos' in data and set(data['_modelos_abertos']) != set(scope.modelos):
++                    raise AuthError('Os modelos do documento mudaram. Reabra o modelo antes de Atualizar.')
++                self.active_document = scope
++                if getattr(self, 'editor_name', 'tracedraw') == 'tracedraw':
++                    if action == 'open':
++                        action = 'open_cdr'
++                    if action == 'prepare':
++                        data = {**data, 'cdr_copy': True}
++                result = self.execute_model(action, data, token)
++                members = result.get('document_models')
++                if members is not None and (len(members) != len(scope.modelos) or set(members) != set(scope.modelos)):
++                    raise AuthError('O mapa do editor diverge do documento do pedido. Reabra o modelo.')
++                if opening and members is None and not result.get('requires_selection'):
++                    result = {**result, 'publication_blocked': True, 'document_sources': {}}
++                if opening and not (result.get('requires_selection') or result.get('publication_blocked')):
++                    self.save_opening(order, self.open_versions)
++                if action=='status':
++                    result = {**result, 'pending_publication':retomar_documento.pending(self,order)}
++                return {**result, 'documento': scope.nome, 'document_models': list(scope.modelos)}
++            finally:
++                self.open_versions = None
++                self.active_document = None
++                self.source.token = None
++
++    def execute_model(self, action, data, token):
+         if not isinstance(token,str) or not 32<len(token)<16384:raise AuthError('Sessao do operador ausente.')
+         if action == 'attachment':
+             from ponte_imposition.tracedraw_attachments import execute
+@@ -273,19 +412,30 @@
+             selected=False
+             try:
+                 snapshot=self.source.snapshot(order)
+-                group=select_group(snapshot,str(model))
++                group=self.document_group(snapshot,model)
+                 self.storage.select(group)
+                 selected=True
+                 # RPC recusa operador sem permissao antes de abrir/salvar qualquer arquivo.
+                 current=self.state(order,model)
++                recovered=retomar_documento.recover(self,action,data,snapshot,group)
++                if recovered is not None:
++                    return recovered
++                if self.active_document and action=='prepare' and data.get('confirm_pending_only'):
++                    raise AuthError('Esta estação não tem uma atualização pendente de confirmação para este documento.')
++                self.checked_opening(order,model,action,snapshot,group,current)
+                 if action=='open_cdr':
+                     from ponte_imposition.tracedraw_cdr import open_cdr
+-                    return open_cdr(self, group, snapshot, origin=data.get('origin'),
+-                                    selection_token=data.get('selection_token'))
++                    result = open_cdr(self, group, snapshot, origin=data.get('origin'),
++                                      selection_token=data.get('selection_token'), model=model)
++                    return fontes_confirmadas(group, result) if self.active_document else result
+                 if action=='prepare' and data.get('cdr_copy'):
+                     from ponte_imposition.tracedraw_cdr import prepare_saved
++                    if self.active_document and str(model) in protected_model_ids(snapshot,scoped=True):
++                        raise AuthError(f'Modelo {model} aprovado ou impresso. Atualização bloqueada.')
+                     return prepare_saved(self, snapshot, group)
+                 if action=='status':return current
++                if self.active_document and action == 'clear':
++                    return {'state':current, 'message':'Exclusão registrada. Reabra o modelo no TraceDraw para conferir a cópia de edição.'}
+                 reconcile_models = getattr(self.importer, 'reconcile_models', False) is True
+                 current_map = self.trace_current_map(group) if reconcile_models and action in ('open','prepare','clear') else True
+                 if action in ('prepare','clear') and current_map is False:
+@@ -312,7 +462,7 @@
+     def prepare(self, order, model, snapshot, group):
+         from time import perf_counter
+         started=perf_counter()
+-        protected=protected_model_ids(snapshot)
++        protected=protected_model_ids(snapshot,scoped=bool(self.active_document))
+         if str(model) in protected:
+             raise AuthError(f'Modelo {model} aprovado ou impresso. Atualização bloqueada.')
+         direct = getattr(getattr(self,'importer',None),'direct_update',False)
+@@ -326,11 +476,24 @@
+         editor=self.catalog.editor(key)
+         with editor.connect() as db:state=editor.load(db)
+         if not state:raise AuthError('Documento ainda nao foi aberto.')
+-        editor.update(state['revision'])
++        plan = None
++        if self.active_document and getattr(self, 'editor_name', None) == 'coreldraw':
++            from .atualizacao_por_modelo import PlanoAtualizacao
++            states = {int(r['id']):self.state(order, int(r['id'])) for r in group}
++            plan = PlanoAtualizacao(self.source, snapshot, group, states, protected)
++            editor.update(state['revision'], plan=plan)
++            if not plan.changed:
++                ids = [int(r['id']) for r in group]
++                return {'drafts':[], 'atomic_document':True, 'document_models':ids, 'unchanged':True, 'unchanged_models':ids}
++        else:
++            editor.update(state['revision'])
+         exported=perf_counter()
+         with editor.connect() as db:state=editor.load(db)
+         drafts=[];unchanged=[]
+         for row in group:
++            if plan and int(row['id']) not in plan.changed:
++                unchanged.append(int(row['id']))
++                continue
+             if row['id'] in protected:
+                 continue
+             member=int(row['id'])
+@@ -339,7 +502,7 @@
+             member_key=member_found[0]
+             if self.catalog.editor(member_key).root!=editor.root:
+                 raise AuthError('Modelos nao pertencem ao mesmo documento.')
+-            current=self.state(order,member)
++            current=plan.states[member] if plan else self.state(order,member)
+             manifest=current.get('manifesto',{})
+             artifacts=state.get('model_artifacts',{}).get(row['id'],{})
+             pdf_hashes={('front' if face=='arte' else 'back'):self.storage.receipt(operation).get('sha256')
+@@ -354,6 +517,8 @@
+             for path in ([] if direct else self.pending.glob('*.json')):
+                 candidate=json.loads(path.read_text(encoding='utf-8'))
+                 if (candidate.get('order')==order and candidate.get('model')==member
++                        and candidate.get('documento') == (self.active_document.nome if self.active_document else None)
++                        and (not self.active_document or set(candidate.get('document_models', [])) == set(self.active_document.modelos))
+                         and candidate.get('revision')==state['revision'] and not candidate.get('receipt')
+                         and not candidate.get('restored') and not candidate.get('invalidated_by_clear')):
+                     if candidate['base']!=next(r for r in snapshot['models'] if r['id']==member):
+@@ -371,6 +536,8 @@
+                     old['document_seed'] = record['seed']
+                 if old['editor']=='coreldraw' and record.get('clear_upload'):
+                     old['covered_clear'] = record['clear_upload']
++                if plan:
++                    old.update(plan.journal(row['id']))
+                 self.put(old)
+             elif old.get('document_models') != [int(r['id']) for r in group]:
+                 # Pendencia da ponte anterior tambem precisa participar da
+@@ -431,7 +598,7 @@
+         direct = getattr(getattr(self,'importer',None),'direct_update',False)
+         if not direct and normalized(old)!=normalized(new):
+             raise AuthError('PDF confirmado; outra configuracao mudou. Reabra e revise o vinculo local.')
+-        group=select_group(new,str(model))
++        group=self.document_group(new,model)
+         if getattr(self.importer, 'reconcile_models', False) is True and not self.trace_current_map(group):
+             raise AuthError('PDF confirmado. Reabra pelo botão TraceDraw para conferir os modelos atuais.')
+         with self.catalog.connect() as db:
+@@ -441,7 +608,7 @@
+             if record['source'].get('amostra_signature'):
+                 from .importacao_pedido import publication_snapshot
+                 reference = publication_snapshot(old, record['source']) or old
+-                old_group=select_group(reference,str(model))
++                old_group=self.document_group(reference,model)
+                 if not direct and digest(self.source.sample_material(reference,old_group))!=record['source']['amostra_signature']:
+                     raise AuthError('PDF confirmado; banco ou numeracao mudou. Revisar referencia local.')
+                 record['source']['amostra_signature']=digest(self.source.sample_material(new,group))
+@@ -501,10 +668,12 @@
+         if not isinstance(parts,list) or not 0<len(parts)<=100:raise AuthError('Lote invalido.')
+         rows={int(row['id']):row for row in group}
+         ids=set(rows);values=[];candidates=[]
+-        protected=protected_model_ids(snapshot)
++        protected=protected_model_ids(snapshot,scoped=bool(self.active_document))
+         for part in parts:
+             if not isinstance(part,dict):raise AuthError('Parte invalida.')
+             value=json.loads(self.file(part.get('operation')).read_text(encoding='utf-8'))
++            if value.get('documento') != (self.active_document.nome if self.active_document else None):
++                raise AuthError('Esta preparação pertence a outro documento. Reabra e prepare as amostras novamente.')
+             if value.get('invalidated_by_clear'):raise AuthError('PDF excluido depois da preparacao. Prepare novamente o documento.')
+             if value['order']!=order or value['model'] not in ids or value['model']!=part.get('model'):
+                 raise AuthError('Candidato fora do documento.')
+@@ -524,7 +693,8 @@
+                 value['native']['sha256'],value['native'],
+                 publication_pdfs(rows[value['model']],value['files'],self.decode),
+                 {face:self.decode(url,'image/png') for face,url in samples.items()},
+-                editor=value.get('editor','tracedraw')))
++                editor=value.get('editor','tracedraw'),sample_signature=value.get('assinatura_amostra_v2'),
++                pdf_structure=value.get('estrutura_pdf_v2')))
+         if len({v['model'] for v in values})!=len(values) or len({v['revision'] for v in values})!=1 or len({v['native']['sha256'] for v in values})!=1:
+             raise AuthError('Revisoes divergentes ou modelos repetidos.')
+         first=values[0]
+@@ -544,15 +714,21 @@
+                 raise AuthError('O documento TraceDraw mudou. Reabra pelo modelo e prepare as amostras novamente.')
+         if any(v['snapshot']!=first['snapshot'] for v in values):raise AuthError('Snapshots divergentes.')
+         # Incluir os modelos sem alteracao como guardas na mesma transacao.
+-        expected=[r for r in first['snapshot']['models'] if int(r['id']) in ids]
++        expected=expected_rows(first, ids, scoped=bool(self.active_document))
+         if len(expected)!=len(ids):raise AuthError('Snapshot incompleto.')
+         for part,value in zip(parts,values):value['samples']=part['samples'];self.put(value)
+         def inspect(face,content):
+             report=inspect_pdf(content)
+             if not report['icc_expected'] or report['pdfx_declaration'] not in ('PDF/X-1a:2001','PDF/X-1a:2003'):
+                 raise AuthError('PDF nao atende ao perfil aprovado.')
+-        receipts=etapa('supabase_lote_arquivos_e_rpc')(publish_document)(candidates,self.repository,self.repository,inspect,expected,
+-            {v['model']:v.get('previous_manifest',{}) for v in values})
++        try:
++            receipts=etapa('supabase_lote_arquivos_e_rpc')(publish_document)(candidates,self.repository,self.repository,inspect,expected,
++                {v['model']:v.get('previous_manifest',{}) for v in values},
++                **({'model':model, 'document':self.active_document.nome,
++                    'before_commit':lambda payloads:retomar_documento.remember(self,order,payloads)} if self.active_document else {}))
++        except DocumentoNaoPublicado:
++            retomar_documento.mark(self,order,'recusada')
++            raise
+         for value,receipt in zip(values,receipts):value['receipt']=receipt;self.put(value)
+         message='Documento atualizado em uma unica transacao.'
+         native_storage = first['native'].get('storage')
+@@ -570,8 +746,15 @@
+                 from ponte_imposition.tracedraw_cdr import published
+                 published(self, group, first, receipts)
+             else:
+-                self.reconcile({**first,'confirmed_models':[v['model'] for v in values]})
+-        except AuthError as error:message=str(error)
++                self.reconcile({**first,'confirmed_models':[v['model'] for v in values],'confirmed_receipts':receipts})
++        except (AuthError, OSError, ValueError, httpx.HTTPError):
++            message+=' Reabra o documento para conferir a revisão confirmada.'
++        if self.active_document:
++            retomar_documento.mark(self,order,'confirmada')
++            try:
++                self.update_opening(order, receipts)
++            except (AuthError, OSError, ValueError, httpx.HTTPError):
++                message += ' Reabra o documento para atualizar novamente.'
+         background = {'_cdr_backup_job': first['native']['id']} if native_storage=='station-pending' else {}
+         return {'confirmed':True,'pedido':order,'models':[v['model'] for v in values],'receipts':receipts,'message':message,**background}
+
+diff --git a/laboratorio/tracedraw/producao_routes.py b/laboratorio/tracedraw/producao_routes.py
+--- a/laboratorio/tracedraw/producao_routes.py
++++ b/laboratorio/tracedraw/producao_routes.py
+@@ -3,6 +3,7 @@
+ from fastapi import Request
+ from fastapi.responses import FileResponse, JSONResponse
+ from starlette.concurrency import run_in_threadpool
++from .atualizacao_por_modelo import ProtectedArtMismatch
+ from .oauth_local import AuthError
+ from .contratos import ErroContrato
+
+@@ -31,6 +32,9 @@
+             # execute verifica acesso ao pedido e RPC de permissao antes de abrir,
+             # exportar ou publicar; nao confiar apenas no formato do JWT.
+             return await run_in_threadpool(service.execute,action,body['data'],body.get('token'))
++        except ProtectedArtMismatch as error:
++            return JSONResponse({'message': str(error), 'code': 'protected_art_mismatch',
++                                 'editor': error.editor}, status_code=400)
+         except (AuthError,ErroContrato,PublicacaoRecusada) as error:
+             return JSONResponse({'message':str(error)},status_code=400)
+         except Exception:
+diff --git a/laboratorio/tracedraw/retomar_documento.py b/laboratorio/tracedraw/retomar_documento.py
+new file mode 100644
+--- /dev/null
++++ b/laboratorio/tracedraw/retomar_documento.py
+@@ -0,0 +1,154 @@
++"""Intenção durável gravada após os uploads verificados e antes da transação."""
++from hashlib import sha256
++import json
++from uuid import uuid4
++import httpx
++
++from .oauth_local import AuthError
++from .documentos_arte import expected_rows
++from tracedraw_publicacao import confirm, DocumentoNaoPublicado
++
++
++def path_for(service, order):
++    return service.root/'solicitacoes'/str(order)/(service.active_document.nome+'.json')
++
++
++def pending(service, order):
++    path = path_for(service,order)
++    return path.is_file() and json.loads(path.read_text(encoding='utf-8')).get('status') == 'pendente'
++
++
++def write(path, data):
++    path.parent.mkdir(parents=True, exist_ok=True)
++    tmp = path.with_suffix('.'+uuid4().hex+'.tmp')
++    tmp.write_text(json.dumps(data), encoding='utf-8')
++    tmp.replace(path)
++
++
++def remember(service, order, payloads):
++    path = path_for(service,order)
++    if path.is_file():
++        previous = json.loads(path.read_text(encoding='utf-8'))
++        if previous['status'] == 'pendente':
++            raise AuthError('Existe uma atualização sem recibo. Clique em Atualizar para recuperar a confirmação.')
++    # p_base já está no journal imutável de cada operação.
++    parts = [{k:v for k,v in p.items() if k!='p_base'} for p in payloads]
++    write(path, {'status':'pendente','documento':service.active_document.nome,'pedido':order,
++                 'modelos':list(service.active_document.modelos),'partes':parts})
++
++
++def mark(service, order, status):
++    path=path_for(service,order)
++    data=json.loads(path.read_text(encoding='utf-8'))
++    data['status']=status
++    write(path,data)
++
++
++def recover(service, action, data, snapshot, group):
++    if not service.active_document or action not in ('prepare','publish_document'):
++        return
++    order, model = data['order'],data['model']
++    path = path_for(service,order)
++    if not path.is_file():
++        return
++    batch=json.loads(path.read_text(encoding='utf-8'))
++    supplied=data.get('parts') or []
++    if batch['status']!='pendente':
++        check_confirmed = action == 'prepare' and data.get('confirm_pending_only') is True
++        if batch['status'] != 'confirmada' or not (check_confirmed or action == 'publish_document'):
++            return
++        if not check_confirmed and (not isinstance(supplied,list)
++                or {p.get('operation') for p in supplied} != {p['p_operacao'] for p in batch['partes']}):
++            return
++    scope=service.active_document
++    if (batch['pedido']!=order or batch['documento']!=scope.nome
++            or set(batch['modelos'])!=set(scope.modelos)):
++        mark(service,order,'superada')
++        raise AuthError('Os membros do documento mudaram após o envio. Reabra o pedido antes de Atualizar.')
++    requested={p.get('operation'):p for p in supplied} if action=='publish_document' and isinstance(supplied,list) else {}
++    if action=='publish_document' and (not isinstance(supplied,list) or len(supplied)!=len(batch['partes'])
++            or set(requested)!={p['p_operacao'] for p in batch['partes']}):
++        raise AuthError('Existe outro lote para conferir. Clique em Atualizar para consultar a operação original.')
++    rows={r['id']:r for r in snapshot['models']}
++    expected=None
++    items=[]; journals=[]; matches=[]
++    for part in batch['partes']:
++        operation=part['p_operacao']
++        value=json.loads(service.file(operation).read_text(encoding='utf-8'))
++        manifest=part['p_manifesto']
++        member=part['p_modelo']
++        if (value.get('documento')!=scope.nome or value['model']!=member or value['order']!=order or part['p_pedido']!=order
++                or member not in scope.modelos or value['operation']!=operation or value['native']['sha256']!=manifest.get('native_sha256')
++                or value['native']['id']!=(manifest.get('backup_job_id') or manifest.get('drive_id')) or not value.get('samples')
++                or set(value.get('document_models',[]))!=set(scope.modelos)):
++            raise AuthError('O journal do lote não corresponde ao documento. Confira a revisão no pedido.')
++        if requested and (requested[operation].get('model')!=member or requested[operation].get('samples')!=value['samples']
++                or requested[operation].get('numbering_id')!=value.get('numbering_id')):
++            raise AuthError('As amostras reenviadas diferem do lote original. Clique em Atualizar para conferir.')
++        hashes={face:{'pdf':sha256(service.decode(pdf,'application/pdf')).hexdigest(),
++                      'sample':sha256(service.decode(value['samples'][face],'image/png')).hexdigest()} for face,pdf in value['files'].items()}
++        if hashes!=manifest.get('hashes'):
++            raise AuthError('Os arquivos da operação original mudaram. Confira a revisão no pedido.')
++        candidates=expected_rows(value,scope.modelos,scoped=True)
++        if expected is not None and candidates!=expected:
++            raise AuthError('O lote pendente contém preparações de documentos diferentes.')
++        expected=candidates
++        actual=service.state(order,member)
++        official=actual.get('manifesto') or {}
++        matched=(actual.get('operation')==operation and actual.get('pedido')==order and actual.get('modelo')==member
++                 and all(official.get(k)==manifest.get(k) for k in ('hashes','native_sha256','editor','assinatura_amostra_v2','estrutura_pdf_v2'))
++                 and (official.get('backup_job_id') or official.get('drive_id'))==value['native']['id']
++                 and all(rows[member].get(k)==v for k,v in part['p_arquivos'].items()))
++        matches.append(matched)
++        journals.append(value)
++        items.append({**part,'p_base':value['base']})
++    if not all(matches):
++        from .producao_local import protected_model_ids
++        if (batch['status']=='confirmada' or any(matches) or any(str(v['model']) in protected_model_ids(snapshot,scoped=True) for v in journals)
++                or any(service.member_version(rows[v['model']],{}) != service.member_version(v['base'],{}) for v in journals)):
++            mark(service,order,'superada')
++            raise AuthError('A revisão ou a proteção mudou após o envio. Reabra o documento para conferir a arte atual.')
++        if data.get('confirm_pending_only'):
++            raise AuthError('O banco ainda não confirma a operação enviada. Nenhum arquivo foi reenviado.')
++        # A solicitação enviada não aparece como vigente. Antes de repetir o mesmo
++        # lote, revalida também a base capturada na abertura e todas as guardas SQL.
++        try:
++            service.checked_opening(order, model, 'prepare', snapshot, group, service.state(order,model))
++        except AuthError:
++            mark(service,order,'superada')
++            raise
++    try:
++        receipts=service.repository.commit_document(order,expected,items,model=model,document=scope.nome)
++    except DocumentoNaoPublicado:
++        mark(service,order,'recusada')
++        raise
++    by_operation={r.get('operacao'):r for r in receipts}
++    if len(receipts)!=len(items) or len(by_operation)!=len(items):
++        raise AuthError('O banco não confirmou todos os recibos da atualização.')
++    ordered=[confirm(item,by_operation.get(item['p_operacao'],{})) for item in items]
++    for value,receipt in zip(journals,ordered):
++        value['receipt']=receipt;service.put(value)
++    first=journals[0]
++    if first.get('cdr_copy'):
++        from ponte_imposition.tracedraw_cdr import published
++        old_group=scope.selecionar(first['snapshot'],str(first['model']))
++        try:
++            published(service,old_group,first,ordered)
++        except AuthError:
++            pass  # O ponteiro pode já ter sido reconciliado na primeira tentativa.
++    else:
++        try:
++            service.reconcile({**first,'confirmed_models':[v['model'] for v in journals],'confirmed_receipts':ordered})
++        except (AuthError, OSError, ValueError, httpx.HTTPError):
++            pass
++    try:
++        service.update_opening(order, ordered)
++    except (AuthError, OSError, ValueError, httpx.HTTPError):
++        pass
++    mark(service,order,'confirmada')
++    result={'confirmed':True,'recovered':True,'atomic_document':True,'drafts':[],'unchanged':True,
++            'pedido':order,'document_models':list(scope.modelos),'models':[v['model'] for v in journals],
++            'receipts':ordered,'message':'O banco confirmou a atualização original do documento.'}
++    if first['native'].get('storage')=='station-pending':
++        result['_cdr_backup_job']=first['native']['id']
++    return result
+diff --git a/ponte_imposition/corel_adapter.py b/ponte_imposition/corel_adapter.py
+--- a/ponte_imposition/corel_adapter.py
++++ b/ponte_imposition/corel_adapter.py
+@@ -20,6 +20,11 @@
+ COLOR_REFERENCE = 'Imposition - Cor - referencia'
+ PENDING_REFERENCE = 'Imposition - referencia pendente '
+ SLOT = 'Imposition - pagina '
++
++
++def has_page_marker(page, page_id):
++    markers = [layer.Name for layer in page.Layers if layer.Name.startswith(SLOT)]
++    return markers == [SLOT + str(page_id)]
+
+
+ def protect_reference_layer(layer, *, lock=True):
+@@ -238,18 +243,25 @@
+             raise AuthError('Abra o modelo no CorelDRAW e selecione a pagina que recebera o anexo.')
+         targets=getattr(self,'attachment_targets',{})
+         self.attachment_targets={k:v for k,v in targets.items() if time.monotonic()-v[2]<1200}
+-        doc=self.app.ActiveDocument;page=doc.ActivePage
++        doc = self.app.ActiveDocument
++        page = doc.ActivePage
++        markers = [layer.Name.removeprefix(SLOT) for layer in page.Layers if layer.Name.startswith(SLOT)]
++        page_id = (int(markers[0]) if len(markers) == 1 and markers[0].isascii()
++                   and markers[0].isdecimal() else None)
++        active = {'file': str(doc.FullFileName or ''), 'index': int(page.Index), 'page_id': page_id,
++                  'name': str(page.Name), 'count': int(doc.Pages.Count)}
+         if token is not None:
+             saved=self.attachment_targets.get(token) if isinstance(token,str) else None
+             import pythoncom
+             same_doc=bool(saved) and (saved[0]._oleobj_.QueryInterface(pythoncom.IID_IUnknown)==doc._oleobj_.QueryInterface(pythoncom.IID_IUnknown))
+-            if not same_doc or saved[1]!=(page.Index,page.Name,doc.Pages.Count):
++            if not same_doc or saved[1] != active:
+                 raise AuthError('A pagina ativa mudou ou a selecao expirou. Clique em Corel no anexo novamente.')
+         else:
+             if len(self.attachment_targets)>=32:self.attachment_targets.clear()
+             token=uuid4().hex
+-            self.attachment_targets[token]=(doc,(page.Index,page.Name,doc.Pages.Count),time.monotonic())
+-        return {'attachment_target':token,'attachment_destination':str(doc.Name)+' / '+str(page.Name)}
++            self.attachment_targets[token] = (doc, active, time.monotonic())
++        return {'attachment_target': token, 'attachment_destination': f'{doc.Name} / {page.Name}',
++                '_active': active}
+
+     def _attachment_import(self, path, token):
+         self._attachment_target(token)
+@@ -304,8 +316,10 @@
+     def _validate_page_map(doc, pages):
+         if doc.Pages.Count != len(pages):
+             raise AuthError('A quantidade de páginas do CDR difere do mapa salvo.')
++        if len({page['id'] for page in pages}) != len(pages):
++            raise AuthError('O mapa salvo contém identificadores de página repetidos.')
+         for page, expected in zip(doc.Pages, pages):
+-            if not any(layer.Name == SLOT + str(expected['id']) for layer in page.Layers):
++            if not has_page_marker(page, expected['id']):
+                 raise AuthError('A associação de página do CDR difere do mapa salvo.')
+             if (abs(page.SizeWidth-expected['largura_pt']) > .15 or
+                     abs(page.SizeHeight-expected['altura_pt']) > .15):
+@@ -510,10 +524,7 @@
+         doc=self._document(output)
+         try:
+             doc.Unit=14
+-            if doc.Pages.Count!=len(old_pages):raise AuthError('Mapa salvo difere das paginas do CDR.')
+-            for page,expected in zip(doc.Pages,old_pages):
+-                if not any(layer.Name==SLOT+str(expected['id']) for layer in page.Layers):
+-                    raise AuthError('Pagina existente nao identificada; original preservado.')
++            self._validate_page_map(doc, old_pages)
+             for expected in pages[len(old_pages):]:
+                 page=doc.AddPagesEx(1,expected['largura_pt'],expected['altura_pt'])
+                 page.Name=safe_page_name(expected['name'])
+@@ -530,7 +541,7 @@
+         doc=self._document(path)
+         if doc.Pages.Count!=len(pages):raise AuthError('Mapa de paginas difere do CDR; arquivo preservado.')
+         for index,_ in changes:
+-            if not 0<=index<len(pages) or not any(layer.Name==SLOT+str(pages[index]['id']) for layer in doc.Pages.Item(index+1).Layers):
++            if not 0<=index<len(pages) or not has_page_marker(doc.Pages.Item(index + 1), pages[index]['id']):
+                 raise AuthError('Pagina da substituicao nao identificada; arquivo preservado.')
+         self._save_compatible(doc,path)
+         shutil.copy2(path,Path(path).with_name('antes-pdf-'+uuid4().hex+'.cdr'))
+@@ -592,7 +603,7 @@
+             raise AuthError('Mapa de limpeza difere das paginas do documento.')
+         for index in slots:
+             page=doc.Pages.Item(index+1)
+-            if not any(layer.Name==SLOT+str(pages[index]['id']) for layer in page.Layers):
++            if not has_page_marker(page, pages[index]['id']):
+                 raise AuthError('Associacao da pagina a limpar ausente; documento preservado.')
+         doc.BeginCommandGroup('Excluir arte Imposition')
+         try:
+@@ -743,7 +754,7 @@
+             if doc.Pages.Count != len(pages):
+                 raise AuthError('Quantidade de paginas difere do documento vinculado.')
+             for page, expected in zip(doc.Pages, pages):
+-                if not any(layer.Name == SLOT + str(expected['id']) for layer in page.Layers):
++                if not has_page_marker(page, expected['id']):
+                     raise AuthError('Associacao de pagina ausente; nao foi possivel identificar o modelo.')
+                 if abs(page.SizeWidth-expected['largura_pt']) > .1 or abs(page.SizeHeight-expected['altura_pt']) > .1:
+                     raise AuthError('Dimensoes de pagina diferem do modelo.')
+diff --git a/ponte_imposition/corel_attachments.py b/ponte_imposition/corel_attachments.py
+--- a/ponte_imposition/corel_attachments.py
++++ b/ponte_imposition/corel_attachments.py
+@@ -5,8 +5,11 @@
+ import tempfile
+ from urllib.parse import quote
+ import fitz
++from laboratorio.tracedraw.documentos_arte import DocumentoArte
++from laboratorio.tracedraw.importacao_pedido import contract
+ from laboratorio.tracedraw.oauth_local import AuthError
+ from laboratorio.tracedraw.pedidos_leitura import BASE
++from .corel_native_copy import _confirmed_map, document_path
+ from .corel_pdf_fonts import selection, as_curves, library_candidates
+
+
+@@ -76,11 +79,103 @@
+         raise AuthError('Imagem nao pode ser importada. Confira o arquivo.') from exc
+
+
++
++class UnmappedAttachment(AuthError):
++    """A página ativa não pôde ser associada a um modelo local."""
++
++
++def validate_attachment(service, data, inspect, active):
++    if data.get('_piloto_documentos') is not True:
++        return
++    order = data['order']
++    try:
++        inspect(service, order, active, client_scope=data.get('document_scope_v2') is True)
++    except UnmappedAttachment as error:
++        response = service.source.http.post(
++            BASE + '/rest/v1/rpc/imposition_tracedraw_pedido_habilitado',
++            headers=service.source.headers(), follow_redirects=False, json={'p_pedido': order},
++        )
++        if response.status_code == 200:
++            try:
++                if response.json() is False:
++                    return
++            except ValueError:
++                pass
++        raise AuthError('Abra o documento pelo cartão do modelo antes de inserir o anexo.') from error
++
++
++def saved_destination(root, filename, suffix):
++    if not isinstance(filename, str):
++        raise UnmappedAttachment('A página ativa precisa estar em um documento salvo pelo Imposition.')
++    path = Path(filename)
++    if (not path.is_absolute() or path.suffix.lower() != suffix or path.is_symlink()
++            or not path.resolve().is_relative_to(root.resolve()) or not path.is_file()):
++        raise UnmappedAttachment('A página ativa precisa estar em um documento salvo pelo Imposition.')
++    return path.resolve()
++
++
++def attachment_group(service, order, model, *, client_scope=True):
++    from laboratorio.tracedraw.producao_local import protected_model_ids
++
++    if not isinstance(model, str) or not model.isascii() or not model.isdecimal() or int(model) <= 0:
++        raise UnmappedAttachment('O modelo associado à página ativa é inválido.')
++    scope = DocumentoArte.resolver(service.source, order, int(model), reservar=False)
++    if not scope.habilitado:
++        return None
++    if not client_scope:
++        raise AuthError('Recarregue a Lista de Arte antes de inserir o anexo neste pedido.')
++    snapshot = service.source.snapshot(order)
++    if model in protected_model_ids(snapshot,scoped=True):
++        raise AuthError('A página ativa pertence a um modelo aprovado ou impresso.')
++    return scope.selecionar(snapshot, model)
++
++
++def mapped_model(pages, owners, selected_page):
++    identifiers = [page['id'] for page in pages]
++    if (type(selected_page) is not int or selected_page <= 0 or len(owners) != len(identifiers)
++            or len(set(identifiers)) != len(identifiers) or selected_page not in identifiers):
++        raise UnmappedAttachment('A página ativa não tem um vínculo único no mapa. Reabra pelo modelo no Imposition.')
++    index = identifiers.index(selected_page)
++    return owners[index], index
++
++
++def confirm_corel_destination(service, order, active, *, client_scope=True):
++    from .corel_service import linked_art_changed, model_data
++
++    path = saved_destination(service.catalog.base, active.get('file'), '.cdr')
++    manifest = path.with_name('documento.json')
++    try:
++        if manifest.is_symlink():
++            raise ValueError()
++        record = json.loads(manifest.read_text(encoding='utf-8'))
++        pages = record['pages']
++        models = _confirmed_map(record['models'], pages)
++        model, index = mapped_model(pages, [m.id for m in models for _ in range(m.paginas)], active.get('page_id'))
++    except (OSError, ValueError, TypeError, KeyError) as error:
++        raise UnmappedAttachment('O CDR ativo não tem um mapa confirmado. Reabra pelo modelo no Imposition.') from error
++    if (any(m.pedido != str(order) for m in models) or active.get('index') != index + 1
++            or active.get('count') != len(pages) or document_path(path.parent, record, order).resolve() != path):
++        raise UnmappedAttachment('O CDR ou a página ativa diverge do mapa deste pedido. Reabra pelo modelo no Imposition.')
++    group = attachment_group(service, order, model, client_scope=client_scope)
++    if group is None:
++        return
++    service.storage.select(group)
++    if (service.catalog.root.resolve() != path.parent.parent or linked_art_changed(record, group)
++            or record.get('references_pending')
++            or record['models'] != model_data(map(contract, group))):
++        raise AuthError('Os modelos ou a arte vinculada mudaram. Reabra pelo modelo antes de inserir o anexo.')
++    service.adapter.call('check_page_map', path, pages)
++
++
+ def execute(service, data):
+-    order=data.get('order')
+-    raw=download(service.source,order,data.get('attachment_url'))
+-    target=service.adapter.call('attachment_target',data.get('attachment_target'))
+-    signature=sha256(raw).hexdigest()
++    order = data.get('order')
++    if type(order) is not int or order <= 0:
++        raise AuthError('Pedido invalido.')
++    target = service.adapter.call('attachment_target', data.get('attachment_target'))
++    active = target.pop('_active')
++    validate_attachment(service, data, confirm_corel_destination, active)
++    raw = download(service.source, order, data.get('attachment_url'))
++    signature = sha256(raw).hexdigest()
+     with pdf_document(raw) as pdf:
+         if not 1<=len(pdf)<=1000:raise AuthError('Anexo sem paginas ou excedendo 1000 paginas.')
+         page=data.get('attachment_page',1)
+@@ -96,5 +191,10 @@
+         return {**target,**choice,'library_fonts':library_candidates(service.source,choice['missing_fonts'])}
+     if data.get('pdf_font_mode')=='curves':content=as_curves(content)
+     with tempfile.TemporaryDirectory(prefix='imposition-anexo-') as folder:
+-        path=Path(folder)/'anexo.pdf';path.write_bytes(content)
+-        return service.adapter.call('attachment_import',path,target['attachment_target'])
++        path = Path(folder) / 'anexo.pdf'
++        path.write_bytes(content)
++        current = service.adapter.call('attachment_target', target['attachment_target'])
++        if current.get('_active') != active:
++            raise AuthError('O CDR ou a página ativa mudou. Selecione o destino e clique novamente.')
++        validate_attachment(service, data, confirm_corel_destination, active)
++        return service.adapter.call('attachment_import', path, target['attachment_target'])
+diff --git a/ponte_imposition/corel_native_adapter.py b/ponte_imposition/corel_native_adapter.py
+--- a/ponte_imposition/corel_native_adapter.py
++++ b/ponte_imposition/corel_native_adapter.py
+@@ -7,7 +7,8 @@
+
+ def extend_native(adapter, output, seed, pages, inputs):
+     """Amplia a cópia do CDR, conservando as páginas existentes e as camadas mestre."""
+-    from .corel_adapter import REFERENCE, COLOR_REFERENCE, SLOT, TEMPLATE, safe_page_name, activate_art_layer
++    from .corel_adapter import (REFERENCE, COLOR_REFERENCE, SLOT, TEMPLATE,
++                               safe_page_name, activate_art_layer, has_page_marker)
+     with Path(seed).open('rb') as source, output.open('xb') as target:
+         shutil.copyfileobj(source, target)
+     doc = adapter._document(output)
+@@ -24,7 +25,9 @@
+         markers = []
+         for page, expected in zip(originals, source_pages):
+             found = [layer for layer in page.Layers if layer.Name == SLOT+str(expected['id'])]
+-            if len(found) != 1 or abs(page.SizeWidth-expected['largura_pt']) > .15 or abs(page.SizeHeight-expected['altura_pt']) > .15:
++            if (not has_page_marker(page, expected['id'])
++                    or abs(page.SizeWidth - expected['largura_pt']) > .15
++                    or abs(page.SizeHeight - expected['altura_pt']) > .15):
+                 raise AuthError('Página de origem difere do mapa confirmado do CorelDRAW.')
+             markers.append(found[0])
+         for index, (part, expected) in enumerate(zip(inputs, pages)):
+@@ -81,7 +84,7 @@
+
+ def compose_native(adapter, output, pages, inputs, seed=None):
+     from .corel_adapter import (REFERENCE,COLOR_REFERENCE,SLOT,TEMPLATE,
+-                               safe_page_name,clipboard_call,activate_art_layer)
++                               safe_page_name, clipboard_call, activate_art_layer, has_page_marker)
+     from .corel_pdf_fonts import require_local_fonts
+     import pythoncom
+     output=Path(output)
+@@ -113,7 +116,7 @@
+             original=source.Pages.Item(index+1)
+             if part['kind']=='native':
+                 expected=part['pages']
+-                if source.Pages.Count!=len(expected) or not any(layer.Name==SLOT+str(expected[index]['id']) for layer in original.Layers):
++                if source.Pages.Count!=len(expected) or not has_page_marker(original, expected[index]['id']):
+                     raise AuthError('Pagina nativa nao corresponde ao mapa confirmado.')
+                 if any(abs(actual-expected[index][k])>.15 for actual,k in
+                        ((original.SizeWidth,'largura_pt'),(original.SizeHeight,'altura_pt'))):
+diff --git a/ponte_imposition/corel_native_copy.py b/ponte_imposition/corel_native_copy.py
+--- a/ponte_imposition/corel_native_copy.py
++++ b/ponte_imposition/corel_native_copy.py
+@@ -10,6 +10,7 @@
+
+ import fitz
+ from laboratorio.tracedraw.contratos import Modelo, Modo
++from laboratorio.tracedraw.documentos_arte import modelo_independente
+ from laboratorio.tracedraw.importacao_pedido import contract
+ from laboratorio.tracedraw.oauth_local import AuthError
+ from .corel_geometry import is_editing_size, page_placement
+@@ -28,6 +29,39 @@
+     if model.modo==Modo.DUPLEX:return ['front' if i%2==0 else 'back' for i in range(model.paginas)]
+     if model.modo==Modo.VERSO_FIXO:return ['front']*(model.paginas-1)+['back']
+     return ['front']*model.paginas
++
++
++
++def inherited_model(group, sources):
++    if len(group) != 1:
++        return None
++    row = group[0]
++    if not modelo_independente(row) or row['frente'] or row['verso']:
++        return None
++    origins = {source['model'] for source in sources if isinstance(source, dict)
++               and str(source.get('order')) == row['pedido'] and type(source.get('model')) is int
++               and str(source['model']) != row['id']}
++    return next(iter(origins)) if len(origins) == 1 else None
++
++
++def validate_provisional_art(model, pdfs, editor):
++    # Alguns modos guardam frente e verso no mesmo PDF intercalado.
++    page_faces = (['front' if index % 2 == 0 else 'back' for index in range(model.paginas)]
++                  if model.modo == Modo.ALTERNADO else faces(model))
++    missing = set(page_faces)
++    for name, indices in model.paginas_por_face().items():
++        with fitz.open(stream=pdfs[name], filetype='pdf') as document:
++            for page, index in zip(document, indices, strict=True):
++                if any(kind != 'ignore-text' and page.rect.intersects(fitz.Rect(bounds))
++                       for kind, bounds in page.get_bboxlog()):
++                    missing.discard(page_faces[index])
++    if missing:
++        labels = ' e '.join(label for face, label in (('front', 'frente'), ('back', 'verso'))
++                           if face in missing)
++        orientation = (' Se a face usa somente cor ou numeração do gabarito, confira a prévia e '
++                       'use Marcar Pronto na Lista de Arte.' if not model.multipaginas else '')
++        raise AuthError(f'O modelo {model.id} foi acrescentado sem arte de origem. '
++                        f'Insira a arte de {labels} no {editor} antes de Atualizar.{orientation}')
+
+
+ def _confirmed_map(raw_models, pages):
+diff --git a/ponte_imposition/corel_service.py b/ponte_imposition/corel_service.py
+--- a/ponte_imposition/corel_service.py
++++ b/ponte_imposition/corel_service.py
+@@ -16,17 +16,19 @@
+ import fitz
+
+ from laboratorio.tracedraw.contratos import Documento, Pagina, Modelo, Modo
++from laboratorio.tracedraw.documentos_arte import fontes_confirmadas, modelo_independente, nome_documento
+ from laboratorio.tracedraw.conversao import PERFIL_ICC, separar_pdf
+ from laboratorio.tracedraw.importacao_pedido import assemble, contract, select_group
+ from laboratorio.tracedraw.oauth_local import AuthError
+ from laboratorio.tracedraw.pdf_imagens import preparar_imagens
+ from laboratorio.tracedraw.pedidos_leitura import PedidosLeitura
+-from laboratorio.tracedraw.producao_local import ProductionLocal
++from laboratorio.tracedraw.producao_local import ProductionLocal, protected_model_ids
++from laboratorio.tracedraw import retomar_documento
+ from tracedraw_publicacao import SupabasePublication
+ from .corel_adapter import CorelAdapter
+ from .corel_color import load_colors, load_editing_geometries, render_color
+ from .corel_geometry import (
+-    PT, on_page, expand_pdf, crop_pdf, pdf_has_art, export_pages, TOLERANCE_PT,
++    PT, on_page, expand_pdf, crop_pdf, export_pages, TOLERANCE_PT,
+     is_editing_size, page_placement,
+ )
+ from .corel_notes import load_notes, layout_notes
+@@ -35,7 +37,9 @@
+ from .corel_fonts import manifest as font_manifest, prepare as prepare_fonts
+ from .corel_pdf_fonts import selection as pdf_font_selection, as_curves, library_candidates
+ from .remote_drive import RemoteDrive
+-from .corel_native_copy import document_path, inspect_copy, compose_copy, resize_copy, reconciliation_blanks
++from .corel_native_copy import (
++    document_path, inspect_copy, compose_copy, resize_copy, reconciliation_blanks, validate_provisional_art, inherited_model,
++)
+ from .deferred_archive import DeferredArchive
+
+
+@@ -99,6 +103,48 @@
+     return saved == current or appendable_map(saved, current)
+
+
++
++def linked_art_changed(record, group):
++    sources = record.get('sources', {})
++    return any(
++        (row['id'] in sources or record.get('native_copies'))
++        and sources.get(row['id']) != {'front': row['frente'], 'back': row['verso']}
++        for row in group
++    )
++
++
++def save_document_map(path, record):
++    pending = path.with_suffix(f'.{uuid4().hex}.tmp')
++    pending.write_text(json.dumps(record), encoding='utf-8')
++    pending.replace(path)
++
++
++def confirmed_art_sources(record):
++    provisional = set(record.get('blank_models', ()))
++    return {model: sources for model, sources in record.get('sources', {}).items() if model not in provisional}
++
++
++
++def inheritance_notice(group, record):
++    copies = (record.get('native_copies') or {}).get(group[0]['id']) or {}
++    origin = inherited_model(group, [info.get('source') for info in copies.values() if isinstance(info, dict)])
++    if origin is not None:
++        return f' Páginas copiadas do modelo {origin}. Confira a arte do modelo novo antes de Atualizar.'
++    return ''
++
++
++def replace_document_art(adapter, path, changes, pages):
++    with tempfile.TemporaryDirectory(prefix='imposition-pdf-troca-') as temp:
++        targets = []
++        for index, content in changes:
++            pdf = None
++            if content is not None:
++                pdf = Path(temp) / f'{index}.pdf'
++                pdf.write_bytes(content)
++            targets.append((index, pdf))
++        adapter.call('replace_art', path, targets, pages)
++
++
+ def select_current_pdf(current):
+     return {'requires_selection': True, 'disk_available': False, 'drive_available': False,
+             'pdf_available': True, 'selection_title': 'Os modelos do pedido mudaram',
+@@ -179,7 +225,7 @@
+         row = db.execute('SELECT data FROM state WHERE id=1').fetchone()
+         return json.loads(row[0]) if row else {'revision':0, 'pages':self.record['pages']}
+
+-    def update(self, revision):
++    def update(self, revision, *, plan=None):
+         with self.connect() as db:
+             current = self.load(db)
+         if current['revision'] != revision:
+@@ -196,12 +242,15 @@
+         for model,faces in document.saidas(include_approved=True).items():
+             for face,indices in faces.items():
+                 parts[model][face]=crop_pdf(parts[model][face],[self.record['pages'][i].get('print_box') for i in indices])
+-        for model in self.record.get('blank_models',()):
+-            sources=self.record.get('sources',{}).get(model,{})
+-            if model not in parts or sources.get('front') or sources.get('back'):
+-                continue
+-            if not any(pdf_has_art(content) for content in parts[model].values()):
+-                raise AuthError(f'O modelo {model} foi acrescentado sem arte de origem. Insira a arte no CorelDRAW antes de Atualizar.')
++        provisional = set(self.record.get('blank_models', ()))
++        for model in self.modelos:
++            if model.id in provisional:
++                validate_provisional_art(model, parts[model.id], 'CorelDRAW')
++            if plan:
++                plan.conferir(model.id, {'front' if face=='arte' else 'back':content
++                                         for face,content in parts[model.id].items()})
++        if plan and not plan.changed:
++            return
+         operation = 'corel-' + self.root.name + '-r' + str(number) + '-' + uuid4().hex
+         native_file = folder/'documento.cdr'
+         native_file.write_bytes(native)
+@@ -221,7 +270,9 @@
+                 uploads.append((alias, 'art_front' if face=='arte' else 'art_back', target, sha256(content).hexdigest()))
+         self.record['export_hashes']={model:{'front' if face=='arte' else 'back':sha256(content).hexdigest()
+                                            for face,content in faces.items()} for model,faces in parts.items()}
+-        (self.root/'documento.json').write_text(json.dumps(self.record),encoding='utf-8')
++        if plan:
++            self.record['export_hashes'].update(plan.published_hashes)
++        save_document_map(self.root / 'documento.json', self.record)
+         self.storage.upload_many(uploads)
+         state = {'revision':number, 'sha256':sha256(native).hexdigest(), 'native_operation':operation,
+                  'export_pages':export_pages(self.record['pages']),
+@@ -232,8 +283,17 @@
+
+ class CorelCatalog:
+     def __init__(self, root, storage, adapter):
+-        self.root = Path(root); self.root.mkdir(parents=True, exist_ok=True)
++        self.base = Path(root); self.base.mkdir(parents=True, exist_ok=True)
+         self.storage, self.adapter = storage, adapter
++
++    @property
++    def root(self):
++        group = self.storage.group
++        if isinstance(group, (list, tuple)) and group and modelo_independente(group[0]):
++            row = group[0]
++            identity = [row['empresa'], row['pedido'], nome_documento(row)]
++            return self.base/'avulsos'/sha256(json.dumps(identity).encode()).hexdigest()
++        return self.base
+
+     def lookup(self, model):
+         group = self.storage.group
+@@ -315,10 +375,10 @@
+         if sha256(content).hexdigest()!=pending['sha256']:
+             raise AuthError('Copia da limpeza divergente; backup preservado.')
+         row=group[0]
+-        document='modelo-'+row['id'] if row['multipaginas'] else 'produto-'+row['produto']
++        document=nome_documento(row)
+         receipt = self.storage.archive.save(int(row['pedido']),document,None,'native',content)
+         record.pop('clear_upload')
+-        (root/'documento.json').write_text(json.dumps(record),encoding='utf-8')
++        save_document_map(root / 'documento.json', record)
+         return receipt
+
+     def clear_document(self, group, data, current, *, defer_upload=False):
+@@ -331,7 +391,7 @@
+         if row['verso' if face=='back' else 'frente']:
+             raise AuthError('A exclusao da arte ainda nao foi confirmada no Imposition.')
+         key=found[0] if found else sha256(json.dumps(model_data(models),sort_keys=True).encode()).hexdigest()[:24]
+-        root=self.catalog.root/key;root.mkdir(exist_ok=True)
++        root=self.catalog.root/key;root.mkdir(parents=True,exist_ok=True)
+         path=document_path(root,found[1] if found else None,models[0].pedido)
+         recovered_record=False
+         if not path.exists():
+@@ -358,7 +418,7 @@
+         if len(record['pages'])!=sum(m.paginas for m in saved_models):
+             raise AuthError('Mapa salvo incompleto; CDR preservado.')
+         if recovered_record:
+-            (root/'documento.json').write_text(json.dumps(record),encoding='utf-8')
++            save_document_map(root / 'documento.json', record)
+         if not defer_upload:
+             self.flush_clear(group,(key,record))
+         if not any(m.id==str(data['model']) for m in saved_models):
+@@ -373,7 +433,7 @@
+         (root/copy_name).write_bytes(content)
+         record.setdefault('sources',{}).setdefault(str(data['model']),{})[face]=None
+         record['clear_upload']={'file':copy_name,'sha256':sha256(content).hexdigest()}
+-        (root/'documento.json').write_text(json.dumps(record),encoding='utf-8')
++        save_document_map(root / 'documento.json', record)
+         if defer_upload:
+             return {'state':current,'cleanup_pending':True,'message':'Limpeza do CDR preservada no disco para a nova revisao.'}
+         try:receipt=self.flush_clear(group,(key,record))
+@@ -386,15 +446,27 @@
+
+     def reconcile(self, value):
+         snapshot = self.source.snapshot(value['order'])
+-        group = select_group(snapshot,str(value['model']))
++        group = self.document_group(snapshot, value['model']) if self.active_document else select_group(snapshot,str(value['model']))
+         found = self.catalog.lookup(contract(group[0]))
+         if found and found[1]['models'] == model_data(map(contract, group)):
+             key,record=found
+-            record['sources']={r['id']:{'front':r['frente'],'back':r['verso']} for r in group}
++            if self.active_document and value.get('confirmed_receipts'):
++                by_id={str(r['modelo']):r['arquivos'] for r in value['confirmed_receipts']}
++                for row in group:
++                    if row['id'] in by_id:
++                        links=by_id[row['id']]
++                        if row['frente']!=links['arte_url'] or row['verso']!=links.get('verso_arte_url'):
++                            raise AuthError('Existe uma revisão posterior ao lote. Reabra o documento para conferir a origem.')
++                        record.setdefault('sources',{})[row['id']]={'front':row['frente'],'back':row['verso']}
++            else:
++                record['sources']={r['id']:{'front':r['frente'],'back':r['verso']} for r in group}
++            if value.get('receipt') and record.get('blank_models'):
++                confirmed = {str(i) for i in value.get('confirmed_models', [value['model']])}
++                record['blank_models'] = sorted(set(record['blank_models']) - confirmed)
+             cleanup = value.get('covered_clear')
+             if value.get('receipt') and cleanup and record.get('clear_upload') == cleanup:
+                 record.pop('clear_upload')
+-            (self.catalog.root/key/'documento.json').write_text(json.dumps(record),encoding='utf-8')
++            save_document_map(self.catalog.root / key / 'documento.json', record)
+
+     def pending_clears(self, group, current, *, defer_upload=False):
+         folder=self.root/'limpezas'
+@@ -419,7 +491,7 @@
+                     self.clear_document(group,request,current)
+                 path.unlink() # Somente comando consumido; CDRs/backups permanecem.
+
+-    def execute(self, action, data, token):
++    def execute_model(self, action, data, token):
+         if not isinstance(token,str) or not 32<len(token)<16384:
+             raise AuthError('Sessao do operador ausente.')
+         if action=='attachment':
+@@ -435,11 +507,19 @@
+             self.source.token = token
+             try:
+                 snapshot = self.source.snapshot(order)
+-                group = select_group(snapshot,str(model))
++                group = self.document_group(snapshot,model) if self.active_document else select_group(snapshot,str(model))
+                 self.storage.select(group)
+                 current = self.state(order,model)
++                recovered=retomar_documento.recover(self,action,data,snapshot,group)
++                if recovered is not None:
++                    return recovered
++                if self.active_document and action=='prepare' and data.get('confirm_pending_only'):
++                    raise AuthError('Esta estação não tem uma atualização pendente de confirmação para este documento.')
++                self.checked_opening(order,model,action,snapshot,group,current)
+                 if action=='status':return current
+                 if action=='open':
++                    if data.get('origin') == 'recovery':
++                        return self.open_document(snapshot, group, data, current)
+                     models=tuple(map(contract, group))
+                     current_map=model_data(models)
+                     found=next((entry for item in models if (entry := self.catalog.lookup(item))), None)
+@@ -453,8 +533,10 @@
+                         if (found and found[1]['models']==current_map
+                                 and document_path(self.catalog.root/found[0], found[1], models[0].pedido).is_file()):
+                             self.pending_clears(group,current,defer_upload=True)
+-                    return result
++                    return fontes_confirmadas(group, result) if self.active_document else result
+                 if action=='prepare':
++                    if str(model) in protected_model_ids(snapshot,scoped=bool(self.active_document)):
++                        raise AuthError(f'Modelo {model} aprovado ou impresso. Atualização bloqueada.')
+                     self.refresh_print_boxes(group, snapshot)
+                     self.pending_clears(group,current,defer_upload=True)
+                     return self.prepare(order,model,snapshot,group)
+@@ -468,7 +550,9 @@
+                     command.write_text(json.dumps({'order':order,'model':model,'face':data['face']}),encoding='utf-8')
+                     for path in self.pending.glob('*.json'):
+                         value=json.loads(path.read_text(encoding='utf-8'))
+-                        if value.get('order')==order and str(value.get('model')) in {str(r['id']) for r in group} and not value.get('receipt'):
++                        if (value.get('order')==order and str(value.get('model')) in {str(r['id']) for r in group}
++                                and value.get('documento') == (self.active_document.nome if self.active_document else None)
++                                and not value.get('receipt')):
+                             value['invalidated_by_clear']=True;self.put(value)
+                     result=self.clear_document(group,data,current)
+                     command.unlink()
+@@ -491,10 +575,8 @@
+         key,record=found
+         if record.get('references_pending'):
+             raise AuthError('Salve e feche o CDR e reabra pelo botão CorelDRAW para concluir a preparação das páginas.')
+-        if record.get('native_copies') and any(
+-                record.get('sources',{}).get(row['id'],{}) != {'front':row['frente'],'back':row['verso']}
+-                for row in group):
+-            raise AuthError('A arte do pedido mudou depois da copia nativa. Reabra o CorelDRAW pelo modelo antes de Atualizar.')
++        if linked_art_changed(record, group):
++            raise AuthError('A arte vinculada mudou. Reabra pelo botão CorelDRAW antes de Atualizar.')
+         colors=load_colors(self.source, group)
+         geometries=load_editing_geometries(self.source, group, snapshot, colors)
+         if any(editing_pages(record, geometries)):
+@@ -508,7 +590,7 @@
+                 page=record['pages'][index]
+                 page['print_box']=on_page(g,page['largura_pt'],page['altura_pt'])
+                 index+=1
+-        (self.catalog.root/key/'documento.json').write_text(json.dumps(record),encoding='utf-8')
++        save_document_map(self.catalog.root / key / 'documento.json', record)
+
+     def open_document(self, snapshot, group, data, current):
+         models = tuple(contract(row) for row in group)
+@@ -518,9 +600,19 @@
+         found = next((entry for model in models if (entry := self.catalog.lookup(model))), None)
+         identity = json.dumps(current_map,sort_keys=True)
+         key = found[0] if found else sha256(identity.encode()).hexdigest()[:24]
+-        root = self.catalog.root/key; root.mkdir(exist_ok=True)
++        root = self.catalog.root/key; root.mkdir(parents=True,exist_ok=True)
+         path = document_path(root,found[1] if found else None,models[0].pedido)
+         origin = data.get('origin')
++        recovery = origin == 'recovery'
++        previous_draft = None
++        if recovery:
++            from laboratorio.tracedraw.atualizacao_por_modelo import require_recovery_sources
++            require_recovery_sources(snapshot, group, data['model'])
++            if path.is_file():
++                if self.adapter.call('is_open', path):
++                    raise AuthError('Salve com Ctrl+S e feche o CDR no CorelDRAW antes de criar a cópia de trabalho.')
++                previous_draft = path
++            origin = 'pdf'
+         if origin not in (None,'disk','drive','pdf'):
+             raise AuthError('Origem invalida.')
+         record=found[1] if found else None
+@@ -562,6 +654,8 @@
+         if origin is None and not removed_links and (not found or found[1]['models']==current_map) and self.adapter.call('is_open',path):
+             if record is None:
+                 raise AuthError('O CDR aberto não tem mapa confirmado. Salve, feche e confira a origem antes de abrir pelo modelo.')
++            if linked_art_changed(record, group):
++                raise AuthError('A arte vinculada mudou. Salve e feche este CDR e reabra pelo botão CorelDRAW.')
+             if any(editing_pages(record, geometries)):
+                 raise AuthError('Salve e feche este CDR. Abra novamente pelo modelo para ajustar o tamanho em uma cópia.')
+             if found and found[1].get('references_pending'):
+@@ -574,21 +668,25 @@
+                     raise AuthError('A numeração precisa ser carregada nesta cópia. Salve e feche o CDR e clique em CorelDRAW novamente.')
+             self.adapter.call('check_page_map', path, record['pages'])
+             return {**self.adapter.call('open',path),'state':current,'editor':'coreldraw',
+-                    'document_models':[int(r['id']) for r in group],
+-                    'message':'Documento ja aberto no CorelDRAW; edicoes em andamento preservadas.'}
++                    'document_models':[int(r['id']) for r in group], 'document_sources': confirmed_art_sources(record),
++                    'message':'Documento ja aberto no CorelDRAW; edicoes em andamento preservadas.' + inheritance_notice(group, record)}
+         if local_cleanup:
+             origin='disk'
+         remote=None
+         if origin in (None,'drive'):
+             try:remote=self.storage.archive.latest_info()
+-            except Exception:
+-                if origin is not None or not path.exists() or blank_models:raise
++            except Exception as error:
++                if origin is not None or not path.exists() or blank_models:
++                    raise
++                if record and linked_art_changed(record, group):
++                    raise AuthError('A arte vinculada mudou e o Drive está indisponível. '
++                                    'O CDR salvo foi preservado. Reabra quando o Drive estiver disponível.') from error
+                 if (record and not stale and not record.get('references_pending')
+                         and not any(editing_pages(record, geometries))):
+                     self.adapter.call('check_page_map', path, record['pages'])
+                     return {**self.adapter.call('open',path),'state':current,'editor':'coreldraw',
+-                            'document_models':[int(r['id']) for r in group],
+-                            'message':'Documento aberto do disco.'}
++                            'document_models':[int(r['id']) for r in group], 'document_sources': confirmed_art_sources(record),
++                            'message':'Documento aberto do disco.' + inheritance_notice(group, record)}
+                 origin='disk'
+             if origin is None:
+                 if path.exists():
+@@ -685,8 +783,10 @@
+                         with fitz.open() as single:
+                             single.insert_pdf(pdf,from_page=i,to_page=i)
+                             additions.append(single.tobytes())
+-        changes = (source_replacements(models,group,record,self.source.download_art,transform)
+-                   if content is None and record and record['models']==model_data(models) else [])
++        changes = []
++        if content is None and record and compatible_map(record['models'], current_map):
++            count = len(record['models'])
++            changes = source_replacements(models[:count], group[:count], record, self.source.download_art, transform)
+         inputs = ([content] if content is not None else [])
+         inputs += [raw for _,raw in changes if raw is not None]
+         inputs += additions
+@@ -696,7 +796,7 @@
+         choice = pdf_font_selection(inputs, data) if inputs else None
+         if choice:
+             choice['library_fonts'] = library_candidates(self.source,choice['missing_fonts'])
+-            return {**choice, 'state':current, 'editor':'coreldraw', 'origin':origin}
++            return {**choice, 'state':current, 'editor':'coreldraw', 'origin':'recovery' if recovery else origin}
+         if data.get('pdf_font_mode')=='curves':
+             if content is not None:content=as_curves(content)
+             changes=[(i,as_curves(raw) if raw is not None else None) for i,raw in changes]
+@@ -716,7 +816,15 @@
+                         'state':current}
+             recovered = None
+             replacing = False
+-        if replacing and path.exists():
++        if recovery:
++            generation = uuid4().hex
++            manifest = root / 'documento.json'
++            if previous_draft is not None and self.adapter.call('is_open', previous_draft):
++                raise AuthError('Salve com Ctrl+S e feche o CDR no CorelDRAW antes de criar a cópia de trabalho.')
++            if manifest.is_file():
++                shutil.copy2(manifest, root / f'antes-recuperacao-{generation}.json')
++            path = root / f'recuperacao-{generation}.cdr'
++        elif replacing and path.exists():
+             if self.adapter.call('is_open',path):
+                 raise AuthError('Salve e feche apenas este documento no CorelDRAW para trocar a fonte.')
+             backup = root/('anterior-'+uuid4().hex)
+@@ -731,22 +839,31 @@
+                 with fitz.open(stream=content,filetype='pdf') as pdf:
+                     pages = [{'id':i+1,'name':labels[i],'largura_pt':p.rect.width,'altura_pt':p.rect.height} for i,p in enumerate(pdf)]
+                 record = {'models':model_data(models),'pages':pages}
+-                if data.get('origin') == 'pdf':
+-                    no_art = [row['id'] for row in group if not (row['frente'] or row['verso'])]
+-                    if no_art:
+-                        record['blank_models'] = no_art
++                no_art = [row['id'] for row in group if not (row['frente'] or row['verso'])]
++                if no_art and (data.get('origin') == 'pdf' or group[0].get('_documento')):
++                    record['blank_models'] = no_art
++                if recovery:
++                    record.update(file=path.name, references_pending=True)
++                    if previous_draft is not None:
++                        record['recovery_draft'] = previous_draft.name
+                 with tempfile.TemporaryDirectory(prefix='imposition-corel-') as temp:
+                     source = Path(temp)/'arte.pdf';source.write_bytes(content)
+                     target = Path(temp)/'novo.cdr'
+                     self.adapter.call('create',source,target,pages)
+                     shutil.copy2(target,path)
++                if recovery:
++                    self.adapter.call('check_page_map', path, pages)
+             if not recovered:
+                 record['sources'] = {r['id']:{'front':r['frente'],'back':r['verso']} for r in group}
+             # Persistir o mapa junto ao CDR antes de preparar referencias permite retry.
+-            (root/'documento.json').write_text(json.dumps(record),encoding='utf-8')
++            save_document_map(root / 'documento.json', record)
+         if additions:
+-            # Alterar somente uma copia; mapa antigo continua valido se o Corel falhar.
+-            expanded=deepcopy(record)
++            # A ativação troca apenas o manifesto. O par CDR/mapa anterior continua recuperável.
++            expanded = deepcopy(record)
++            manifest = root / 'documento.json'
++            original_map = manifest.read_bytes()
++            original_hash = sha256(path.read_bytes()).hexdigest()
++            generation = uuid4().hex
+             with tempfile.TemporaryDirectory(prefix='imposition-corel-modelos-') as temp:
+                 pdfs=[]
+                 next_id=max(p['id'] for p in record['pages'])+1
+@@ -756,15 +873,25 @@
+                         rect=pdf[0].rect
+                     expanded['pages'].append({'id':next_id+i,'name':labels[len(record['pages'])+i],
+                                              'largura_pt':rect.width,'altura_pt':rect.height})
+-                target=root/('ampliado-'+uuid4().hex+'.cdr')
+-                self.adapter.call('append_models',path,target,pdfs,record['pages'],expanded['pages'])
+-            shutil.copy2(path,root/('antes-novos-modelos-'+uuid4().hex+'.cdr'))
+-            target.replace(path)
+-            for row in group[len(record['models']):]:
+-                expanded.setdefault('sources',{})[row['id']]={'front':row['frente'],'back':row['verso']}
+-            expanded['models']=model_data(models)
+-            record=expanded
+-            (root/'documento.json').write_text(json.dumps(record),encoding='utf-8')
++                target = root / f'ampliado-{generation}.cdr'
++                self.adapter.call('append_models', path, target, pdfs, record['pages'], expanded['pages'])
++            if changes:
++                replace_document_art(self.adapter, target, changes, expanded['pages'])
++            self.adapter.call('check_page_map', target, expanded['pages'])
++            if (manifest.read_bytes() != original_map or sha256(path.read_bytes()).hexdigest() != original_hash
++                    or self.adapter.call('is_open', path)):
++                raise AuthError('O CDR ou o mapa foi alterado durante a ampliação. Salve, feche e reabra pelo pedido.')
++            expanded.update(
++                file=target.name, models=current_map, references_pending=True,
++                sources={row['id']: {'front': row['frente'], 'back': row['verso']} for row in group},
++            )
++            expanded.pop('clear_upload', None)
++            new_blanks = {row['id'] for row in group[len(record['models']):] if not (row['frente'] or row['verso'])}
++            if new_blanks:
++                expanded['blank_models'] = sorted(new_blanks.union(expanded.get('blank_models', ())))
++            (root / f'antes-novos-modelos-{generation}.json').write_bytes(original_map)
++            save_document_map(manifest, expanded)
++            path, record, changes = target, expanded, []
+         if record['models'] != model_data(models):
+             if template:
+                 raise AuthError('Para adicionar gabarito ao mapa atual, escolha PDF atual. Documento salvo preservado.')
+@@ -775,17 +902,10 @@
+             raise AuthError('O tamanho do CDR não corresponde ao formato vinculado. Confira o arquivo de origem.')
+         self.adapter.call('check_page_map', path, record['pages'])
+         if changes:
+-            with tempfile.TemporaryDirectory(prefix='imposition-pdf-troca-') as temp:
+-                targets=[]
+-                for index,content in changes:
+-                    pdf=None
+-                    if content is not None:
+-                        pdf=Path(temp)/(str(index)+'.pdf');pdf.write_bytes(content)
+-                    targets.append((index,pdf))
+-                self.adapter.call('replace_art',path,targets,record['pages'])
++            replace_document_art(self.adapter, path, changes, record['pages'])
+             # Persistir somente apos a substituicao completa; referencias podem ser retomadas.
+             record['sources']={r['id']:{'front':r['frente'],'back':r['verso']} for r in group}
+-            (root/'documento.json').write_text(json.dumps(record),encoding='utf-8')
++            save_document_map(root / 'documento.json', record)
+         from laboratorio.tracedraw.camada_numeracao import render_reference_pdf
+         samples = self.source.sample_material(snapshot,group)
+         font_catalog = self.source.reference_fonts(samples)
+@@ -842,7 +962,7 @@
+             copy_name='pdf-atual-'+uuid4().hex+'.cdr'
+             (root/copy_name).write_bytes(content)
+             record['clear_upload']={'file':copy_name,'sha256':sha256(content).hexdigest()}
+-        (root/'documento.json').write_text(json.dumps(record),encoding='utf-8')
++        save_document_map(root / 'documento.json', record)
+         if changes and not local_cleanup:
+             try:self.flush_clear(group,(key,record))
+             except Exception:sync_message=' PDF substituido no disco; envio do CDR ao Drive pendente.'
+@@ -851,6 +971,12 @@
+         if data.get('origin') == 'pdf' and record.get('blank_models'):
+             ids = ', '.join(record['blank_models'])
+             opened['message'] += f' Insira a arte nas páginas dos modelos sem PDF ({ids}) antes de Atualizar.'
+-        opened['message']+=sync_message
++        opened['message'] += sync_message + inheritance_notice(group, record)
++        if recovery:
++            opened['message'] += ' Cópia de trabalho criada pelos PDFs vigentes. Confira as páginas antes de Atualizar.'
++        if record.get('recovery_draft'):
++            saved_draft = document_path(root, {'file': record['recovery_draft']}, models[0].pedido)
++            if saved_draft.is_file() and not saved_draft.is_symlink():
++                opened['recovery_draft'] = str(saved_draft.resolve())
+         return {**opened,'state':current,'editor':'coreldraw',
+-                'document_models':[int(r['id']) for r in group]}
++                'document_models':[int(r['id']) for r in group], 'document_sources': confirmed_art_sources(record)}
+diff --git a/ponte_imposition/editors.py b/ponte_imposition/editors.py
+--- a/ponte_imposition/editors.py
++++ b/ponte_imposition/editors.py
+@@ -1,6 +1,7 @@
+ """Escolha persistida por modelo; uma publicacao nunca usa a janela ativa por acaso."""
+ import json
+ from pathlib import Path
++from laboratorio.tracedraw.atualizacao_por_modelo import ProtectedArtMismatch
+ from laboratorio.tracedraw.oauth_local import AuthError
+
+
+@@ -13,16 +14,30 @@
+     def execute(self, action, data, token):
+         order, model = data.get('order'),data.get('model')
+         key = f'{order}:{model}'
+-        editor = data.get('editor') or self.selected.get(key,'tracedraw')
++        selected = self.selected.get(key)
++        previous_editor = selected.get('editor') if isinstance(selected, dict) else selected
++        scoped = data.get('document_scope_v2') is True
++        editor = data.get('editor') or previous_editor or 'tracedraw'
++        if scoped and action == 'prepare':
++            if not isinstance(selected, dict) or not selected.get('documento'):
++                raise AuthError('Abra o modelo no CorelDRAW ou TraceDraw antes de Atualizar.')
++            if data.get('documento') and data['documento'] != selected['documento']:
++                raise AuthError('O documento aberto mudou. Reabra o modelo antes de Atualizar.')
++            data = {**data, 'documento': selected['documento'], '_modelos_abertos': selected['modelos']}
++            editor = previous_editor
+         if action=='prepare' and data.get('use_open_editor'):
+             # A versao 1.10.15 guardava a copia em disco sem gravar a escolha.
+-            editor=self.selected.get(key, 'coreldraw' if 'coreldraw' in self.services else 'tracedraw-cdr')
++            editor=previous_editor or ('coreldraw' if 'coreldraw' in self.services else 'tracedraw-cdr')
+         if editor=='tracedraw-cdr':
+             editor='tracedraw'
+             data={**data,'cdr_copy':True}
+         if editor not in ('tracedraw','coreldraw') or editor not in self.services:
+             raise AuthError('Editor nao instalado nesta estacao.')
+-        result = self.services[editor].execute(action,data,token)
++        try:
++            result = self.services[editor].execute(action, data, token)
++        except ProtectedArtMismatch as error:
++            error.editor = editor
++            raise
+         if action in ('open','open_cdr') and not (result.get('requires_selection') or result.get('publication_blocked')):
+             members=result.get('document_models')
+             if not members:
+@@ -30,7 +45,12 @@
+                 # pelo catalogo ja autenticado, sem outra consulta remota.
+                 group=getattr(self.services[editor].storage,'group',None) or []
+                 members=[int(r['id']) for r in group] or [model]
+-            for member in members:self.selected[f'{order}:{member}']='tracedraw-cdr' if action=='open_cdr' else editor
++            mode = 'tracedraw-cdr' if editor=='tracedraw' and (action=='open_cdr' or scoped) else editor
++            choice = {'editor':mode,'documento':result['documento'],'modelos':members} if scoped else mode
++            for member in members:self.selected[f'{order}:{member}']=choice
+             temporary=self.path.with_suffix('.tmp')
+             temporary.write_text(json.dumps(self.selected));temporary.replace(self.path)
+         return {**result,'editor':editor}
++
++    def pilot_data(self, action, data, token):
++        return next(iter(self.services.values())).pilot_data(action, data, token)
+diff --git a/ponte_imposition/remote_drive.py b/ponte_imposition/remote_drive.py
+--- a/ponte_imposition/remote_drive.py
++++ b/ponte_imposition/remote_drive.py
+@@ -13,6 +13,7 @@
+ import httpx
+
+ from tracedraw_publicacao import BASE, LIMIT, CDR_DRIVE_LIMIT, PublicacaoRecusada
++from laboratorio.tracedraw.documentos_arte import nome_documento
+
+ ENDPOINT=BASE+'/functions/v1/ponte-drive'
+ CDR_WAITING_PUBLICATION = 'cdr-begin (HTTP 409, aguardando publicação).'
+@@ -85,7 +86,7 @@
+             raise PublicacaoRecusada('Documento nao selecionado.')
+         if kind=='native':
+             row=self.group[0]
+-            expected='modelo-'+row['id'] if row['multipaginas'] else 'produto-'+row['produto']
++            expected=nome_documento(row)
+             if document!=expected:raise PublicacaoRecusada('Documento divergente.')
+         else:
+             row=next((r for r in self.group if document=='modelo-'+r['id']),None)
+@@ -94,6 +95,7 @@
+
+     def request_headers(self,identity):
+         return {**self.headers(),**{'X-'+key:str(value) for key,value in identity.items()},
++                **({'X-Document-Scope':'2'} if self.group and self.group[0].get('_documento') else {}),
+                 **({'X-Batch':self.batch} if self.batch else {})}
+
+     def remember(self,identity,receipt,*,new_revision=False,authorized_latest=False):
+@@ -236,7 +238,7 @@
+
+     def native_identity(self):
+         row=self.group[0]
+-        document='modelo-'+row['id'] if row['multipaginas'] else 'produto-'+row['produto']
++        document=nome_documento(row)
+         return self.identity(int(row['pedido']),document,'native')
+
+     def stage(self, job_id, content, *, metadata=None):
+@@ -265,7 +267,7 @@
+
+     def download_staged(self, receipt):
+         row=self.group[0]
+-        document='modelo-'+row['id'] if row['multipaginas'] else 'produto-'+row['produto']
++        document=nome_documento(row)
+         identity=self.identity(int(row['pedido']),document,'native')
+         headers={**self.request_headers(identity),'X-Job-Id':receipt['id']}
+         content=bytearray()
+@@ -280,7 +282,7 @@
+
+     def kick_backup(self):
+         row=self.group[0]
+-        document='modelo-'+row['id'] if row['multipaginas'] else 'produto-'+row['produto']
++        document=nome_documento(row)
+         identity=self.identity(int(row['pedido']),document,'native')
+         try:self.http.post(ENDPOINT+'/backup-kick',headers=self.request_headers(identity),follow_redirects=False)
+         except Exception:pass # Fila persistente e cron retomam sem a estacao.
+@@ -288,7 +290,7 @@
+     def latest_info(self):
+         if not self.group:raise PublicacaoRecusada('Documento nao selecionado.')
+         row=self.group[0]
+-        document='modelo-'+row['id'] if row['multipaginas'] else 'produto-'+row['produto']
++        document=nome_documento(row)
+         identity=self.identity(int(row['pedido']),document,'native')
+         response=self.http.post(ENDPOINT+'/latest',headers=self.request_headers(identity),follow_redirects=False)
+         if response.status_code!=200:raise PublicacaoRecusada('Consulta do nativo central indisponivel; PDF nao sera reconvertido.')
+@@ -307,8 +309,9 @@
+         row=next((r for r in self.group or [] if str(r['id'])==str(model)),None)
+         if self.editor!='coreldraw' or row is None or face not in ('front','back'):
+             raise PublicacaoRecusada('Modelo ou face da copia invalido.')
+-        document=('modelo-'+row['id'] if row['multipaginas'] else 'produto-'+row['produto'])+'-coreldraw'
++        document=nome_documento(row)+'-coreldraw'
+         return {**self.headers(),'X-Order':row['pedido'],'X-Model':str(model),
++                **({'X-Document-Scope':'2'} if row.get('_documento') else {}),
+                 'X-Document':document,'X-Kind':'native','X-Copy-Face':face}
+
+     def copy_info(self, model, face):
+diff --git a/ponte_imposition/runtime.py b/ponte_imposition/runtime.py
+--- a/ponte_imposition/runtime.py
++++ b/ponte_imposition/runtime.py
+@@ -5,7 +5,7 @@
+ import sys
+ import threading
+
+-VERSION = '1.10.39'
++VERSION = '1.10.40'
+
+
+ def resource_root():
+@@ -32,6 +32,9 @@
+         if not self.gate.acquire(blocking=False):
+             raise AuthError('Ponte ocupada. Aguarde a operacao atual.')
+         try:
++            pilot = getattr(self.service, 'pilot_data', None)
++            if callable(pilot):
++                data = pilot(action, data, token)
+             result = self.service.execute(action, data, token)
+         finally:
+             self.gate.release()
+@@ -83,7 +86,7 @@
+     @app.get('/health')
+     def health():
+         services=getattr(station.service,'services',None)
+-        return {'application': 'Ponte Imposition', 'version': VERSION, 'protocol': 1, 'direct_transport': True, 'features':['gabaritos','anexos-corel','tracedraw-cdr','atualizar-tracedraw','anexos-tracedraw'],
++        return {'application': 'Ponte Imposition', 'version': VERSION, 'protocol': 1, 'direct_transport': True, 'features':['gabaritos','anexos-corel','tracedraw-cdr','atualizar-tracedraw','anexos-tracedraw','documentos-arte-v2'],
+                 'ready': station.service is not None, 'busy': station.gate.locked(),
+                 'editors':list(services) if isinstance(services,dict) else ['tracedraw'] if station.service else [],
+                 'message': station.problem or 'Conectada. Use TraceDraw / CorelDRAW / Atualizar no Imposition.'}
+diff --git a/ponte_imposition/tracedraw_attachments.py b/ponte_imposition/tracedraw_attachments.py
+--- a/ponte_imposition/tracedraw_attachments.py
++++ b/ponte_imposition/tracedraw_attachments.py
+@@ -9,8 +9,11 @@
+ from PIL import Image
+
+ from laboratorio.tracedraw.janela_tracedraw import document_lock, focus_process, processes_for, window_call
++from laboratorio.tracedraw.documentos_arte import modelo_independente
+ from laboratorio.tracedraw.oauth_local import AuthError
+-from .corel_attachments import confirm_attachment
++from .corel_attachments import (
++    UnmappedAttachment, attachment_group, confirm_attachment, mapped_model, saved_destination, validate_attachment,
++)
+
+
+ IMAGE_EXTENSIONS = {'PNG': '.png', 'JPEG': '.jpg', 'WEBP': '.webp', 'TIFF': '.tiff'}
+@@ -30,7 +33,7 @@
+
+ def read_target(executable):
+     target = window_call(executable, 'run_script', {'source': ACTIVE_PAGE + '\nprint(JSON.stringify(current || null));'})
+-    if not target or not target.get('file') or type(target.get('pageId')) is not int:
++    if not isinstance(target, dict) or not target.get('file') or type(target.get('pageId')) is not int:
+         raise AuthError('Abra um documento salvo no TraceDraw e selecione a página que deve receber o anexo.')
+     return target
+
+@@ -91,9 +94,58 @@
+         raise AuthError('Use uma imagem válida em PNG, JPEG, WebP ou TIFF. Para outros arquivos, use Download.') from None
+
+
++
++def confirm_tracedraw_destination(service, order, target, *, client_scope=True):
++    from .tracedraw_cdr import group_source, pointer, previous_record, read_document, validate_saved_pages
++
++    base = (service.root / 'cdr-tracedraw').resolve()
++    native = saved_destination(base, target.get('file'), '.tdraw')
++    relative = native.relative_to(base)
++    if len(relative.parts) == 2:
++        candidates = [*base.glob('produto-*.json'), *base.glob('ativo-*.json')]
++    elif len(relative.parts) == 4 and relative.parts[0] == 'avulsos':
++        candidates = [native.parent.parent / 'documento.json']
++    else:
++        raise UnmappedAttachment('O TraceDraw ativo não está vinculado a um modelo do Imposition.')
++    matches = {}
++    for candidate in candidates:
++        if candidate.is_symlink() or not candidate.is_file():
++            continue
++        try:
++            record = json.loads(candidate.read_text(encoding='utf-8'))
++        except (OSError, ValueError):
++            continue
++        if (isinstance(record, dict) and record.get('key') == native.parent.name
++                and candidate.parent == native.parent.parent):
++            matches[candidate] = record
++    record = next(iter(matches.values()), None)
++    if not record or any(other != record for other in matches.values()):
++        raise UnmappedAttachment('O TraceDraw ativo não tem um mapa único confirmado. Reabra pelo modelo no Imposition.')
++    sources, pages = record.get('sources'), record.get('pages')
++    if (not isinstance(sources, list) or not sources or not isinstance(pages, list)
++            or any(not isinstance(row, list) or len(row) != 9 or row[1] != str(order)
++                   or type(row[8]) is not int or row[8] <= 0 for row in sources)
++            or sum(row[8] for row in sources) != len(pages)):
++        raise UnmappedAttachment('O mapa da página ativa não corresponde a este pedido. Reabra pelo modelo no Imposition.')
++    model, _ = mapped_model(pages, [row[3] for row in sources for _ in range(row[8])], target.get('pageId'))
++    group = attachment_group(service, order, model, client_scope=client_scope)
++    if group is None:
++        return
++    if record.get('references_pending'):
++        raise AuthError('Reabra pelo modelo para concluir a preparação antes de inserir o anexo.')
++    link, current = previous_record(pointer(service, group), group)
++    name = (f'Pedido {order} - Modelo {model}.tdraw' if modelo_independente(group[0])
++            else f'Pedido {order} - Produto {group[0]["produto"]}.tdraw')
++    if link not in matches or current != record or sources != group_source(group) or native.name != name:
++        raise AuthError('O documento ou os modelos do pedido mudaram. Reabra pelo modelo antes de inserir o anexo.')
++    validate_saved_pages(read_document(native)[0], pages)
++
++
+ def execute(service, data):
+     url = data.get('attachment_url')
+-    confirm_attachment(service.source, data.get('order'), url)
++    order = data.get('order')
++    if type(order) is not int or order <= 0:
++        raise AuthError('Pedido invalido.')
+     executable = service.catalog.executable
+     with document_lock(executable):
+         instances = processes_for(executable)
+@@ -101,6 +153,8 @@
+             raise AuthError('Mantenha uma instância do TraceDraw aberta e selecione a página de destino.')
+         focus_process(instances[0])
+         target = read_target(executable)
++        validate_attachment(service, data, confirm_tracedraw_destination, target)
++        confirm_attachment(service.source, order, url)
+         raw = service.source.download_reference(url)
+         extension, size_mm = image_details(raw)
+         if processes_for(executable) != instances:
+@@ -108,5 +162,9 @@
+         with TemporaryDirectory(prefix='imposition-anexo-') as folder:
+             path = Path(folder) / ('anexo' + extension)
+             path.write_bytes(raw)
++            current = read_target(executable)
++            if current != target:
++                raise AuthError('O documento ou a página ativa do TraceDraw mudou. Selecione o destino e clique novamente.')
++            validate_attachment(service, data, confirm_tracedraw_destination, target)
+             insert_bitmap(executable, path, target, size_mm)
+     return {'message': 'Anexo inserido na página ativa do TraceDraw. Use Ctrl+S para salvar.'}
+diff --git a/ponte_imposition/tracedraw_cdr.py b/ponte_imposition/tracedraw_cdr.py
+--- a/ponte_imposition/tracedraw_cdr.py
++++ b/ponte_imposition/tracedraw_cdr.py
+@@ -10,21 +10,32 @@
+ import re
+ from pathlib import Path
+ import tempfile
++from uuid import uuid4
+
+ import fitz
+
+ from laboratorio.tracedraw.conversao import LIMITE_BYTES
++from laboratorio.tracedraw.documentos_arte import modelo_independente
+ from laboratorio.tracedraw.importacao_pedido import assemble, contract
+ from laboratorio.tracedraw.janela_tracedraw import document_lock, is_welcome_only, open_or_focus, processes_for
+ from laboratorio.tracedraw.oauth_local import AuthError
+ from .corel_color import load_colors, load_editing_geometries
+ from .corel_geometry import PT, expand_pdf, is_editing_size, on_page, page_placement
+-from .corel_native_copy import faces, mapped_pages
++from .corel_native_copy import faces, inherited_model, mapped_pages, validate_provisional_art
+ from .remote_drive import RemoteDrive
+
+
+ class CurrentPdfRequired(Exception):
+-    """O mapa do CDR não cobre a arte atualmente vinculada."""
++    """Uma cópia pelos PDFs atuais exige seleção explícita."""
++
++    def __init__(self, record=None, reason=None):
++        super().__init__(record)
++        self.record = record
++        self.reason = reason
++
++
++class NativePageMapError(AuthError):
++    """A conversão não confirmou a identidade das páginas de origem."""
+
+
+ def plan(group, archive):
+@@ -162,15 +173,15 @@
+
+ def source_page(source, index, expected):
+     if len(source) != len(expected):
+-        raise AuthError('TraceDraw importou uma quantidade de páginas diferente do CDR.')
++        raise NativePageMapError('TraceDraw importou uma quantidade de páginas diferente do CDR.')
+     page = source[index]
+     size = page['size']
+     if any(abs(size[key]*72/25.4 - expected[index][field]) > .15
+            for key, field in [('width','largura_pt'), ('height','altura_pt')]):
+-        raise AuthError('TraceDraw alterou a dimensão da página do CDR.')
++        raise NativePageMapError('TraceDraw alterou a dimensão da página do CDR.')
+     markers = [layer['name'] for layer in page['layers'] if layer['name'].startswith('Imposition - pagina ')]
+-    if markers and markers != ['Imposition - pagina ' + str(expected[index]['id'])]:
+-        raise AuthError('A ordem das páginas importadas difere do mapa do CDR.')
++    if markers != ['Imposition - pagina ' + str(expected[index]['id'])]:
++        raise NativePageMapError('A ordem das páginas importadas difere do mapa do CDR.')
+     return page
+
+
+@@ -181,6 +192,10 @@
+
+ def pointer(service, group):
+     row = group[0]
++    if modelo_independente(row):
++        identity = [row['empresa'], row['pedido'], row['_documento']]
++        name = sha256(json.dumps(identity).encode()).hexdigest()
++        return service.root/'cdr-tracedraw'/'avulsos'/name/'documento.json'
+     identity = [row['empresa'], row['pedido'], row['produto'], row['id'] if row['multipaginas'] else None]
+     name = sha256(json.dumps(identity).encode()).hexdigest()
+     return service.root/'cdr-tracedraw'/('produto-'+name+'.json')
+@@ -275,13 +290,17 @@
+     return entries, sorted(blank_models & {row['id'] for row in group})
+
+
+-def source_question(group, record, origin, selection_token):
++def source_question(group, record, origin, selection_token, reason=None):
+     token = sha256(json.dumps([group_source(group), record], sort_keys=True).encode()).hexdigest()
+     if origin == 'pdf' and selection_token == token:
+         return None
++    title = 'CDR de origem com mapa divergente' if reason else 'Os modelos do pedido mudaram'
++    message = ('O documento nativo salvo será preservado. Você pode criar uma cópia '
++               'pelos PDFs atuais ou cancelar.')
++    if reason:
++        message = f'{reason} {message}'
+     return {'requires_selection': True, 'selection_token': token, 'pdf_available': True,
+-            'disk_available': False, 'drive_available': False, 'selection_title':'Os modelos do pedido mudaram',
+-            'message':'O TraceDraw salvo será preservado. Você pode criar um novo documento pelo PDF atual ou cancelar.'}
++            'disk_available': False, 'drive_available': False, 'selection_title': title, 'message': message}
+
+
+ def mapped_copy(service, group, link, saved_link, original, record, geometries):
+@@ -312,6 +331,9 @@
+         validate_saved_pages(read_document(output)[0], pages)
+     updated = {'key':key, 'sources':sources, 'pages':pages, 'blank_models':blanks,
+                'reconciled':True}
++    if record.get('unsynced_faces'):
++        updated['unsynced_faces'] = {r['id']: record['unsynced_faces'][r['id']] for r in group
++                                     if r['id'] in record['unsynced_faces']}
+     return output, updated, created
+
+
+@@ -526,12 +548,17 @@
+     return result
+
+
++def native_filename(group):
++    row = group[0]
++    if modelo_independente(row):
++        return f"Pedido {row['pedido']} - Modelo {row['id']}.tdraw"
++    return f"Pedido {row['pedido']} - Produto {row['produto']}.tdraw"
++
++
+ def locate_copy(service, group, geometries, *, create, origin=None, selection_token=None):
+     link = pointer(service, group)
+     sources = group_source(group)
+-    order = int(group[0]['pedido'])
+-    product = int(group[0]['produto'])
+-    name = f'Pedido {order} - Produto {product}.tdraw'
++    name = native_filename(group)
+     saved_link, record = previous_record(link, group)
+     changed = bool(record and (record.get('ambiguous') or page_contract(record['sources']) != page_contract(sources)))
+     remote = remote_map(service, group) if create and record is None else None
+@@ -560,10 +587,17 @@
+             for saved, current in zip(record['sources'], sources, strict=True)
+             for old, new in zip(saved[6:8], current[6:8], strict=True)
+         )
++        if origin is not None and same_sources and output.is_file():
++            raise AuthError('O documento vinculado está disponível. Reabra pelo botão TraceDraw.')
+         if origin is None and (same_sources or removed_links):
+             if output.is_file():
+                 if removed_links:
+-                    record = {**record, 'sources':sources, 'references_pending':True}
++                    skipped = dict(record.get('unsynced_faces', {}))
++                    for old, new in zip(record['sources'], sources, strict=True):
++                        missing = {face for face, index in (('front', 6), ('back', 7)) if old[index] and not new[index]}
++                        if missing:
++                            skipped[new[3]] = sorted(missing.union(skipped.get(new[3], [])))
++                    record = {**record, 'sources':sources, 'references_pending':True, 'unsynced_faces':skipped}
+                 if needs_resize(record['pages'], page_models(group), geometries):
+                     if not create:
+                         raise AuthError('O formato da edição mudou. Reabra o modelo no TraceDraw antes de atualizar.')
+@@ -591,9 +625,8 @@
+                 return output, updated, created
+         if source_question(group, record, origin, selection_token):
+             raise CurrentPdfRequired(record)
+-    elif origin is not None:
+-        raise AuthError('O vínculo mudou durante a escolha. Clique em TraceDraw novamente.')
+     download = None
++    pdf_after_cdr_error = False
+     if changed:
+         first = None
+         download = service.source.download_art
+@@ -609,6 +642,13 @@
+             first = None
+             download = service.source.download_art
+             origin_key = sha256(json.dumps(['pdf-atual', sources]).encode()).hexdigest()
++        if origin is not None:
++            if first is None or source_question(group, {'cdr': origin_key}, origin, selection_token):
++                raise AuthError('A origem do CDR mudou durante a escolha. Clique em TraceDraw novamente.')
++            first = None
++            download = service.source.download_art
++            pdf_after_cdr_error = True
++            origin_key = sha256(json.dumps(['pdf-atual-mapa-cdr-divergente', sources, origin_key]).encode()).hexdigest()
+     if first is None and download is None and saved_link is not None:
+         raise AuthError('Já existe um vínculo local para este documento. Confira o arquivo salvo na estação.')
+     if first is None and download is None and service.storage.archive.latest_info() is not None:
+@@ -632,7 +672,7 @@
+         root = Path(temporary)
+         if first is None:
+             document, compressed, pages = pdf_document(service.catalog.converter, group, root, geometries, download)
+-            if download is not None:
++            if download is not None or group[0].get('_documento'):
+                 blank_models = {row['id'] for row in group if not row['frente'] and not row['verso']}
+         else:
+             model, face, info = first
+@@ -642,7 +682,12 @@
+             document, compressed = read_document(converted)
+             blank_models = {m for m, _, index, _ in slots if index is None}
+             blanks = blank_templates(service.catalog.converter, group, blank_models, root, geometries) if blank_models else {}
+-            pages = arrange(document, slots, blanks)
++            try:
++                pages = arrange(document, slots, blanks)
++            except NativePageMapError as error:
++                if not create:
++                    raise
++                raise CurrentPdfRequired({'cdr': origin_key}, str(error)) from error
+         if output.is_symlink():
+             raise AuthError('Vínculo local inválido.')
+         models = page_models(group)
+@@ -660,9 +705,13 @@
+             if not created:
+                 validate_saved_pages(read_document(output)[0], pages)
+     record = {'key':key, 'pages':pages, 'sources':sources}
++    if first is not None:
++        origin_model = inherited_model(group, [first[2].get('source')])
++        if origin_model is not None:
++            record['inherited_model'] = origin_model
+     if blank_models:
+         record['blank_models'] = sorted(blank_models)
+-    if changed:
++    if changed or pdf_after_cdr_error:
+         record['references_pending'] = True
+         activate_copy(link, record, saved_link)
+     else:
+@@ -670,17 +719,67 @@
+     return output, record, created
+
+
+-def open_cdr(service, group, snapshot, *, origin=None, selection_token=None):
++def saved_recovery_draft(link, record, group):
++    key = record.get('recovery_draft')
++    if isinstance(key, str) and re.fullmatch('[0-9a-f]{64}', key):
++        path = link.parent / key / native_filename(group)
++        if path.is_file() and not path.is_symlink():
++            return str(path.resolve())
++
++
++def recovery_copy(service, group, snapshot, geometries, model):
++    from laboratorio.tracedraw.atualizacao_por_modelo import require_recovery_sources
++
++    require_recovery_sources(snapshot, group, model)
++    link = pointer(service, group)
++    previous, old = previous_record(link, group)
++    if previous is not None and not re.fullmatch('[0-9a-f]{64}', old.get('key', '')):
++        raise AuthError('O rascunho do TraceDraw não pôde ser identificado. Reabra pelo modelo.')
++    if old is not None and old.get('ambiguous'):
++        raise AuthError('Há mais de um rascunho para este documento. Confira o original antes de criar a cópia.')
++    with document_lock(service.catalog.executable):
++        if any(not is_welcome_only(pid) for pid in processes_for(service.catalog.executable)):
++            raise AuthError('Salve com Ctrl+S e feche as abas no TraceDraw antes de criar a cópia de trabalho.')
++        old_map = previous.read_bytes() if previous is not None else None
++        key = sha256(('copia-dos-pdfs-vigentes:' + uuid4().hex).encode()).hexdigest()
++        output = link.parent / key / native_filename(group)
++        output.parent.mkdir(parents=True)
++        sources = group_source(group)
++        with tempfile.TemporaryDirectory(dir=output.parent) as temporary:
++            folder = Path(temporary)
++            document, compressed, pages = pdf_document(
++                service.catalog.converter, group, folder, geometries, service.source.download_art,
++            )
++            resize_pages(document, pages, page_models(group), geometries)
++            if not save_document_copy(document, compressed, output, folder):
++                raise AuthError('A cópia da recuperação já existe. O rascunho anterior foi preservado.')
++        validate_saved_pages(read_document(output)[0], pages)
++        if previous is not None and previous.read_bytes() != old_map:
++            raise AuthError('O vínculo do rascunho mudou durante a recuperação. Reabra o pedido.')
++        record = {'key': key, 'sources': sources, 'pages': pages, 'references_pending': True}
++        if old is not None:
++            record['recovery_draft'] = old['key']
++        blank = [row['id'] for row in group if not row['frente'] and not row['verso']]
++        if blank:
++            record['blank_models'] = blank
++        activate_copy(link, record, previous)
++    return output, record, True
++
++
++def open_cdr(service, group, snapshot, *, origin=None, selection_token=None, model=None):
+     from .tracedraw_numeracao import refresh
+     colors = load_colors(service.source, group)
+     geometries = load_editing_geometries(service.source, group, snapshot, colors)
+-    if origin not in (None, 'pdf'):
++    if origin not in (None, 'pdf', 'recovery'):
+         raise AuthError('Origem de arquivo inválida.')
+-    try:
+-        output, record, created = locate_copy(service, group, geometries, create=True,
+-                                              origin=origin, selection_token=selection_token)
+-    except CurrentPdfRequired as error:
+-        return source_question(group, error.args[0], None, None)
++    if origin == 'recovery':
++        output, record, created = recovery_copy(service, group, snapshot, geometries, model)
++    else:
++        try:
++            output, record, created = locate_copy(service, group, geometries, create=True,
++                                                  origin=origin, selection_token=selection_token)
++        except CurrentPdfRequired as error:
++            return source_question(group, error.record, None, None, error.reason)
+     refresh(service, snapshot, group, output, record, created, colors, geometries)
+     open_or_focus(service.catalog.executable, output)
+     if record.pop('references_pending', None):
+@@ -688,11 +787,23 @@
+     message = 'Documento aberto no TraceDraw. Salve com Ctrl+S antes de Atualizar.'
+     if record.get('reconciled'):
+         message += ' Cópia preparada com os modelos atuais. Confira as páginas antes de Atualizar.'
++    if record.get('inherited_model'):
++        message += (f' Páginas copiadas do modelo {record["inherited_model"]}. '
++                    'Confira a arte do modelo novo antes de Atualizar.')
+     if record.get('blank_models'):
+         pending = ', '.join(record['blank_models'])
+         message += f' Confira e insira a arte nas páginas acrescentadas dos modelos {pending}.'
+-    return {'document_models':[int(row['id']) for row in group],
+-            'message':message}
++    provisional = set(record.get('blank_models', ()))
++    skipped = record.get('unsynced_faces', {})
++    confirmed_sources = {row[3]: {face: row[index] for face, index in (('front', 6), ('back', 7))
++                                  if face not in skipped.get(row[3], ())}
++                         for row in record['sources'] if row[3] not in provisional}
++    if origin == 'recovery':
++        message += ' Cópia de trabalho criada pelos PDFs vigentes. Confira as páginas antes de Atualizar.'
++    draft = saved_recovery_draft(pointer(service, group), record, group)
++    return {'document_models': [int(row['id']) for row in group],
++            'document_sources': {model: faces for model, faces in confirmed_sources.items() if faces},
++            **({'recovery_draft': draft} if draft else {}), 'message': message}
+
+ def remove_print_references(document):
+     from .corel_adapter import REFERENCE, COLOR_REFERENCE, SLOT, TEMPLATE
+@@ -706,7 +817,7 @@
+     from laboratorio.tracedraw.contratos import Documento, Pagina
+     from laboratorio.tracedraw.conversao import separar_pdf
+     from laboratorio.tracedraw.previa import inspect_pdf, data_url
+-    from .corel_geometry import crop_pdf, pdf_has_art
++    from .corel_geometry import crop_pdf
+
+     native = source.read_bytes()
+     snapshot = temp/'salvo.tdraw'
+@@ -720,22 +831,22 @@
+     pdf = temp/'impressao.pdf'
+     converter.converter(clean,pdf)
+     mapping = Documento(models,tuple(Pagina(p['id'],p['largura_pt'],p['altura_pt']) for p in expected))
+-    separated = separar_pdf(pdf.read_bytes(),mapping,dimension_tolerance=.15)
++    separated = separar_pdf(pdf.read_bytes(),mapping,dimension_tolerance=.15,include_approved=True)
+     files = {}
+     blank_models = set(record.get('blank_models', ()))
+-    for model, faces_out in mapping.saidas().items():
++    model_by_id = {model.id: model for model in models}
++    for model, faces_out in mapping.saidas(include_approved=True).items():
+         files[model] = {}
+-        pending_art = model in blank_models
++        parts = {}
+         for face,indices in faces_out.items():
+             part = crop_pdf(separated[model][face],[expected[i].get('print_box') for i in indices])
+             report = inspect_pdf(part)
+             if not report['icc_expected'] or report['pdfx_declaration'] not in ('PDF/X-1a:2001','PDF/X-1a:2003'):
+                 raise AuthError('O PDF do TraceDraw não atende ao perfil de impressão do pedido.')
+-            if pending_art and pdf_has_art(part):
+-                pending_art = False
++            parts[face] = part
+             files[model]['front' if face=='arte' else 'back'] = data_url(part)
+-        if pending_art:
+-            raise AuthError(f'O modelo {model} foi acrescentado sem arte de origem. Insira a arte no TraceDraw antes de Atualizar.')
++        if model in blank_models:
++            validate_provisional_art(model_by_id[model], parts, 'TraceDraw')
+     if source.read_bytes()!=native:
+         raise AuthError('O arquivo mudou durante a exportação. Salve e clique em Atualizar novamente.')
+     return native, files
+@@ -744,12 +855,13 @@
+ def prepare_saved(service, snapshot, group):
+     from datetime import datetime, timezone
+     from uuid import uuid4
+-    from laboratorio.tracedraw.producao_local import protected_model_ids
++    from laboratorio.tracedraw.producao_local import ProductionLocal, protected_model_ids
+     from laboratorio.tracedraw.reconciliacao_modelos import model_map, source_map
+     from tracedraw_publicacao import LIMIT
+     models = tuple(contract(row) for row in group)
+-    protected = protected_model_ids(snapshot)
+-    if any(model.aprovado or model.id in protected for model in models):
++    protected = protected_model_ids(snapshot,scoped=bool(group[0].get('_documento')))
++    scoped = bool(group[0].get('_documento'))
++    if not scoped and any(model.aprovado or model.id in protected for model in models):
+         raise AuthError('O documento contém modelo aprovado ou impresso. Confira o pedido antes de atualizar.')
+     geometries = load_editing_geometries(service.source, group, snapshot)
+     output, record, _ = locate_copy(service, group, geometries, create=False)
+@@ -766,28 +878,46 @@
+     states = {i:service.state(order,i) for i in ids}
+     with tempfile.TemporaryDirectory() as folder:
+         native, files = export_saved(service.catalog.converter, output, record, models, Path(folder))
++    plan = None
++    changed = ids
++    if scoped:
++        from laboratorio.tracedraw.atualizacao_por_modelo import PlanoAtualizacao
++        plan = PlanoAtualizacao(service.source, snapshot, group, states, protected)
++        for row in group:
++            parts = {face:ProductionLocal.decode(url, 'application/pdf') for face,url in files[row['id']].items()}
++            plan.conferir(row['id'], parts)
++        changed = plan.changed
++        if not changed:
++            return {'drafts':[], 'atomic_document':True, 'document_models':ids, 'unchanged':True, 'unchanged_models':ids}
+     if len(native)>LIMIT:
+         raise AuthError('A cópia TraceDraw excede o limite do backup privado.')
+     metadata = {'editor':'tracedraw','models':model_map(models),
+                 'reference':{'tracedraw_cdr_pages':record['pages']}, 'sources':source_map(group),
+                 'export_hashes':{model:{face:sha256(b64decode(url.split(',', 1)[1])).hexdigest() for face,url in parts.items()}
+                                  for model,parts in files.items()}}
++    if plan:
++        metadata['export_hashes'].update(plan.published_hashes)
+     receipt = service.storage.archive.stage(str(uuid4()), native, metadata=metadata)
+     bases = {int(row['id']):row for row in snapshot['models']}
+     revision = sha256(native).hexdigest()
+     drafts = []
+     for row in group:
+         model = int(row['id'])
++        if model not in changed:
++            continue
+         operation = str(uuid4())
+         value = {'operation':operation,'order':order,'model':model,'revision':revision,
+                  'included_at':datetime.now(timezone.utc).isoformat(),'editor':'tracedraw','cdr_copy':record['key'],
+-                 'document_models':ids,'publication_models':ids,'base':bases[model],'snapshot':snapshot,
++                 'document_models':ids,'publication_models':changed,'base':bases[model],'snapshot':snapshot,
+                  'numbering_id':row['num_id'],
+                  'native':receipt,'files':files[str(model)],'previous_manifest':states[model].get('manifesto',{})}
++        if plan:
++            value.update(plan.journal(row['id']))
+         service.put(value)
+         drafts.append({'model':model,'operation':operation,'files':value['files'],
+                        'numbering_id':value['numbering_id']})
+-    return {'drafts':drafts,'atomic_document':True,'document_models':ids,'unchanged':False}
++    return {'drafts':drafts,'atomic_document':True,'document_models':ids,'unchanged':False,
++            'unchanged_models':[i for i in ids if i not in changed]}
+
+
+ def check_draft(service, group, first):
+@@ -803,7 +933,13 @@
+     link, record = check_draft(service, group, first)
+     by_model = {str(receipt['modelo']):receipt['arquivos'] for receipt in receipts}
+     for row in record['sources']:
+-        urls = by_model[row[3]]
+-        row[6:8] = [urls['arte_url'], urls.get('verso_arte_url')]
+-    record.pop('blank_models', None)
++        if row[3] in by_model:
++            urls = by_model[row[3]]
++            row[6:8] = [urls['arte_url'], urls.get('verso_arte_url')]
++    kept = sorted(set(record.pop('blank_models', [])) - by_model.keys())
++    if kept:
++        record['blank_models'] = kept
++    skipped = {k:v for k,v in record.pop('unsynced_faces', {}).items() if k not in by_model}
++    if skipped:
++        record['unsynced_faces'] = skipped
+     save_record(link,record)
+diff --git a/tests/test_corel_opening.py b/tests/test_corel_opening.py
+--- a/tests/test_corel_opening.py
++++ b/tests/test_corel_opening.py
+@@ -747,14 +747,71 @@
+         else:return previous_call(method,*args)
+     service.adapter.call.side_effect=call
+     service.open_document({'models':[]},group,{'model':7},{})
+-    assert path.read_bytes()==(b'cloud' if cloud else b'local')+b'-mesa'
+-    assert calls.count('append_models')==1 and 'create' not in calls and 'replace_art' not in calls
+-    record=json.loads(path.with_name('documento.json').read_text())
+-    assert [m['id'] for m in record['models']]==['7','8']
+-    assert len(record['pages'])==1+count
+-    assert list(path.parent.glob('antes-novos-modelos-*.cdr'))
++    previous_cdr = b'cloud' if cloud else b'local'
++    assert path.read_bytes() == previous_cdr
++    assert calls.count('append_models') == 1 and 'create' not in calls and 'replace_art' not in calls
++    record = json.loads(path.with_name('documento.json').read_text())
++    assert path.with_name(record['file']).read_bytes() == previous_cdr + b'-mesa'
++    assert [m['id'] for m in record['models']] == ['7', '8']
++    assert len(record['pages']) == 1 + count
++    previous_map, = path.parent.glob('antes-novos-modelos-*.json')
++    assert [m['id'] for m in json.loads(previous_map.read_bytes())['models']] == ['7']
+     service.open_document({'models':[]},group,{'model':7,'origin':'disk'},{})
+     assert calls.count('append_models')==1
++
++
++
++@pytest.mark.parametrize('falha_ativacao', [False, True])
++def test_anexar_e_trocar_arte_preserva_geracao_anterior(tmp_path, monkeypatch, falha_ativacao):
++    service, group, path, calls, _ = setup(tmp_path, monkeypatch)
++    manifest = path.with_name('documento.json')
++    original_map = manifest.read_bytes()
++    group[0]['frente'] = 'pdf-atualizado'
++    group.append({**group[0], 'id': '8', 'frente': 'arte-nova'})
++    service.source.sample_material.return_value = [{'id': '7'}, {'id': '8'}]
++    initial = service.adapter.call.side_effect
++
++    def corel(method, *args):
++        if method == 'append_models':
++            calls.append(method)
++            args[1].write_bytes(args[0].read_bytes() + b'-ampliado')
++            return
++        if method == 'replace_art':
++            assert args[0] != path and [index for index, _ in args[1]] == [0]
++        return initial(method, *args)
++
++    service.adapter.call.side_effect = corel
++    snapshot = {'models': []}
++    if falha_ativacao:
++        replace = type(manifest).replace
++
++        def interromper_ativacao(source, target):
++            if target == manifest and source.suffix == '.tmp':
++                raise OSError('falha ao ativar a cópia')
++            return replace(source, target)
++
++        monkeypatch.setattr(type(manifest), 'replace', interromper_ativacao)
++        with pytest.raises(OSError, match='falha ao ativar'):
++            service.open_document(snapshot, group, {'model': 7}, {})
++        assert manifest.read_bytes() == original_map
++    else:
++        service.open_document(snapshot, group, {'model': 7}, {})
++        record = json.loads(manifest.read_bytes())
++        assert record['sources']['7']['front'] == 'pdf-atualizado'
++        assert path.with_name(record['file']).read_bytes() == b'new-pdf-art'
++    assert path.read_bytes() == b'local'
++    assert calls.index('append_models') < calls.index('replace_art')
++
++
++def test_drive_indisponivel_recusa_arte_vinculada_trocada(tmp_path, monkeypatch):
++    service, group, path, calls, _ = setup(tmp_path, monkeypatch)
++    group[0]['frente'] = 'pdf-atualizado'
++    service.storage.archive.latest_info.side_effect = PublicacaoRecusada('Drive indisponível')
++    with pytest.raises(AuthError, match='arte vinculada mudou'):
++        service.open_document({'models': []}, group, {'model': 7}, {})
++    with pytest.raises(AuthError, match='arte vinculada mudou'):
++        service.refresh_print_boxes(group, {'models': []})
++    assert 'open' not in calls and path.read_bytes() == b'local'
+
+
+ def test_falha_ampliacao_preserva_cdr_e_mapa(tmp_path,monkeypatch):
+diff --git a/tests/test_documentos_arte_v2.py b/tests/test_documentos_arte_v2.py
+new file mode 100644
+--- /dev/null
++++ b/tests/test_documentos_arte_v2.py
+@@ -0,0 +1,358 @@
++from hashlib import sha256
++from base64 import b64encode
++import json
++from threading import RLock
++from types import SimpleNamespace
++from unittest.mock import Mock
++from uuid import uuid4
++
++import fitz
++import httpx
++import pytest
++
++from laboratorio.tracedraw.atualizacao_por_modelo import PlanoAtualizacao, assinatura_amostras, hash_pdf
++from laboratorio.tracedraw.documentos_arte import DocumentoArte
++from laboratorio.tracedraw.oauth_local import AuthError
++from laboratorio.tracedraw.pedidos_leitura import BASE, PedidosLeitura
++from laboratorio.tracedraw.producao_local import ProductionLocal
++from ponte_imposition import tracedraw_cdr
++from ponte_imposition.corel_service import CorelProduction, CorelCatalog
++from ponte_imposition.editors import Editors
++from ponte_imposition.remote_drive import RemoteDrive, PublicacaoRecusada
++from ponte_imposition.runtime import Station
++from tracedraw_publicacao import SupabasePublication
++
++
++def pedido():
++    return {'models':[dict(id=i,id_int=23,id_produto=42,amostra_cor_id=5,amostra_num_id=6,
++                           quantidade=1,modo_pdf=False,arte_url=f'pdf-{i}') for i in (1,2,3)],
++            'products':[], 'numbers':[{'id':6,'print_mode':'front'}],
++            'colors':[{'id':5,'width_mm':10,'height_mm':10}]}
++
++
++def service_for(cls, tmp_path, monkeypatch, reply=None, configured=True):
++    calls = []
++    def request(req):
++        assert req.headers['Authorization'].startswith('Bearer ')
++        if req.method == 'GET':
++            calls.append('health')
++            return httpx.Response(200,json={'service':'ponte-drive','protocol':1,'configured':configured,
++                                            'features':['documentos-arte-v2']})
++        body = json.loads(req.content)
++        assert req.url.path.endswith('/imposition_tracedraw_documento_resolver')
++        calls.append(body)
++        return httpx.Response(200,json=reply or {'documento':'modelo-3','escopo':'modelo','modelos':[3],'habilitado':True})
++    service=cls.__new__(cls)
++    service.root=tmp_path
++    service.lock=RLock()
++    service.source=PedidosLeitura(httpx.Client(transport=httpx.MockTransport(request)),'synthetic-public-key')
++    service.source.snapshot=Mock(return_value=pedido())
++    service.storage=Mock()
++    service.storage.select.side_effect=lambda rows:setattr(service.storage,'group',rows)
++    service.state=Mock(return_value={'ok':True})
++    service.catalog=Mock()
++    service.catalog.lookup.return_value=None
++    def opened(*args, **kwargs):
++        row, = service.storage.group
++        return {'document_models':[int(row['id'])], 'document_sources':{'1':{'front':'wrong'},
++                '3':{'front':row['frente'],'back':'unconfirmed'}}}
++    if cls is CorelProduction:
++        service.open_document=Mock(side_effect=opened)
++    else:
++        monkeypatch.setattr(tracedraw_cdr,'open_cdr',opened)
++    return service,calls
++
++
++@pytest.mark.parametrize('cls,editor,action',[(ProductionLocal,'tracedraw','open_cdr'),(CorelProduction,'coreldraw','open')])
++def test_abre_avulso_e_reconfere_antes_de_preparar(tmp_path,monkeypatch,cls,editor,action):
++    service,calls=service_for(cls,tmp_path,monkeypatch)
++    runtime=Station(Editors(service if cls is ProductionLocal else None, service if cls is CorelProduction else None,tmp_path))
++    data={'order':23,'model':3,'editor':editor,'document_scope_v2':True}
++    opened=runtime.execute(action,data,'X'*40)
++    assert opened['documento']=='modelo-3' and opened['document_models']==[3]
++    assert opened['document_sources']=={'3':{'front':'pdf-3'}}
++    assert [row['_documento'] for row in service.storage.group]==['modelo-3']
++    assert calls==[{'p_pedido':23,'p_modelo':3,'p_reservar':False},'health',{'p_pedido':23,'p_modelo':3,'p_reservar':True}]
++    assert service.source.token is None
++    if cls is ProductionLocal:
++        monkeypatch.setattr(tracedraw_cdr,'prepare_saved',lambda *args:{'drafts':[],'document_models':[3]})
++    else:
++        service.refresh_print_boxes=service.pending_clears=Mock()
++        service.prepare=Mock(return_value={'drafts':[],'document_models':[3]})
++    reread=Station(Editors(service if cls is ProductionLocal else None, service if cls is CorelProduction else None,tmp_path))
++    assert reread.execute('prepare',{**data,'use_open_editor':True},'X'*40)['documento']=='modelo-3'
++    assert calls[-1]['p_reservar'] is False
++
++
++def test_mapa_divergente_e_servico_antigo_nao_abrem_arquivos(tmp_path,monkeypatch):
++    service,calls=service_for(ProductionLocal,tmp_path,monkeypatch,configured=False)
++    data={'order':23,'model':3,'document_scope_v2':True}
++    with pytest.raises(AuthError,match='Drive'):
++        service.execute('open_cdr',data,'X'*40)
++    assert calls==[{'p_pedido':23,'p_modelo':3,'p_reservar':False},'health'] and not service.source.snapshot.called
++    service,_=service_for(ProductionLocal,tmp_path,monkeypatch,reply={'documento':'modelo-3','escopo':'modelo','modelos':[1,3]})
++    with pytest.raises(AuthError,match='mapa'):
++        service.execute('status',data,'X'*40)
++    service.storage.select.assert_not_called()
++    service,_=service_for(ProductionLocal,tmp_path,monkeypatch)
++    with pytest.raises(AuthError,match='Recarregue'):
++        Station(service).execute('open',{'order':23,'model':3},'X'*40)
++    with pytest.raises(AuthError,match='completo'):
++        service.execute('publish',data,'X'*40)
++
++
++@pytest.mark.parametrize('send_flag',[True,False])
++def test_pedido_fora_do_piloto_continua_legado_sem_reserva_ou_gravacao_de_escopo(tmp_path,monkeypatch,send_flag):
++    service,calls=service_for(ProductionLocal,tmp_path,monkeypatch,
++                              reply={'documento':'produto-42','escopo':'produto','modelos':[1,2,3],'habilitado':False})
++    service.execute_model=Mock(return_value={'message':'legado','document_models':[1,2,3]})
++    runtime=Station(Editors(service,None,tmp_path))
++    runtime.execute('open',{'order':23,'model':3,'document_scope_v2':send_flag},'X'*40)
++    assert calls==[{'p_pedido':23,'p_modelo':3,'p_reservar':False}]
++    action,data,_=service.execute_model.call_args.args
++    assert action=='open' and not data['document_scope_v2'] and service.active_document is None
++    assert set(json.loads((tmp_path/'editores.json').read_text()).values())=={'tracedraw'}
++
++
++def test_resolver_restrito_e_membro_excluido():
++    data=pedido()
++    data['models'][2]['amostra_num_id']=999
++    group=DocumentoArte('produto-42',(1,2)).selecionar(data,'1')
++    assert [row['id'] for row in group]==['1','2']
++    data['models'].pop(1)
++    with pytest.raises(AuthError):
++        DocumentoArte('produto-42',(1,2)).selecionar(data,'1')
++
++
++@pytest.mark.parametrize('cls,editor,action',[(CorelProduction,'coreldraw','open'),(ProductionLocal,'tracedraw','open_cdr')])
++def test_reiniciar_ponte_nao_adota_revisao_publicada_por_outra_estacao(tmp_path,monkeypatch,cls,editor,action):
++    original,_=service_for(cls,tmp_path,monkeypatch)
++    original.state.return_value={'operation':'old','art_revision':1}
++    data={'order':23,'model':3,'editor':editor,'document_scope_v2':True}
++    original.execute(action,data,'X'*40)
++    resumed,_=service_for(cls,tmp_path,monkeypatch)
++    resumed.state.return_value={'operation':'other-station','art_revision':2}
++    with pytest.raises(AuthError,match='desde a abertura'):
++        resumed.execute('prepare',data,'X'*40)
++    resumed.storage.archive.stage.assert_not_called()
++    resumed.state.return_value={'operation':'old','art_revision':1}
++    newer=pedido();newer['models'][-1]['arte_url']='mudou.pdf'
++    resumed.source.snapshot.return_value=newer
++    with pytest.raises(AuthError,match='desde a abertura'):
++        resumed.execute('prepare',data,'X'*40)
++
++
++def test_arquivo_e_recibo_do_avulso_nao_localizam_arquivo_do_produto(tmp_path):
++    row={'id':'3','produto':'42','empresa':'loja','pedido':'23','multipaginas':False}
++    single={**row,'_documento':'modelo-3'}
++    svc=SimpleNamespace(root=tmp_path)
++    old=tracedraw_cdr.pointer(svc,[row])
++    old.parent.mkdir(parents=True);old.write_text('{}')
++    new=tracedraw_cdr.pointer(svc,[single])
++    assert old.parent != new.parent and tracedraw_cdr.previous_record(new,[single])==(None,None)
++    for editor in ('coreldraw','tracedraw'):
++        archive=RemoteDrive(Mock(),lambda:{},tmp_path/(editor+'.sqlite'),editor=editor)
++        archive.select([single])
++        identity=archive.native_identity()
++        assert identity['document']==('modelo-3-coreldraw' if editor=='coreldraw' else 'modelo-3')
++        assert archive.request_headers(identity)['X-Document-Scope']=='2'
++        with pytest.raises(PublicacaoRecusada,match='divergente'):
++            archive.identity(23,'produto-42','native')
++    storage=SimpleNamespace(group=[row])
++    catalog=CorelCatalog(tmp_path/'catalog',storage,Mock())
++    previous=catalog.root;storage.group=[single]
++    assert catalog.root.parent.parent==previous and catalog.root!=previous
++
++
++def test_publicacao_exige_id_do_documento_no_journal_e_rpc(tmp_path,monkeypatch):
++    service,_=service_for(ProductionLocal,tmp_path,monkeypatch)
++    service.pending=tmp_path
++    operation=str(uuid4())
++    service.active_document=DocumentoArte('produto-42',(1,2))
++    service.put({'operation':operation,'order':23,'model':1})
++    service.active_document=None
++    with pytest.raises(AuthError,match='outro documento'):
++        service.commit_document(23,1,{'parts':[{'operation':operation,'model':1}]},{'models':[]},[{'id':'1'}])
++    def rpc(request):
++        assert request.url.path.endswith('/imposition_tracedraw_atualizar_documento_v2')
++        assert json.loads(request.content)==dict(p_pedido=23,p_modelo=1,p_documento='produto-42',p_esperados=[1,2],p_itens=[1])
++        return httpx.Response(200,json=[{'ok':True}])
++    repo=SupabasePublication(httpx.Client(transport=httpx.MockTransport(rpc)),dict)
++    assert repo.commit_document(23,[1,2],[1],model=1,document='produto-42')==[{'ok':True}]
++
++
++def pdf_with(text, date='D:20261211170000'):
++    with fitz.open() as doc:
++        doc.new_page().insert_text((40,40),text)
++        doc.set_metadata({'creationDate':date,'modDate':date})
++        return doc.tobytes()
++
++
++@pytest.mark.parametrize('protected',[set(),{'2'}])
++def test_preparo_omite_irmao_integro_e_protege_pdf_anterior(tmp_path,monkeypatch,protected):
++    data=pedido(); group=DocumentoArte('produto-42',(1,2)).selecionar(data,'1')
++    source=Mock()
++    source.sample_material.side_effect=lambda _,rows:[{'id':r['id'],'model':{},'num':{'id':'6'},'row':{}} for r in rows]
++    source._rows.return_value=[{'id':5,'width_mm':10,'height_mm':10}]
++    signatures=assinatura_amostras(source,data,group)
++    original=pdf_with('B'); unchanged=pdf_with('B','D:20260101000000'); changed=pdf_with('A changed')
++    digest=sha256(original).hexdigest()
++    assert digest!=sha256(unchanged).hexdigest() and hash_pdf(original)==hash_pdf(unchanged)
++    states={}
++    for row in data['models'][:2]:
++        m=str(row['id'])
++        row['arte_url']=BASE+'/storage/v1/object/public/artes/tracedraw/front-'+digest+'.pdf'
++        row['amostra_arte_base64']=BASE+'/storage/v1/object/public/amostras_renderizadas/tracedraw/front-'+'d'*64+'.png'
++        states[int(m)]={'manifesto':{'hashes':{'front':{'pdf':digest,'sample':'d'*64}},'estrutura_pdf_v2':{'front':hash_pdf(original)},
++                                      'assinatura_amostra_v2':signatures[m]}}
++    plan=PlanoAtualizacao(source,data,group,states,protected)
++    plan.conferir('1',{'front':changed});plan.conferir('2',{'front':unchanged})
++    assert plan.changed==[1]
++    if protected:
++        source.download_art.return_value=original
++        with pytest.raises(AuthError,match='protegido 2'):
++            plan.conferir('2',{'front':changed})
++    else:
++        states[2]['manifesto']['assinatura_amostra_v2']='outdated'
++        plan.conferir('2',{'front':unchanged})
++        assert plan.changed==[1,2]
++
++
++@pytest.mark.parametrize('editor',['coreldraw','tracedraw'])
++@pytest.mark.parametrize('protected',[False,True])
++@pytest.mark.parametrize('response',['normal','lost','superseded','not_committed'])
++def test_prepara_e_publica_somente_a_no_documento_a_b(tmp_path,monkeypatch,editor,protected,response):
++    from laboratorio.tracedraw.contratos import Documento, Pagina
++    from laboratorio.tracedraw.importacao_pedido import contract
++    from laboratorio.tracedraw.conversao import separar_pdf
++    from laboratorio.tracedraw.pdf_imagens import preparar_imagens
++    from laboratorio.tracedraw.test_previa import pdf
++    from ponte_imposition.corel_service import model_data
++    from ponte_imposition.corel_native_copy import document_path
++    scope=DocumentoArte('produto-42',(1,2))
++    snapshot=pedido();group=scope.selecionar(snapshot,'1')
++    if protected:
++        snapshot['models'][1]['status_arte']='APROVADA'
++    cls=CorelProduction if editor=='coreldraw' else ProductionLocal
++    svc=cls.__new__(cls);svc.root=tmp_path;svc.active_document=scope;svc.lock=RLock()
++    svc.storage=Mock();svc.storage.group=group;svc.source=Mock()
++    svc.source._rows.return_value=[dict(id=5,width_mm=80,height_mm=30)]
++    svc.source.sample_material.side_effect=lambda _,rows:[{'id':r['id'],'num':{'id':6}} for r in rows]
++    svc.source.snapshot.return_value=snapshot
++    svc.pending=tmp_path/'pendentes';svc.pending.mkdir()
++    svc.importer=SimpleNamespace(direct_update=True,reconcile_models=False)
++    states={1:{},2:{}}
++    svc.state=lambda order,model:states[model]
++    models=tuple(map(contract,group))
++    original=pdf(pages=2)
++    with fitz.open(stream=original,filetype='pdf') as doc:
++        width,height=doc[0].rect.width,doc[0].rect.height
++        doc[0].insert_text((10,35),'EDITADA')
++        edited=doc.tobytes()
++    pages=[{'id':i,'largura_pt':width,'altura_pt':height} for i in (1,2)]
++    mapping=Documento(models,tuple(Pagina(**p) for p in pages))
++    baseline=separar_pdf(preparar_imagens(original),mapping)['2']['arte']
++    base_hash=sha256(baseline).hexdigest()
++    b=snapshot['models'][1]
++    b['arte_url']=BASE+'/storage/v1/object/public/artes/tracedraw/front-'+base_hash+'.pdf'
++    b['amostra_arte_base64']=BASE+'/storage/v1/object/public/amostras_renderizadas/tracedraw/front-'+'d'*64+'.png'
++    states[2]={'manifesto':{'hashes':{'front':{'pdf':base_hash,'sample':'d'*64}},'estrutura_pdf_v2':{'front':hash_pdf(baseline)},
++                            'assinatura_amostra_v2':assinatura_amostras(svc.source,snapshot,group)['2']}}
++    group=scope.selecionar(snapshot,'1')
++    svc.save_opening(23,{str(r['id']):svc.member_version(r,states[r['id']]) for r in snapshot['models'][:2]})
++    svc.source.download_art.return_value=baseline
++    native=b'nativo com A editado e B original'
++    receipt={'id':str(uuid4()),'staged':True,'storage':'supabase-private','sha256':sha256(native).hexdigest(),'size':len(native)}
++    if editor=='coreldraw':
++        svc.adapter=Mock()
++        svc.storage.group=group
++        svc.catalog=CorelCatalog(tmp_path/'catalogo',svc.storage,svc.adapter)
++        folder=svc.catalog.root/('a'*24);folder.mkdir()
++        record={'models':model_data(models),'pages':pages,'sources':{r['id']:{'front':r['frente'],'back':None} for r in group}}
++        (folder/'documento.json').write_text(json.dumps(record))
++        document_path(folder,record,'23').write_bytes(native)
++        def export(action,source,output,*args):
++            assert action=='export'
++            output.write_bytes(edited)
++            return native
++        svc.adapter.call.side_effect=export
++        contents={}
++        def upload(parts):
++            for alias,kind,path,digest in parts:
++                contents[alias]=(path.read_bytes(),receipt if kind=='native' else {'sha256':digest})
++        svc.storage.upload_many.side_effect=upload
++        svc.storage.download.side_effect=lambda alias:contents[alias][0]
++        svc.storage.receipt.side_effect=lambda alias:contents[alias][1]
++        result=svc.prepare(23,1,snapshot,group)
++    else:
++        svc.catalog=Mock()
++        monkeypatch.setattr(tracedraw_cdr,'load_editing_geometries',lambda *a:{'1':{},'2':{}})
++        monkeypatch.setattr(tracedraw_cdr,'on_page',lambda *args:None)
++        record={'pages':pages,'sources':tracedraw_cdr.group_source(group),'key':'a'*64}
++        link=tracedraw_cdr.pointer(svc,group);link.parent.mkdir(parents=True)
++        tracedraw_cdr.save_record(link,record)
++        monkeypatch.setattr(tracedraw_cdr,'locate_copy',lambda *a,**kw:(tmp_path/'editado.tdraw',record,False))
++        parts=separar_pdf(preparar_imagens(edited),mapping)
++        files={i:{'front':'data:application/pdf;base64,'+b64encode(p['arte']).decode()} for i,p in parts.items()}
++        monkeypatch.setattr(tracedraw_cdr,'export_saved',lambda *a:(native,files))
++        svc.storage.archive.stage.return_value=receipt
++        result=tracedraw_cdr.prepare_saved(svc,snapshot,group)
++        assert svc.storage.archive.stage.call_args.kwargs['metadata']['export_hashes']['2']['front']==base_hash
++    assert result['document_models']==[1,2] and result['unchanged_models']==[2]
++    draft,=result['drafts']
++    assert draft['model']==1
++    value=json.loads(svc.file(draft['operation']).read_text())
++    assert value['documento']=='produto-42' and value['publication_models']==[1]
++    svc.repository=Mock()
++    svc.repository.upload_verified.side_effect=lambda bucket,name,*_:BASE+'/storage/v1/object/public/'+bucket+'/'+name
++    sent_payloads=[]
++    def commit(order,expected,items,*,model,document):
++        assert (order,model,document)==(23,1,'produto-42')
++        assert [r['id'] for r in expected]==[1,2]
++        assert all('_arte_operacao' in r and r['_arte_operacao'] is None for r in expected)
++        item,=items
++        assert item['p_modelo']==1
++        assert set(item['p_manifesto']['estrutura_pdf_v2'])=={'front'}
++        assert item['p_manifesto']['assinatura_amostra_v2']==value['assinatura_amostra_v2']
++        sent_payloads.append(items)
++        if response=='not_committed' and len(sent_payloads)==1:
++            raise httpx.ReadTimeout('conexão interrompida antes de confirmar')
++        snapshot['models'][0].update(item['p_arquivos'])
++        states[1].update(operation=item['p_operacao'],art_revision=2,modelo=1,pedido=23,manifesto=item['p_manifesto'])
++        if response!='normal' and len(sent_payloads)==1:
++            raise httpx.ReadTimeout('resposta simulada perdida')
++        return [{'modelo':1,'pedido':23,'operacao':item['p_operacao'],'arquivos':item['p_arquivos']}]
++    svc.repository.commit_document.side_effect=commit
++    sample='data:image/png;base64,'+b64encode(b'\x89PNG\r\n\x1a\nfixture').decode()
++    data={'order':23,'model':1,'parts':[{'model':1,'numbering_id':'6','operation':draft['operation'],
++                                          'samples':{'front':sample}}]}
++    if response=='normal':
++        sent=svc.commit_document(23,1,data,snapshot,group)
++        count=svc.repository.upload_verified.call_count
++        # A estação chegou a receber o recibo. O navegador perdeu a resposta.
++        snapshot['models'][0]['status_arte']='APROVADA'
++        recovered=svc.execute_model('prepare',{'order':23,'model':1,'confirm_pending_only':True},'X'*40)
++        assert recovered['recovered'] and recovered['receipts']==sent['receipts']
++        assert svc.repository.upload_verified.call_count==count
++    else:
++        with pytest.raises(httpx.ReadTimeout):
++            svc.commit_document(23,1,data,snapshot,group)
++        count=svc.repository.upload_verified.call_count
++        if response=='not_committed':
++            with pytest.raises(AuthError,match='ainda não confirma'):
++                svc.execute_model('prepare',{'order':23,'model':1,'confirm_pending_only':True},'X'*40)
++            assert len(sent_payloads)==1 and svc.repository.upload_verified.call_count==count
++        else:
++            snapshot['models'][0]['status_arte']='APROVADA'
++        if response=='superseded':
++            states[1]['operation']=str(uuid4())
++            with pytest.raises(AuthError,match='revisão ou a proteção'):
++                svc.execute_model('prepare',{'order':23,'model':1},'X'*40)
++            assert len(sent_payloads)==1 and svc.repository.upload_verified.call_count==count
++            return
++        sent=svc.execute_model('prepare',{'order':23,'model':1,'confirm_pending_only':response=='lost'},'X'*40)
++        assert sent['recovered'] is True
++        assert len(sent_payloads)==2 and sent_payloads[0]==sent_payloads[1]
++        assert svc.repository.upload_verified.call_count==count
++    assert sent['confirmed'] and sent['models']==[1] and len(sent['receipts'])==1
++    assert snapshot['models'][1]['arte_url'].endswith(base_hash+'.pdf')
+diff --git a/tests/test_ponte_destino_anexos.py b/tests/test_ponte_destino_anexos.py
+new file mode 100644
+--- /dev/null
++++ b/tests/test_ponte_destino_anexos.py
+@@ -0,0 +1,108 @@
++import json
++from types import SimpleNamespace
++from unittest.mock import Mock
++
++import pytest
++
++from laboratorio.tracedraw.documentos_arte import DocumentoArte
++from laboratorio.tracedraw.importacao_pedido import contract
++from laboratorio.tracedraw.oauth_local import AuthError
++from ponte_imposition import corel_attachments, tracedraw_attachments, tracedraw_cdr
++from ponte_imposition.corel_service import model_data
++
++
++@pytest.fixture
++def group():
++    return [{'empresa': '1', 'pedido': '123', 'produto': '9', 'id': '7', 'modo': 'front',
++             'multipaginas': False, 'frente': 'arte-7.pdf', 'verso': None, 'aprovado': False}]
++
++
++def test_destino_corel_exige_arquivo_e_pagina_exatos(tmp_path, monkeypatch, group):
++    root = tmp_path / 'catalogo'
++    directory = root / ('a' * 24)
++    directory.mkdir(parents=True)
++    original = directory / 'Pedido 123.cdr'
++    original.write_bytes(b'cdr sintetico')
++    (directory / 'documento.json').write_text(json.dumps({
++        'models': model_data(map(contract, group)),
++        'pages': [{'id': 11, 'largura_pt': 72, 'altura_pt': 72}],
++        'sources': {'7': {'front': 'arte-7.pdf', 'back': None}},
++    }), encoding='utf-8')
++    service = SimpleNamespace(catalog=SimpleNamespace(base=root, root=root), adapter=Mock(), storage=Mock())
++    scope = Mock(return_value=group)
++    monkeypatch.setattr(corel_attachments, 'attachment_group', scope)
++    active = {'file': str(original), 'index': 1, 'count': 1, 'page_id': 11}
++
++    corel_attachments.confirm_corel_destination(service, 123, active)
++    scope.assert_called_once_with(service, 123, '7', client_scope=True)
++    service.adapter.call.assert_called_once()
++    with pytest.raises(AuthError):
++        corel_attachments.confirm_corel_destination(service, 123, {**active, 'page_id': 12})
++    with pytest.raises(AuthError, match='deste pedido'):
++        corel_attachments.confirm_corel_destination(service, 124, active)
++    with pytest.raises(AuthError, match='deste pedido'):
++        second = directory / 'outro.cdr'
++        second.write_bytes(b'outra revisao')
++        corel_attachments.confirm_corel_destination(service, 123, {**active, 'file': str(second)})
++
++
++def test_destino_tracedraw_rejeita_arquivo_fora_do_mapa_ativo(tmp_path, monkeypatch, group):
++    service = SimpleNamespace(root=tmp_path)
++    folder = tracedraw_cdr.pointer(service, group).parent / ('a' * 64)
++    folder.mkdir(parents=True)
++    native = folder / 'Pedido 123 - Produto 9.tdraw'
++    native.write_text(json.dumps({'format_version': 2, 'pages': [
++        {'id': 11, 'size': {'width': 25.4, 'height': 25.4}},
++    ]}), encoding='utf-8')
++    tracedraw_cdr.save_record(tracedraw_cdr.pointer(service, group), {
++        'key': folder.name, 'sources': tracedraw_cdr.group_source(group),
++        'pages': [{'id': 11, 'largura_pt': 72, 'altura_pt': 72}],
++    })
++    scope = Mock(return_value=group)
++    monkeypatch.setattr(tracedraw_attachments, 'attachment_group', scope)
++    target = {'file': str(native), 'pageId': 11}
++    tracedraw_attachments.confirm_tracedraw_destination(service, 123, target)
++    scope.assert_called_once_with(service, 123, '7', client_scope=True)
++    with pytest.raises(AuthError, match='vínculo único'):
++        tracedraw_attachments.confirm_tracedraw_destination(service, 123, {**target, 'pageId': 12})
++    with pytest.raises(AuthError, match='não corresponde a este pedido'):
++        tracedraw_attachments.confirm_tracedraw_destination(service, 124, target)
++
++
++def test_destino_anexo_reconsulta_aprovacao_sem_reservar_documento(monkeypatch):
++    source = Mock()
++    source.snapshot.return_value = {'models': [{'id': 7, 'status_arte': 'APROVADA_CLIENTE'}]}
++    resolver = Mock(return_value=Mock(habilitado=True))
++    monkeypatch.setattr(DocumentoArte, 'resolver', resolver)
++    with pytest.raises(AuthError, match='modelo aprovado ou impresso'):
++        corel_attachments.attachment_group(SimpleNamespace(source=source), 123, '7')
++    resolver.assert_called_once_with(source, 123, 7, reservar=False)
++    resolver.return_value.selecionar.assert_not_called()
++
++
++
++@pytest.mark.parametrize('habilitado', [False, True, None])
++def test_anexo_sem_mapa_so_usa_legado_quando_pedido_confirmado_inativo(habilitado):
++    source = Mock()
++    source.http.post.return_value = Mock(status_code=200, **{'json.return_value': habilitado})
++    service = SimpleNamespace(source=source)
++    data = {'order': 123, '_piloto_documentos': True, 'document_scope_v2': True}
++    inspect = Mock(side_effect=corel_attachments.UnmappedAttachment('mapa ausente'))
++    if habilitado is False:
++        corel_attachments.validate_attachment(service, data, inspect, {})
++    else:
++        with pytest.raises(AuthError, match='pelo cartão do modelo'):
++            corel_attachments.validate_attachment(service, data, inspect, {})
++    inspect.assert_called_once_with(service, 123, {}, client_scope=True)
++    assert source.http.post.call_args.kwargs['json'] == {'p_pedido': 123}
++    assert source.http.post.call_args.args[0].endswith('/imposition_tracedraw_pedido_habilitado')
++
++
++def test_anexo_piloto_exige_tela_atualizada(monkeypatch):
++    source = Mock()
++    resolver = Mock(return_value=Mock(habilitado=True))
++    monkeypatch.setattr(DocumentoArte, 'resolver', resolver)
++    with pytest.raises(AuthError, match='Recarregue a Lista de Arte'):
++        corel_attachments.attachment_group(SimpleNamespace(source=source), 123, '7', client_scope=False)
++    resolver.assert_called_once_with(source, 123, 7, reservar=False)
++    source.snapshot.assert_not_called()
+diff --git a/tests/test_ponte_recuperacao_protegida.py b/tests/test_ponte_recuperacao_protegida.py
+new file mode 100644
+--- /dev/null
++++ b/tests/test_ponte_recuperacao_protegida.py
+@@ -0,0 +1,147 @@
++import json
++from contextlib import nullcontext
++from unittest.mock import Mock
++
++import pytest
++from fastapi import FastAPI
++from fastapi.testclient import TestClient
++
++from laboratorio.tracedraw.atualizacao_por_modelo import ProtectedArtMismatch
++from laboratorio.tracedraw.importacao_pedido import contract
++from laboratorio.tracedraw.oauth_local import AuthError
++from laboratorio.tracedraw.producao_routes import attach
++from ponte_imposition import tracedraw_cdr as bridge
++from ponte_imposition.corel_service import model_data
++from ponte_imposition.editors import Editors
++from test_corel_opening import setup
++from test_tracedraw_abrir_cdr import primeira_abertura
++
++
++@pytest.mark.parametrize('aberto', [False, True])
++def test_corel_recupera_mesmo_mapa_em_outra_copia(tmp_path, monkeypatch, aberto):
++    service, group, original, calls, _ = setup(tmp_path, monkeypatch)
++    group[0]['_documento'] = 'produto-9'
++    group.append({**group[0], 'id': '8', 'frente': 'segunda-arte'})
++    manifest = original.with_name('documento.json')
++    record = json.loads(manifest.read_bytes())
++    record['models'] = model_data(map(contract, group))
++    record['pages'].append({**record['pages'][0], 'id': 2})
++    record['sources']['8'] = {'front': 'segunda-arte', 'back': None}
++    manifest.write_text(json.dumps(record), encoding='utf-8')
++    previous_map = manifest.read_bytes()
++    snapshot = {'models': [{'id': 7, 'status_arte': 'APROVADA_CLIENTE'}, {'id': 8}]}
++    service.source.sample_material.return_value = [{'id': '7'}, {'id': '8'}]
++    initial = service.adapter.call.side_effect
++    service.adapter.call.side_effect = lambda action,*args: aberto if action == 'is_open' else initial(action,*args)
++
++    if aberto:
++        with pytest.raises(AuthError, match=r'Salve com Ctrl\+S e feche'):
++            service.open_document(snapshot, group, {'model': 8, 'origin': 'recovery'}, {})
++        assert manifest.read_bytes() == previous_map
++        service.source.download_art.assert_not_called()
++    else:
++        result = service.open_document(snapshot, group, {'model': 8, 'origin': 'recovery'}, {})
++        work = json.loads(manifest.read_bytes())
++        assert result['recovery_draft'] == str(original.resolve())
++        assert original.with_name(work['file']).read_bytes() == b'from-pdf'
++        assert original.with_name(work['file']) != original
++        saved_map, = original.parent.glob('antes-recuperacao-*.json')
++        assert saved_map.read_bytes() == previous_map
++        assert [call.args[0] for call in service.source.download_art.call_args_list] == ['old', 'segunda-arte']
++        assert 'create' in calls
++    assert original.read_bytes() == b'local'
++    service.storage.archive.save.assert_not_called()
++
++
++@pytest.mark.parametrize('protected_available,aberto', [(True, False), (True, True), (False, False)])
++def test_tracedraw_recupera_mesmo_mapa_sem_alterar_rascunho(primeira_abertura, monkeypatch,
++                                                          protected_available, aberto):
++    row, service, archive, launch = primeira_abertura
++    row.update(modo='front', _documento='produto-17', frente='primeira-arte.pdf' if protected_available else None)
++    group = [row, {**row, 'id': '708', 'frente': 'segunda-arte.pdf'}]
++    snapshot = {'models': [{'id': int(row['id']), 'status_arte': 'APROVADA_CLIENTE'}, {'id': 708}]}
++    link = bridge.pointer(service, group)
++    key = 'a' * 64
++    original = link.parent / key / bridge.native_filename(group)
++    original.parent.mkdir(parents=True)
++    original.write_bytes(b'edicao nativa original')
++    pages = [{'id': index, 'largura_pt': 90 * bridge.PT, 'altura_pt': 50 * bridge.PT} for index in (1, 2)]
++    bridge.save_record(link, {'key': key, 'pages': pages, 'sources': bridge.group_source(group)})
++    previous_map = link.read_bytes()
++    document = {'format_version': 2, 'pages': [
++        {'id': page['id'], 'size': {'width': 90, 'height': 50}, 'layers': []} for page in pages]}
++    conversion = Mock(return_value=(document, False, pages))
++    monkeypatch.setattr(bridge, 'pdf_document', conversion)
++    monkeypatch.setattr(bridge, 'load_colors', lambda *args: {})
++    monkeypatch.setattr(bridge, 'load_editing_geometries', lambda *args: {entry['id']: None for entry in group})
++    monkeypatch.setattr(bridge, 'document_lock', lambda *args: nullcontext())
++    monkeypatch.setattr(bridge, 'processes_for', lambda *args: [1] if aberto else [])
++    monkeypatch.setattr(bridge, 'is_welcome_only', lambda *args: False)
++    monkeypatch.setattr('ponte_imposition.tracedraw_numeracao.refresh', Mock())
++
++    if aberto or not protected_available:
++        match = r'Salve com Ctrl\+S' if aberto else 'não tem todos os PDFs oficiais'
++        with pytest.raises(AuthError, match=match):
++            bridge.open_cdr(service, group, snapshot, model=708, origin='recovery')
++        launch.assert_not_called()
++        conversion.assert_not_called()
++        assert link.read_bytes() == previous_map
++    else:
++        opened = bridge.open_cdr(service, group, snapshot, model=708, origin='recovery')
++        assert opened['recovery_draft'] == str(original.resolve())
++        target = launch.call_args.args[1]
++        assert target != original and target.is_file()
++        assert json.loads(link.read_bytes())['key'] == target.parent.name
++        assert next(link.parent.glob('historico-*.json')).read_bytes() == previous_map
++        assert conversion.call_args.args[-1] is service.source.download_art
++    assert original.read_bytes() == b'edicao nativa original'
++    archive.download_copy.assert_not_called()
++    service.storage.archive.stage.assert_not_called()
++
++
++@pytest.mark.parametrize('editor', ['coreldraw', 'tracedraw'])
++def test_erro_protegido_informa_editor_para_recuperacao(tmp_path, editor):
++    service = Mock()
++    service.execute.side_effect = ProtectedArtMismatch('PDF protegido divergente')
++    editors = Editors(service if editor == 'tracedraw' else None,
++                      service if editor == 'coreldraw' else None, tmp_path)
++    editors.selected['123:7'] = {'documento': 'produto-9', 'modelos': [7],
++                                  'editor': 'tracedraw-cdr' if editor == 'tracedraw' else editor}
++    app = FastAPI()
++    attach(app, editors, tmp_path)
++    with TestClient(app) as client:
++        response = client.post('/api/editor/producao/prepare', json={
++            'data': {'order': 123, 'model': 7, 'use_open_editor': True, 'document_scope_v2': True},
++            'token': 'x' * 40,
++        })
++    assert response.status_code == 400
++    assert response.json() == {'message': 'PDF protegido divergente', 'code': 'protected_art_mismatch',
++                               'editor': editor}
++
++
++
++def test_abertura_avulso_identifica_modelo_herdado(primeira_abertura, monkeypatch):
++    from ponte_imposition.corel_service import inheritance_notice
++
++    row, service, archive, launch = primeira_abertura
++    row.update(modo='front', _documento=f'modelo-{row["id"]}')
++    group = [row]
++    pages = [{'id': 1, 'largura_pt': 90 * bridge.PT, 'altura_pt': 50 * bridge.PT}]
++    source = {'order': int(row['pedido']), 'model': 7}
++    info = {'source': source}
++    doc = {'format_version': 2, 'ids': {'next': 10},
++           'pages': [{'id': 1, 'size': {'width': 90, 'height': 50},
++                      'layers': [{'name': 'Imposition - pagina 1'}]}]}
++    monkeypatch.setattr(bridge, 'plan', lambda *args: ((row['id'], 'front', info),
++                        [(row['id'], 'front', 0, pages)], 'origem'))
++    monkeypatch.setattr(bridge, 'load_colors', lambda *args: {})
++    monkeypatch.setattr(bridge, 'load_editing_geometries', lambda *args: {row['id']: None})
++    monkeypatch.setattr('ponte_imposition.tracedraw_numeracao.refresh', Mock())
++    archive.download_copy.return_value = b'cdr original'
++    service.catalog.converter.converter.side_effect = lambda original, converted: converted.write_text(
++        json.dumps(doc), encoding='utf-8')
++    result = bridge.open_cdr(service, group, {})
++    assert 'Páginas copiadas do modelo 7' in result['message']
++    assert 'Páginas copiadas do modelo 7' in inheritance_notice(
++        group, {'native_copies': {row['id']: {'front': info}}})
++    assert json.loads(bridge.pointer(service, group).read_bytes())['inherited_model'] == 7
+diff --git a/tests/test_ponte_validacao_paginas.py b/tests/test_ponte_validacao_paginas.py
+new file mode 100644
+--- /dev/null
++++ b/tests/test_ponte_validacao_paginas.py
+@@ -0,0 +1,61 @@
++from types import SimpleNamespace
++
++import fitz
++import pytest
++
++from laboratorio.tracedraw.contratos import Modelo, Modo
++from laboratorio.tracedraw.oauth_local import AuthError
++from ponte_imposition.corel_adapter import CorelAdapter
++from ponte_imposition.corel_native_copy import validate_provisional_art
++
++
++@pytest.mark.parametrize('markers', [
++    [],
++    ['Imposition - pagina 2'],
++    ['Imposition - pagina 1', 'Imposition - pagina 2'],
++    ['Imposition - pagina 1', 'Imposition - pagina 1'],
++])
++def test_corel_recusa_pagina_sem_um_unico_marcador_correto(markers):
++    class Pages(list):
++        Count = 1
++
++    page = SimpleNamespace(SizeWidth=100, SizeHeight=50,
++                           Layers=[SimpleNamespace(Name=name) for name in markers])
++    document = SimpleNamespace(Pages=Pages([page]))
++    with pytest.raises(AuthError, match='associação de página'):
++        CorelAdapter._validate_page_map(document, [{'id': 1, 'largura_pt': 100, 'altura_pt': 50}])
++
++
++def pdf_de_paginas(*com_arte):
++    with fitz.open() as pdf:
++        for arte in com_arte:
++            page = pdf.new_page(width=100, height=50)
++            if arte:
++                page.draw_rect(fitz.Rect(3, 4, 35, 25))
++        return pdf.tobytes()
++
++
++@pytest.mark.parametrize('modo,multipaginas,folhas,sem_verso,com_verso', [
++    (Modo.DUPLEX, False, 1, {'arte': (True,), 'verso': (False,)},
++     {'arte': (True,), 'verso': (True,)}),
++    (Modo.VERSO_FIXO, True, 2, {'arte': (True, True), 'verso': (False,)},
++     {'arte': (True, True), 'verso': (True,)}),
++    (Modo.ALTERNADO, True, 2, {'arte': (True, False, True, False)},
++     {'arte': (True, True, True, True)}),
++])
++def test_verso_obrigatorio_de_modelo_novo(modo, multipaginas, folhas, sem_verso, com_verso):
++    model = Modelo('empresa', '1', '2', '3', modo, multipaginas=multipaginas, folhas=folhas)
++    with pytest.raises(AuthError, match='arte de verso') as error:
++        validate_provisional_art(model, {face: pdf_de_paginas(*pages) for face, pages in sem_verso.items()},
++                                 'CorelDRAW')
++    assert ('Marcar Pronto' in str(error.value)) is (not multipaginas)
++    validate_provisional_art(model, {face: pdf_de_paginas(*pages) for face, pages in com_verso.items()},
++                             'TraceDraw')
++
++
++@pytest.mark.parametrize('modo', [Modo.FRENTE, Modo.REPETIDO])
++def test_modo_de_um_pdf_nao_exige_arte_de_verso_propria(modo):
++    model = Modelo('empresa', '1', '2', '3', modo, multipaginas=True)
++    validate_provisional_art(model, {'arte': pdf_de_paginas(True)}, 'CorelDRAW')
++    with pytest.raises(AuthError, match='arte de frente'):
++        validate_provisional_art(model, {'arte': pdf_de_paginas(False)}, 'TraceDraw')
+diff --git a/tests/test_tracedraw_abrir_cdr.py b/tests/test_tracedraw_abrir_cdr.py
+--- a/tests/test_tracedraw_abrir_cdr.py
++++ b/tests/test_tracedraw_abrir_cdr.py
+@@ -1,4 +1,5 @@
+ import os
++import gzip
+ import json
+ from base64 import b64decode, b64encode
+ from pathlib import Path
+@@ -24,6 +25,45 @@
+             page = pdf.new_page(width=width*72/25.4, height=height*72/25.4)
+             page.draw_rect(page.rect, color=None, fill=color)
+         return b64encode(pdf.tobytes()).decode()
++
++
++
++def preservar_marcadores_da_origem_sintetica(converter, page_ids):
++    # O CDR de teste é exportado de um PDF. Simula as camadas técnicas que o Corel grava.
++    convert = converter.converter
++
++    def convert_with_markers(source, target):
++        result = convert(source, target)
++        if source.suffix == '.cdr' and target.suffix == '.tdraw':
++            document, compressed = bridge.read_document(target)
++            for page, page_id in zip(document['pages'], page_ids, strict=True):
++                marker = dict(page['layers'][0], name=f'Imposition - pagina {page_id}', shapes=[],
++                              id=document['ids']['next'], printable=False, locked=True)
++                page['layers'].append(marker)
++                document['ids']['next'] += 1
++            payload = json.dumps(document, ensure_ascii=False).encode('utf-8')
++            target.write_bytes(gzip.compress(payload) if compressed else payload)
++        return result
++
++    converter.converter = convert_with_markers
++
++
++def desenhar_arte_de_teste(service, document):
++    from copy import deepcopy
++
++    artwork_pdf = service.root / 'arte-teste.pdf'
++    artwork_tdraw = service.root / 'arte-teste.tdraw'
++    with fitz.open() as pdf:
++        page = pdf.new_page(width=90 * bridge.PT, height=50 * bridge.PT)
++        page.draw_rect(fitz.Rect(10, 10, 20, 20))
++        pdf.save(artwork_pdf)
++    service.catalog.converter.converter(artwork_pdf, artwork_tdraw)
++    example, _ = bridge.read_document(artwork_tdraw)
++    artwork = example['pages'][0]['layers'][0]['shapes'][0]
++    for page in document['pages']:
++        shape = deepcopy(artwork)
++        bridge.reassign_ids(shape, document['ids'])
++        next(layer for layer in page['layers'] if layer['printable'])['shapes'].append(shape)
+
+
+ def referencia(page, name):
+@@ -102,7 +142,11 @@
+     assert opened['document_models'] == [101, 102]
+     launch.assert_called_once_with(service.catalog.executable, local)
+     assert local.read_bytes() == before
+-    assert json.loads(link.read_text(encoding='utf-8')) == {**record, 'sources':bridge.group_source(group)}
++    assert opened['document_sources'] == {}
++    assert json.loads(link.read_text(encoding='utf-8')) == {
++        **record, 'sources': bridge.group_source(group),
++        'unsynced_faces': {'101': ['back', 'front'], '102': ['back', 'front']},
++    }
+     assert not archive.mock_calls
+     assert not service.storage.archive.mock_calls
+     assert not service.source.mock_calls
+@@ -134,8 +178,9 @@
+     with pytest.raises(AuthError, match='TraceDraw ainda não abriu'):
+         bridge.open_cdr(service, group, snapshot)
+
+-    updated = {**record, 'sources':bridge.group_source(group)}
+-    assert json.loads(link.read_text(encoding='utf-8')) == {**updated, 'references_pending':True}
++    updated = {**record, 'sources': bridge.group_source(group),
++               'unsynced_faces': {'101': ['back', 'front'], '102': ['back', 'front']}}
++    assert json.loads(link.read_text(encoding='utf-8')) == {**updated, 'references_pending': True}
+     with pytest.raises(AuthError, match='concluir a preparação.*Atualizar'):
+         bridge.prepare_saved(service, snapshot, group)
+     service.storage.archive.stage.assert_not_called()
+@@ -164,7 +209,7 @@
+         {'id':row['id'], 'model':{}, 'row':{}, 'num':{'elements':[text_element, qr], 'print_mode':mode}}]
+     service.source._rows.return_value = [dict(id=1, width_mm=90, height_mm=50,
+         pdf_base64=cor_pdf(90,50,(1,0,0),(0,1,0)))]
+-    row['modo'] = mode
++    row.update(modo=mode, _documento=f"modelo-{row['id']}")
+     group = [row]
+     bridge.open_cdr(service, group, {})
+     output = launch.call_args.args[1]
+@@ -234,14 +279,24 @@
+     service.state = Mock(return_value={})
+     service.put = Mock()
+     service.source._rows.return_value = [dict(id=1, width_mm=90, height_mm=50)]
+-    draft = bridge.prepare_saved(service, {'models':[{'id':1008886}]}, group)
++    snapshot = {'models': [{'id': 1008886}]}
++    with pytest.raises(AuthError, match='sem arte de origem'):
++        bridge.prepare_saved(service, snapshot, group)
++    service.storage.archive.stage.assert_not_called()
++
++    edited, _ = bridge.read_document(output)
++    desenhar_arte_de_teste(service, edited)
++    output.write_text(json.dumps(edited), encoding='utf-8')
++    saved = output.read_bytes()
++    draft = bridge.prepare_saved(service, snapshot, group)
+     assert draft['document_models'] == [1008886]
+     assert draft['drafts'][0]['numbering_id'] == 'num-50'
+     assert set(draft['drafts'][0]['files']) == ({'front', 'back'} if mode == 'duplex' else {'front'})
+     assert service.storage.archive.stage.call_args.args[1] == saved
+     for url in draft['drafts'][0]['files'].values():
+         with fitz.open(stream=b64decode(url.split(',')[1]), filetype='pdf') as exported:
+-            assert not exported[0].get_drawings() and not exported[0].get_images() and not exported[0].get_text()
++            assert len(exported[0].get_drawings()) == 1
++            assert not exported[0].get_images() and not exported[0].get_text()
+
+
+ @pytest.mark.parametrize('origin', ['CDR indisponível', 'CDR anterior', 'TraceDraw anterior'])
+@@ -355,7 +410,8 @@
+     path = launch.call_args.args[1]
+     document, _ = bridge.read_document(path)
+     document['pages'][0]['name'] = 'Arte editada e salva'
+-    path.write_text(json.dumps(document),encoding='utf8')
++    desenhar_arte_de_teste(service, document)
++    path.write_text(json.dumps(document), encoding='utf-8')
+     original = path.read_bytes()
+     # O modelo adicionado agora tem sua própria numeração. A lista pode vir fora de ordem.
+     service.source.sample_material.return_value = [sample('102',30), samples[0]]
+@@ -387,7 +443,8 @@
+                                    tuple(bridge.contract(r) for r in group),service.root)
+     for parts in files.values():
+         with fitz.open(stream=b64decode(parts['front'].split(',')[1]),filetype='pdf') as exported:
+-            assert not exported[0].get_images() and not exported[0].get_drawings()
++            assert not exported[0].get_images()
++            assert len(exported[0].get_drawings()) == 1
+
+
+ @pytest.mark.parametrize('copied_before', [False, True])
+@@ -481,6 +538,7 @@
+         pytest.skip('Requer TraceDraw instalado')
+     service.catalog.converter = Conversor(cli)
+     service.catalog.executable = cli
++    preservar_marcadores_da_origem_sintetica(service.catalog.converter, (1, 2))
+     monkeypatch.setattr('ponte_imposition.tracedraw_numeracao.refresh',Mock())
+     row.update(modo='front',width_mm=55,height_mm=30)
+     service.source._rows.return_value=[dict(id=1,width_mm=55,height_mm=30)]
+@@ -568,7 +626,9 @@
+     archive.copy_info.side_effect=lambda model,face: dict(available=True,url=None,source={'order':123,'model':99},
+                  source_face=face, metadata=meta, receipt=receipt, binding=model+face)
+     archive.download_copy.return_value = original
+-    service=SimpleNamespace(root=tmp_path, source=Mock(), catalog=SimpleNamespace(converter=Conversor(cli),executable=cli))
++    service=SimpleNamespace(root=tmp_path, source=Mock(), active_document=None,
++                            catalog=SimpleNamespace(converter=Conversor(cli),executable=cli))
++    preservar_marcadores_da_origem_sintetica(service.catalog.converter, (1, 2))
+     service.source._rows.return_value=[dict(id=1,width_mm=50.8,height_mm=25.4,
+         margem_esquerda_mm=1,margem_direita_mm=1,margem_superior_mm=1,margem_inferior_mm=1)]
+     with patch.object(bridge,'RemoteDrive',return_value=archive),patch.object(bridge,'open_or_focus') as launch:
+@@ -780,3 +840,59 @@
+     archive.select([{**current,'produto':'18'}])
+     with pytest.raises(PublicacaoRecusada, match='Recibo remoto divergente'):
+         archive.latest_info()
++
++
++
++@pytest.mark.parametrize('layer_names', [[], ['Imposition - pagina 2'],
++                                         ['Imposition - pagina 1', 'Imposition - pagina 2']])
++def test_mapa_nativo_divergente_oferece_copia_confirmada_de_pdf(primeira_abertura, monkeypatch, layer_names):
++    row, service, archive, launch = primeira_abertura
++    row.update(modo='front', frente='arte-vigente.pdf')
++    group = [row]
++    document_root = bridge.pointer(service, group)
++    native = service.root / 'cdr-original.cdr'
++    native.write_bytes(b'cdr original')
++    source_pages = [{'id': 1, 'largura_pt': 90 * bridge.PT, 'altura_pt': 50 * bridge.PT}]
++    metadata = {'editor': 'coreldraw',
++                'models': [{key: row[key] for key in ('empresa', 'pedido', 'produto', 'id', 'modo')}],
++                'reference': {'corel_pages': source_pages}}
++    info = {'available': True, 'url': row['frente'], 'metadata': metadata,
++            'source': {'order': int(row['pedido']), 'model': int(row['id'])},
++            'source_face': 'front', 'receipt': {'sha256': sha256(native.read_bytes()).hexdigest()},
++            'binding': 'origem-testemunhada'}
++    archive.copy_info.return_value = info
++    archive.download_copy.return_value = native.read_bytes()
++    def converted_document(layers):
++        return {'format_version': 2, 'ids': {'next': 10}, 'pages': [
++            {'id': 1, 'size': {'width': 90, 'height': 50}, 'layers': layers}]}
++
++    def convert(source, target):
++        assert source.read_bytes() == b'cdr original'
++        target.write_text(json.dumps(converted_document([{'name': label} for label in layer_names])),
++                          encoding='utf8')
++
++    service.catalog.converter.converter.side_effect = convert
++    pdf_copy = Mock(return_value=(converted_document([]), False, source_pages))
++    monkeypatch.setattr(bridge, 'load_colors', lambda *args: {})
++    monkeypatch.setattr(bridge, 'load_editing_geometries', lambda *args: {row['id']: {}})
++    monkeypatch.setattr(bridge, 'resize_pages', Mock())
++    monkeypatch.setattr(bridge, 'pdf_document', pdf_copy)
++    monkeypatch.setattr('ponte_imposition.tracedraw_numeracao.refresh', Mock())
++
++    question = bridge.open_cdr(service, group, {})
++    assert question['requires_selection'] and question['pdf_available']
++    assert 'difere do mapa do CDR' in question['message']
++    assert not document_root.exists()
++    launch.assert_not_called()
++    pdf_copy.assert_not_called()
++
++    with pytest.raises(AuthError, match='origem do CDR mudou'):
++        bridge.open_cdr(service, group, {}, origin='pdf', selection_token='token-vencido')
++    pdf_copy.assert_not_called()
++
++    result = bridge.open_cdr(service, group, {}, origin='pdf', selection_token=question['selection_token'])
++    assert result['document_models'] == [int(row['id'])]
++    assert result['document_sources'] == {row['id']: {'front': row['frente'], 'back': None}}
++    assert native.read_bytes() == b'cdr original'
++    assert launch.call_args.args[1] != native and launch.call_args.args[1].is_file()
++    pdf_copy.assert_called_once()
+diff --git a/tracedraw_publicacao.py b/tracedraw_publicacao.py
+--- a/tracedraw_publicacao.py
++++ b/tracedraw_publicacao.py
+@@ -19,6 +19,10 @@
+
+ class PublicacaoRecusada(ValueError):
+     pass
++
++
++class DocumentoNaoPublicado(PublicacaoRecusada):
++    """Falha SQL com rollback confirmado, distinta de resposta perdida."""
+
+
+ class Storage(Protocol):
+@@ -65,10 +69,22 @@
+         if not isinstance(data,dict):raise PublicacaoRecusada('Recibo de publicacao invalido.')
+         return data
+
+-    def commit_document(self,order,expected,payloads):
+-        response=self.http.post(BASE+'/rest/v1/rpc/imposition_tracedraw_atualizar_documento',
+-            headers=self.headers(),json={'p_pedido':order,'p_esperados':expected,'p_itens':payloads},follow_redirects=False)
++    def commit_document(self,order,expected,payloads,*,model=None,document=None):
++        rpc='imposition_tracedraw_atualizar_documento'
++        body={'p_pedido':order,'p_esperados':expected,'p_itens':payloads}
++        if document is not None:
++            rpc += '_v2'
++            body.update(p_modelo=model,p_documento=document)
++        response=self.http.post(BASE+'/rest/v1/rpc/'+rpc,
++            headers=self.headers(),json=body,follow_redirects=False)
+         if response.status_code!=200:
++            if document is not None:
++                try:
++                    error=response.json()
++                except ValueError:
++                    error={}
++                if isinstance(error,dict) and error.get('code') in ('40001','42501','P0001','22023','23505'):
++                    raise DocumentoNaoPublicado('O banco recusou a atualização. Reabra o pedido para conferir o documento e os vínculos.')
+             raise PublicacaoRecusada('Documento nao confirmado. Nenhum modelo deste lote foi confirmado pela ponte; consulte antes de repetir.')
+         result=response.json()
+         if not isinstance(result,list):raise PublicacaoRecusada('Recibos do documento invalidos.')
+@@ -124,6 +140,8 @@
+     pdfs: Mapping[str, bytes]
+     samples: Mapping[str, bytes]
+     editor: str = 'tracedraw'
++    sample_signature: str | None = None
++    pdf_structure: Mapping | None = None
+
+
+ def validate(candidate: Candidate):
+@@ -207,6 +225,9 @@
+                 'included_at':candidate.included_at.isoformat()}
+     # origem identifica o protocolo legado; editor identifica quem gerou a arte.
+     manifest['editor'] = candidate.editor
++    if candidate.sample_signature is not None:
++        manifest['assinatura_amostra_v2'] = candidate.sample_signature
++        manifest['estrutura_pdf_v2'] = candidate.pdf_structure
+     if candidate.drive_receipt.get('staged'):
+         manifest.pop('drive_id')
+         manifest.update(backup_job_id=candidate.drive_receipt['id'],backup_status='pending')
+@@ -229,7 +250,7 @@
+     return confirm(payload,repository.commit(payload))
+
+
+-def publish_document(candidates,storage,repository,inspect_pdf,expected,previous=None):
++def publish_document(candidates,storage,repository,inspect_pdf,expected,previous=None,*,model=None,document=None,before_commit=None):
+     from concurrent.futures import ThreadPoolExecutor
+     if not candidates or len({c.model for c in candidates})!=len(candidates) or len({c.order for c in candidates})!=1:
+         raise PublicacaoRecusada('Documento incompleto ou ambiguo.')
+@@ -239,7 +260,10 @@
+         for face,content in c.pdfs.items():inspect_pdf(face,content)
+     with ThreadPoolExecutor(max_workers=2) as pool:
+         payloads=list(pool.map(lambda c:stage(c,storage,inspect_pdf,(previous or {}).get(c.model)),candidates))
+-    receipts=repository.commit_document(candidates[0].order,expected,payloads)
++    scope = {'model':model,'document':document} if document is not None else {}
++    if before_commit:
++        before_commit(payloads)
++    receipts=repository.commit_document(candidates[0].order,expected,payloads,**scope)
+     if len(receipts)!=len(payloads):raise PublicacaoRecusada('Documento sem todos os recibos.')
+     by_operation={r.get('operacao'):r for r in receipts}
+     if len(by_operation)!=len(payloads):raise PublicacaoRecusada('Recibos repetidos.')

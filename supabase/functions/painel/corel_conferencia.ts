@@ -14,7 +14,7 @@ export async function baixarCdrConferencia(req: Request, base: string, consultar
   }
   const headers = new Headers({authorization: auth, "x-order": pedido, "x-model": modelo,
     "x-document": documento + "-coreldraw", "x-kind": "native"});
-  async function ler(acao: "latest" | "download") {
+  async function ler(acao: "conference" | "download") {
     const r = await consultar(base + "/functions/v1/ponte-drive/" + acao,
       {method: "POST", headers, redirect: "error"});
     if (!r.ok) {
@@ -24,7 +24,7 @@ export async function baixarCdrConferencia(req: Request, base: string, consultar
     }
     return r;
   }
-  const latest = await (await ler("latest")).json();
+  const latest = await (await ler("conference")).json();
   if (!latest) throw new Recusa(404, "Não há CDR de conferência disponível no Drive.");
   const {metadata, receipt} = latest;
   if (metadata?.editor !== "coreldraw" || !Array.isArray(metadata.models) ||

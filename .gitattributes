@@ -2,3 +2,4 @@
 /sql/qr12_camarote_20261117.sql text eol=lf
 /sql/qr12_camarote_20261117_rollback.sql text eol=lf
 /tests/fixtures/qr12_pre_camarote.sql text eol=lf
+/ferramentas/ponte-1.10.40/ponte-1.10.40.patch text eol=lf
