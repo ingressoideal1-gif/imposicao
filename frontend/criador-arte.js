@@ -1405,6 +1405,65 @@ function updateUndoRedoButtonsUI() {
     }
 }
 
+async function corrigirBordaTransparenteDoPdf(pdfDoc, pngImage, pdfLibObj) {
+    const { PDFArray, PDFName, PDFRawStream, decodePDFRawStream } = pdfLibObj;
+    await pngImage.embed();
+
+    const obter = (fluxo, chave) => fluxo.dict.get(PDFName.of(chave));
+    const valor = (fluxo, chave) => obter(fluxo, chave)?.toString();
+    const imagem = pdfDoc.context.lookup(pngImage.ref);
+    if (!(imagem instanceof PDFRawStream) || valor(imagem, 'Subtype') !== '/Image'
+        || valor(imagem, 'ColorSpace') !== '/DeviceRGB' || valor(imagem, 'BitsPerComponent') !== '8'
+        || valor(imagem, 'Filter') !== '/FlateDecode' || obter(imagem, 'DecodeParms')
+        || obter(imagem, 'Decode') || obter(imagem, 'Mask')) return;
+
+    const referenciaMascara = obter(imagem, 'SMask');
+    if (!referenciaMascara) return;
+    const mascara = pdfDoc.context.lookup(referenciaMascara);
+    if (!(mascara instanceof PDFRawStream) || valor(mascara, 'Subtype') !== '/Image'
+        || valor(mascara, 'ColorSpace') !== '/DeviceGray' || valor(mascara, 'BitsPerComponent') !== '8'
+        || valor(mascara, 'Filter') !== '/FlateDecode' || obter(mascara, 'DecodeParms')
+        || obter(mascara, 'Matte')) return;
+
+    const decode = obter(mascara, 'Decode');
+    if (decode && (!(decode instanceof PDFArray) || decode.size() !== 2
+        || decode.get(0).toString() !== '0' || decode.get(1).toString() !== '1')) return;
+
+    const { width: largura, height: altura } = pngImage;
+    if (valor(mascara, 'Width') !== String(largura) || valor(mascara, 'Height') !== String(altura)) return;
+
+    const alfa = decodePDFRawStream(mascara).decode();
+    const pixels = largura * altura;
+    if (alfa.length !== pixels) return;
+
+    // O defeito confirmado vem da transição de uma borda clara reta para a
+    // faixa preta invisível que o canvas exporta à direita da arte.
+    let inicioFaixa = largura;
+    while (inicioFaixa > 0 && alfa[inicioFaixa - 1] === 0) inicioFaixa--;
+    if (inicioFaixa === 0 || inicioFaixa === largura) return;
+
+    const rgb = decodePDFRawStream(imagem).decode();
+    if (rgb.length !== pixels * 3) return;
+    for (let y = 0; y < altura; y++) {
+        const limite = y * largura + inicioFaixa;
+        const borda = (limite - 1) * 3;
+        if (alfa[limite - 1] === 0 || rgb[borda] < 254 || rgb[borda + 1] < 254 || rgb[borda + 2] < 254) return;
+
+        for (let i = limite; i < (y + 1) * largura; i++) {
+            if (alfa[i] !== 0 || rgb[3 * i] !== 0 || rgb[3 * i + 1] !== 0 || rgb[3 * i + 2] !== 0) return;
+        }
+    }
+
+    // A cor da borda só preenche o RGB sob alfa zero. A máscara fica intacta.
+    for (let y = 0; y < altura; y++) {
+        const inicio = (y * largura + inicioFaixa) * 3;
+        const corDaBorda = rgb.subarray(inicio - 3, inicio);
+        for (let i = inicio; i < (y + 1) * largura * 3; i += 3) rgb.set(corDaBorda, i);
+    }
+    const corrigido = pdfDoc.context.flateStream(rgb);
+    pdfDoc.context.assign(pngImage.ref, PDFRawStream.of(imagem.dict.clone(), corrigido.getContents()));
+}
+
 /**
  * 💾 Salvar Arte no Modelo
  */
@@ -1454,6 +1513,7 @@ async function salvarArteDoEditor() {
                 const pngBase64 = base64PngUrl.split(',')[1];
                 const pngBytes = Uint8Array.from(atob(pngBase64), c => c.charCodeAt(0));
                 const pngImage = await pdfDoc.embedPng(pngBytes);
+                await corrigirBordaTransparenteDoPdf(pdfDoc, pngImage, pdfLibObj);
 
                 const page = pdfDoc.addPage([widthPts, heightPts]);
                 page.drawImage(pngImage, {
