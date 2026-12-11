@@ -1,6 +1,6 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 
-async function transport({editor='coreldraw',cancel=false,old=false,missingEditor=false}={}) {
+async function transport({editor='coreldraw',cancel=false,old=false,missingEditor=false,pilot=true}={}) {
  const requests=[],notices=[];let dialogs=0,adapter;
  const traceDraw=editor==='tracedraw';
  const attachmentUrl=traceDraw?'https://example.test/image.png':'https://example.test/file.pdf';
@@ -12,12 +12,17 @@ async function transport({editor='coreldraw',cancel=false,old=false,missingEdito
   }};}
  const ctx={window:{ImpositionTraceDraw:{configure:x=>adapter=x}},document:{createElement:node,body:{append(){}}},
   toast:(...args)=>notices.push(args),setTimeout,clearTimeout,AbortController,
-  supabaseClient:{auth:{getSession:async()=>({data:{session:{access_token:'synthetic'}}})}},
+  supabaseClient:{auth:{getSession:async()=>({data:{session:{access_token:'synthetic'}}})},
+    rpc:async(name,params)=>{
+      assert.equal(name,'imposition_tracedraw_pedido_habilitado');
+      assert.equal(params.p_pedido,10);
+      return {data:pilot};
+    }},
   fetch:async(url,options)=>{
    if(url.endsWith('/health'))return {ok:true,json:async()=>({
     application:'Ponte Imposition',protocol:1,direct_transport:true,ready:true,
     editors:missingEditor?['coreldraw']:['coreldraw','tracedraw'],
-    features:old?(traceDraw?['anexos-corel']:[]):['anexos-corel','anexos-tracedraw']
+    features:old?(traceDraw?['anexos-corel']:[]):['anexos-corel','anexos-tracedraw',...(pilot?['documentos-arte-v2']:[])]
    })};
    assert.equal(url,'http://localhost:9012/api/editor/producao/attachment');
    const data=JSON.parse(options.body).data;requests.push(data);
@@ -42,6 +47,7 @@ async function transport({editor='coreldraw',cancel=false,old=false,missingEdito
  for(const data of requests){
   assert.equal(data.editor,editor);
   assert.equal(data.order,10);
+   assert.equal(data.document_scope_v2,pilot || undefined);
   assert.equal(data.attachment_url,attachmentUrl);
  }
  if(cancel){assert.equal(requests.length,1);assert.match(notices[0][0],/cancelada/);return;}
@@ -97,6 +103,7 @@ async function list() {
 }
 (async()=>{
  await transport();
+ await transport({pilot:false});
  await transport({cancel:true});
  await transport({old:true});
  await transport({editor:'tracedraw'});

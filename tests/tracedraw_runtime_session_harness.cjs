@@ -39,7 +39,12 @@ async function conferirDownload(multipaginas) {
   window:{ImpositionTraceDraw:{configure:v=>adapter=v}},API_PAINEL:'https://painel.invalid',
   URLSearchParams,URL:{createObjectURL:()=> 'blob:teste',revokeObjectURL(){}},setTimeout:fn=>fn(),
   document:{body:{append(){}},createElement:()=>link},
-  supabaseClient:{auth:{getSession:async()=>({data:{session:{access_token:'synthetic'}}})}},
+  supabaseClient:{auth:{getSession:async()=>({data:{session:{access_token:'synthetic'}}})},
+   rpc:async(name,params)=>{
+    assert.equal(name,'imposition_tracedraw_documento_resolver');
+    assert.deepEqual({...params},{p_pedido:123,p_modelo:7,p_reservar:false});
+    return {data:{documento:multipaginas?'modelo-7':'produto-45',modelos:[7],escopo:multipaginas?'modelo':'produto',habilitado:true}};
+   }},
   fetch:async(url,opts)=>{
    const pedido=new URL(url);
    assert.equal(pedido.pathname,'/api/corel/conferencia');
@@ -48,7 +53,7 @@ async function conferirDownload(multipaginas) {
    return new Response('cdr',{headers:{'Content-Type':'application/octet-stream'}});
   }
  });
- await adapter.baixarCdr({order:'123',model:'7',item:{id_produto:45,modo_pdf:multipaginas}});
+ await adapter.baixarCdr({order:'123',model:'7',item:{id_produto:45,modo_pdf:false}});
  assert.equal(baixados,1);assert.equal(link.download,'Pedido-123-Modelo-7-conferencia.cdr');
 }
 async function conferirNumeracaoDaComposicao() {
