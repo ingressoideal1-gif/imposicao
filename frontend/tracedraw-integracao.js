@@ -4,17 +4,48 @@
   let adapter = null, busy = false, pasting = false;
   const mounted = new Map();
   const pendingClears = [];
-  const pasted = new Set();
+  const storageFallback = new Map();
   const pasteKey = b => `imposition_corel_colagem_${b.order}_${b.model}`;
-  function pendingPaste(b) {
-    const key = pasteKey(b);
-    try { return pasted.has(key) || localStorage.getItem(key) === '1'; }
-    catch (_) { return pasted.has(key); }
+  const receiptKey = b => `imposition_ponte_recibo_${b.order}_${b.model}`;
+  function readFlag(key) {
+    if (storageFallback.has(key)) return storageFallback.get(key);
+    try { return localStorage.getItem(key); } catch (_) { return null; }
   }
-  function markPaste(b, pending) {
-    const key = pasteKey(b);
-    if (pending) pasted.add(key); else pasted.delete(key);
-    try { if (pending) localStorage.setItem(key, '1'); else localStorage.removeItem(key); } catch (_) {}
+  function writeFlag(key, raw) {
+    try {
+      if (raw) localStorage.setItem(key, raw); else localStorage.removeItem(key);
+      storageFallback.delete(key);
+    } catch (_) { storageFallback.set(key,raw); }
+  }
+  function storedFaces(key) {
+    const faces={};
+    for (const side of ['front','back','legacy']) {
+      const token=readFlag(key+'_'+side);
+      if (token) faces[side]=token;
+    }
+    return faces;
+  }
+  function pendingFaces(b) {
+    const key=pasteKey(b), faces=storedFaces(key);
+    if (!Object.keys(faces).length && readFlag(key)==='1') faces.legacy='1';
+    return faces;
+  }
+  function pendingPaste(b) {
+    return Object.keys(pendingFaces(b)).length > 0;
+  }
+  function confirmFaces(b, before, sources, legacyEditor=false) {
+    const key=pasteKey(b);
+    const current = pendingFaces(b);
+    const matches = side => sources && Object.hasOwn(sources, side) &&
+      (sources[side] || null) === (b.item[side === 'front' ? 'arte_url' : 'verso_arte_url'] || null);
+    for (const side of Object.keys(before)) {
+      if (current[side] === before[side] &&
+          (legacyEditor || (side === 'legacy' ? matches('front') && matches('back') : matches(side)))) {
+        writeFlag(key+'_'+side,null);
+        delete current[side];
+      }
+    }
+    if (!Object.keys(current).length && !Object.keys(storedFaces(key)).length) writeFlag(key,null);
   }
   function label(entry) {
     if (entry?.art_origin !== 'tracedraw' || !Number.isInteger(entry.art_revision)) return '';
@@ -48,6 +79,16 @@
       const consulta = somenteConferencia(b.item);
       b.trace.disabled = b.open.disabled || consulta;
       b.gab.disabled = b.update.disabled = b.open.disabled || consulta;
+      if (b.recovery) b.recovery.disabled = b.update.disabled;
+      if (readFlag(receiptKey(b))) {
+        if (!b.receiptButton) {
+          const button=document.createElement('button');
+          button.type='button'; button.className='btn btn-sm btn-secondary';
+          button.textContent='Conferir envio anterior'; button.style.gridColumn='1 / -1';
+          button.onclick=()=>action(b,'check_receipt'); b.controls.append(button); b.receiptButton=button;
+        }
+        b.receiptButton.disabled=b.open.disabled;
+      } else if (b.receiptButton) { b.receiptButton.remove(); b.receiptButton=null; }
       b.open.title = consulta ? 'Baixar o CDR do Drive para conferência' : 'Abrir no CorelDRAW';
       b.badge.textContent = label(b.entry);
       b.badge.hidden = !b.badge.textContent;
@@ -57,39 +98,98 @@
     return window.modeloEstaAprovado?.(item) || [item.status_impressao, item.impressao]
       .some(status => String(status || '').trim().toUpperCase() === 'IMPRESSO');
   }
-  async function action(binding, name, editor, face) {
+  async function action(binding, name, editor, face, origin) {
     if (busy || pasting || !adapter.canEdit()) return;
     const consulta = somenteConferencia(binding.item);
-    if (consulta && (name !== 'open' || editor === 'tracedraw')) return;
+    const checkReceipt=name==='check_receipt';
+    if (consulta && !checkReceipt && (name !== 'open' || editor === 'tracedraw')) return;
     const started=Date.now();
     busy = true; refresh();
+    const earlierFeedback = binding.feedback.textContent;
     binding.feedback.textContent = name === 'open' ? `Abrindo no ${editor==='coreldraw'?'CorelDRAW':'TraceDraw'}…` : 'Preparando…';
     try {
       const identity = {order:Number(binding.order), model:Number(binding.model),editor:'coreldraw'};
-      if (consulta) {
+      if (consulta && !checkReceipt) {
         binding.feedback.textContent = 'Buscando o CDR no Drive…';
         await adapter.baixarCdr(binding);
         binding.feedback.textContent = 'Download do CDR de conferência iniciado.';
         return;
       }
+      const resolved = adapter.resolveDocument ? await adapter.resolveDocument(binding) : null;
+      if (resolved?.nova_reserva_pausada) throw Error('A abertura de novos arquivos está pausada para este pedido. O modelo ' +
+        binding.model + ' aguarda a reativação.');
+      const scope = resolved?.habilitado === true ? resolved : null;
+      const documentIds = scope && new Set(scope.modelos.map(String));
+      if (scope) Object.assign(identity,{document_scope_v2:true,documento:scope.documento});
+      const members = [...mounted.values()].filter(b => b.order===binding.order && b.controls.isConnected &&
+        (!documentIds || documentIds.has(b.model)));
+      const beforeOpen = new Map(members.map(b => [b.model,pendingFaces(b)]));
       if(name==='clear')identity.face=face;
       if(editor)identity.editor=editor;
+      if (origin === 'recovery') {
+        if (!scope || !await adapter.confirmRecovery()) { binding.feedback.textContent=earlierFeedback; return; }
+        identity.origin=origin;
+      }
       if(name==='open'&&editor==='coreldraw'&&binding.gab.checked)identity.gabarito=true;
       let result;
-      if (name === 'update') {
-        if ([...mounted.values()].some(b => b.order === binding.order && pendingPaste(b)))
-          throw Error('Há arte colada neste pedido. Abra os modelos colados no editor escolhido e confira as páginas antes de Atualizar.');
+      if (name === 'update' || checkReceipt) {
+        const marker=readFlag(receiptKey(binding));
+        let prior;
+        if (checkReceipt && marker) try { prior=JSON.parse(marker); } catch (_) {}
+        if (checkReceipt && (!scope || scope.documento!==prior?.documento ||
+            !['coreldraw','tracedraw'].includes(prior.editor))) throw Error('O envio anterior pertence a outro documento.');
+        const pending = [];
+        for (const model of documentIds || members.map(b=>b.model)) {
+          const faces = Object.keys(pendingFaces({order:binding.order,model}));
+          if (faces.length) pending.push(model + ' (' + faces.map(side =>
+            side === 'front' ? 'frente' : side === 'back' ? 'verso' : 'conferir faces').join(' e ') + ')');
+        }
+        if (!checkReceipt && pending.length) throw Error('Há arte colada no modelo ' + pending.join(', ') +
+          '. Abra o documento no editor escolhido e confira as páginas antes de Atualizar.');
         delete identity.editor;
-        const draft = await adapter.request('prepare', {...identity,use_open_editor:true});
+        if (checkReceipt) binding.feedback.textContent='Conferindo o recibo no banco…';
+        const draft = await adapter.request('prepare', {...identity,...(checkReceipt ?
+          {editor:prior.editor,confirm_pending_only:true} : {use_open_editor:true})});
         identity.editor = draft.editor || 'coreldraw';
         const preparedAt=Date.now();
+        if (scope && (draft.documento !== scope.documento || !Array.isArray(draft.document_models) ||
+            draft.document_models.length !== documentIds.size ||
+            new Set(draft.document_models.map(String)).size !== documentIds.size ||
+            draft.document_models.some(id=>!documentIds.has(String(id))))) {
+          throw Error('A composição do documento mudou. Reabra o cartão para conferir as páginas.');
+        }
+        if (checkReceipt && draft.recovered !== true) {
+          binding.feedback.textContent='O banco ainda não confirmou esse envio. Confira o estado antes de repetir a atualização.';
+          return;
+        }
         if(!Array.isArray(draft.drafts))throw Error('A ponte está executando a versão antiga, que atualiza apenas um modelo. Reinicie a ponte antes de publicar o documento.');
+        if (scope && draft.recovered === true) {
+          const receipts = draft.receipts, models = draft.models;
+          if (draft.confirmed !== true || draft.atomic_document !== true || draft.drafts.length ||
+              !Array.isArray(models) || !models.length || !Array.isArray(receipts) || receipts.length !== models.length ||
+              new Set(receipts.map(row=>row.operacao)).size !== models.length ||
+              (checkReceipt && (!Array.isArray(prior.parts) || prior.parts.length!==receipts.length ||
+                prior.parts.some(p=>!receipts.some(r=>r.operacao===p.operation && Number(r.modelo)===p.model)))) ||
+              new Set(models.map(String)).size !== models.length || models.some(model=>
+                !documentIds.has(String(model)) || !receipts.some(row=>row.operacao &&
+                  Number(row.pedido)===identity.order && String(row.modelo)===String(model)))) {
+            throw Error('Não foi possível confirmar os recibos da tentativa anterior.');
+          }
+          if (readFlag(receiptKey(binding))===marker) writeFlag(receiptKey(binding),null);
+          await adapter.reload(binding);
+          for (const member of mounted.values()) if (member.order===binding.order &&
+              (member.model===binding.model || models.some(model=>String(model)===member.model))) {
+            member.feedback.textContent='Publicação anterior confirmada para os modelos ' + models.join(', ') + '.';
+          }
+          return;
+        }
         if (draft.unchanged === true) {
           setPonteState(binding,draft.state);
           binding.feedback.textContent='Todas as páginas do documento já estão atualizadas.';
           return;
         }
         if(Array.isArray(draft.drafts)) {
+          if (scope && draft.atomic_document !== true) throw Error('A Ponte não confirmou publicação atômica deste documento.');
           const prepared=[],completed=[];
           const stageTimes={};
           const collectTimes=performance=>{
@@ -99,7 +199,7 @@
           collectTimes(draft.performance);
           const ids=new Set();
           for(const part of draft.drafts) {
-            if(!part.operation||ids.has(String(part.model)))throw Error('Mapa de publicação inválido.');
+            if(!part.operation||ids.has(String(part.model))||(documentIds && !documentIds.has(String(part.model))))throw Error('Mapa de publicação inválido.');
             ids.add(String(part.model));
             const member=[...mounted.values()].find(b=>b.order===binding.order&&b.model===String(part.model)&&b.osId===binding.osId&&b.controls.isConnected);
             if(!member)throw Error('Abra todos os modelos do documento antes de atualizar.');
@@ -117,12 +217,16 @@
                 model:Number(part.model),operation:part.operation,samples,
                 ...(Object.hasOwn(part,'numbering_id')?{numbering_id:part.numbering_id}:{}),
               }));
+              const sent=scope && JSON.stringify({documento:scope.documento,editor:identity.editor,
+                parts:parts.map(({model,operation})=>({model,operation}))});
+              if (sent) writeFlag(receiptKey(binding),sent);
               const receipt=await adapter.request('publish_document',{...identity,parts});
               const received=receipt.receipts;
-              if(receipt.confirmed!==true||Number(receipt.pedido)!==identity.order||!Array.isArray(received)||received.length!==prepared.length)
+              if(receipt.confirmed!==true||(scope && receipt.documento!==scope.documento)||Number(receipt.pedido)!==identity.order||!Array.isArray(received)||received.length!==prepared.length)
                 throw Error('Documento sem todos os recibos de publicação.');
               for(const {part} of prepared)if(!received.some(r=>Number(r.modelo)===Number(part.model)&&r.operacao===part.operation&&Number(r.pedido)===identity.order))
                 throw Error('Recibo do documento divergente.');
+              if (sent && readFlag(receiptKey(binding))===sent) writeFlag(receiptKey(binding),null);
               collectTimes(receipt.performance);
               completed.push(...prepared.map(({part})=>Number(part.model)));
             } else {
@@ -149,7 +253,7 @@
           return;
         }
       } else {
-        if (name === 'open' && editor === 'coreldraw' && pendingPaste(binding) && adapter.confirmPasted
+        if (!origin && name === 'open' && editor === 'coreldraw' && pendingPaste(binding) && adapter.confirmPasted
             && !await adapter.confirmPasted(binding)) return;
         result = await adapter.request(editor === 'tracedraw' ? 'open_cdr' : name, identity);
       }
@@ -160,17 +264,43 @@
         // Apenas o recibo confirmado permite atualizar a interface oficial.
         await adapter.reload(binding);
       }
-      if (name === 'open' && (editor !== 'tracedraw' || result.document_models?.length)) {
+      if (name === 'open' && (scope || editor !== 'tracedraw' || result.document_models?.length)) {
+        if (scope && (result.documento !== scope.documento || !Array.isArray(result.document_models) ||
+            !result.document_models.some(id => String(id)===binding.model) ||
+            result.document_models.some(id => !documentIds.has(String(id)))))
+          throw Error('O editor não confirmou as páginas deste documento. Reabra o cartão.');
         const opened = new Set((result.document_models || [identity.model]).map(String));
-        for (const member of mounted.values())
-          if (member.order === binding.order && opened.has(member.model)) markPaste(member, false);
+        for (const member of members) {
+          if (!opened.has(member.model)) continue;
+          confirmFaces(member,beforeOpen.get(member.model),result.document_sources?.[member.model],!scope);
+          if (member !== binding && !pendingPaste(member)) member.feedback.textContent='';
+        }
       }
       setPonteState(binding,result.state);
-      binding.feedback.textContent = result.message || 'Concluído.';
+      const message = result.message || 'Concluído.';
+      binding.feedback.textContent = message;
+      if (name === 'open' && scope) {
+        const protectedIds = members.filter(member => somenteConferencia(member.item)).map(member => member.model);
+        binding.feedback.textContent += scope.escopo === 'modelo' ? ' Arquivo individual do modelo ' + binding.model + '.' :
+          ' Arquivo conjunto dos modelos ' + scope.modelos.join(', ') + '.';
+        if (protectedIds.length) binding.feedback.textContent += ' Somente conferência nos modelos ' + protectedIds.join(', ') + '.';
+        if (origin === 'recovery' && result.recovery_draft) binding.feedback.textContent += ' Rascunho anterior em ' + result.recovery_draft;
+        if (binding.recovery) { binding.recovery.remove(); binding.recovery=null; }
+      }
     } catch (error) {
       binding.feedback.textContent = error.message || 'Operação não concluída; confira a revisão vigente.';
       for(const member of mounted.values())if(member.order===binding.order&&member.model===binding.model)
         member.feedback.textContent=binding.feedback.textContent;
+      if (name === 'update' && error.code === 'protected_art_mismatch' && adapter.confirmRecovery &&
+          ['coreldraw','tracedraw'].includes(error.editor)) {
+        if (!binding.recovery) {
+          const button=document.createElement('button');
+          button.type='button'; button.className='btn btn-sm btn-secondary';
+          button.textContent='Criar cópia pelos PDFs vigentes'; button.style.gridColumn='1 / -1';
+          binding.controls.append(button); binding.recovery=button;
+        }
+        binding.recovery.onclick=()=>action(binding,'open',error.editor,undefined,'recovery');
+      }
     } finally {
       busy = false;refresh();
       const next=pendingClears.shift();
@@ -238,11 +368,16 @@
       if (next) return action(next.binding, 'clear', 'coreldraw', next.face);
     };
   }
-  function artPasted(osId, model) {
+  function artPasted(osId, model, face) {
     const binding=[...mounted.values()].find(b=>b.osId===osId&&b.model===String(model)&&b.controls.isConnected);
     if (!binding) return;
-    markPaste(binding, true);
-    binding.feedback.textContent='Arte colada. Abra pelo botão CorelDRAW para sincronizar e conferir as páginas antes de Atualizar.';
+    const key=pasteKey(binding);
+    if (pendingFaces(binding).legacy) writeFlag(key+'_legacy','1');
+    if (face === 'frente' || face === 'verso') writeFlag(key+(face==='frente'?'_front':'_back'),crypto.randomUUID());
+    else writeFlag(key+'_legacy','1');
+    // Uma aba com o painel anterior continua reconhecendo que este modelo tem colagem pendente.
+    writeFlag(key,'1');
+    binding.feedback.textContent='Arte colada. Abra o documento no editor escolhido e confira as páginas antes de Atualizar.';
     refresh();
   }
   window.ImpositionTraceDraw=Object.freeze({configure,mount,refresh,label,artRemoved,artPasted,assertCanPaste});

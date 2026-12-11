@@ -83,6 +83,19 @@
       dialog.append(title,destination,label,actions);document.body.append(dialog);dialog.showModal();
     });
   }
+  async function resolveDocument({order,model}) {
+    const {data, error} = await supabaseClient.rpc('imposition_tracedraw_documento_resolver', {
+      p_pedido: Number(order), p_modelo: Number(model), p_reservar: false
+    });
+    if (error || typeof data?.habilitado !== 'boolean' ||
+        !Array.isArray(data.modelos) || !data.modelos.some(id => String(id) === String(model)) ||
+        new Set(data.modelos.map(String)).size !== data.modelos.length ||
+        !(data.escopo === 'produto' && /^produto-[1-9]\d*$/.test(data.documento) ||
+          data.escopo === 'modelo' && data.documento === 'modelo-'+model && data.modelos.length === 1)) {
+      throw Error('Não foi possível confirmar o documento deste modelo. Reabra o pedido e confira o vínculo.');
+    }
+    return data;
+  }
   async function request(action,data) {
     const healthResponse=await localFetch('/health',{},5000);
     if(!healthResponse.ok)throw Error('Ponte local indisponível.');
@@ -101,6 +114,8 @@
       }
     }
     if(!health.ready)throw Error(health.message||'A ponte precisa de atenção.');
+    if (data.document_scope_v2 && !health.features?.includes('documentos-arte-v2'))
+      throw Error('Atualize a Ponte Imposition para editar os modelos pelo documento de arte.');
     if(action==='prepare' && data.use_open_editor && !health.features?.includes('atualizar-tracedraw')) {
       if(health.editors?.includes('coreldraw') && !health.editors.includes('tracedraw')) data={...data,editor:'coreldraw'};
       else throw Error('Atualize a Ponte Imposition para usar o último editor aberto ao atualizar a arte.');
@@ -116,7 +131,12 @@
     const response=await localFetch('/api/editor/producao/'+action,{method:'POST',
       headers:{'Content-Type':'application/json'},body:JSON.stringify({data,token:auth.session.access_token})});
     const result=await response.json();
-    if(!response.ok)throw Error(result.message||'Operação não confirmada.');
+    if(!response.ok) {
+      const error=Error(result.message||'Operação não confirmada.');
+      if (result.code === 'protected_art_mismatch' && ['coreldraw','tracedraw'].includes(result.editor))
+        Object.assign(error,{code:result.code,editor:result.editor});
+      throw error;
+    }
     if(action==='attachment'&&data.editor==='coreldraw'&&result.requires_attachment_page===true) {
       const page=await chooseAttachmentPage(result);
       if(!page)throw Error('Importação cancelada; documento preservado.');
@@ -143,7 +163,10 @@
     importingAttachment=true;
     const previous=button.textContent;button.disabled=true;button.textContent='Importando…';
     try {
-      const result=await request('attachment',{...data,editor});
+      // O destino do anexo é a página ativa. A estação identifica o modelo depois desta consulta do pedido.
+      const activation = await supabaseClient.rpc('imposition_tracedraw_pedido_habilitado',{p_pedido:Number(data.order)});
+      if (activation.error || typeof activation.data !== 'boolean') throw Error('Não foi possível confirmar o pedido do anexo.');
+      const result=await request('attachment',{...data,editor,...(activation.data?{document_scope_v2:true}:{})});
       toast(result.message||`Anexo inserido na página ativa do ${nomeEditor}.`,'success');
     } catch(error) {toast(error.message||'Não foi possível importar o anexo.','error');}
     finally {importingAttachment=false;button.disabled=false;button.textContent=previous;}
@@ -205,11 +228,16 @@
       delete pdfViewerState[key];delete pdfViewerState[idx];delete state.osItens[osKey];host.remove();
     }
   }
-  window.ImpositionTraceDraw.configure({request,compose,
-    async baixarCdr({order,model,item}) {
+  window.ImpositionTraceDraw.configure({request,compose,resolveDocument,
+    confirmRecovery:()=>confirmarNaTela({
+      titulo:'Criar uma cópia pelos PDFs vigentes?',
+      mensagem:'Salve as edições no editor. A Ponte preservará o rascunho anterior e abrirá outra cópia para conferir as páginas.',
+      textoConfirmar:'Criar cópia de trabalho',
+    }),
+    async baixarCdr({order,model}) {
       const {data,error}=await supabaseClient.auth.getSession();
       if(error||!data?.session?.access_token)throw Error('Entre novamente no Imposition.');
-      const documento=item.modo_pdf === true ? 'modelo-'+model : 'produto-'+(item.id_produto || item._vibe_id_produto);
+      const {documento} = await resolveDocument({order,model});
       const query=new URLSearchParams({pedido:order,modelo:model,documento});
       const response=await fetch(API_PAINEL+'/api/corel/conferencia?'+query,{
         headers:{Authorization:'Bearer '+data.session.access_token},cache:'no-store'});

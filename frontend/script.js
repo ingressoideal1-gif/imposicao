@@ -38568,7 +38568,7 @@ window.colarArte = async function(idx, osId, itemId, face = 'frente') {
         const inputId = face === 'verso' ? `amostra-item-arte-verso-${idx}` : `amostra-item-arte-${idx}`;
         const input = document.getElementById(inputId);
         if (input) input.value = '';
-        window.ImpositionTraceDraw?.artPasted(osId, itemId);
+        window.ImpositionTraceDraw?.artPasted(osId, itemId, face);
 
 
         // Só re-renderizar a janela combinada se os canvases estiverem no DOM
