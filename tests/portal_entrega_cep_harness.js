@@ -7,6 +7,7 @@ const RPC_ENTREGA = 'link_cliente_definir_endereco_entrega';
 const idAtual = '00000000-0000-0000-0000-000000000001';
 const idSelecionado = '00000000-0000-0000-0000-000000000002';
 const idCriado = '00000000-0000-0000-0000-000000000003';
+const opcaoFrete = { transportadora: 'Correios SEDEX', servico: 'SEDEX', valor: 19.5, prazo: '2 dias úteis' };
 const endereco = { recebedor: 'Pessoa Teste', cpf_recebedor: '52998224725', cep: '01001000',
     endereco: 'Praça de teste', numero: '10', complemento: '', bairro: 'Centro', cidade: 'São Paulo', uf: 'SP' };
 function reciboEndereco(args, cadastrados = []) {
@@ -18,6 +19,8 @@ function reciboEndereco(args, cadastrados = []) {
 function ambiente() {
     const chamadas = [];
     const requisicoes = [];
+    const fluxoFrete = [];
+    const armazenados = new Map();
     const c = { console, setTimeout, clearTimeout, AbortController, confirm: () => true,
         document: { getElementById: () => null },
         portalDados: { endereco: null, cliente: { nome: endereco.recebedor, documento: endereco.cpf_recebedor },
@@ -38,14 +41,41 @@ function ambiente() {
             ? { cnpj: '11222333000181', razao_social: 'Empresa Recebedora', cep: '01001000',
                 logradouro: 'Avenida Oficial', numero: '55', complemento: 'Sala 2', bairro: 'Centro', municipio: 'São Paulo', uf: 'SP' }
             : { cep: '01001-000', logradouro: 'Praça de teste', bairro: 'Centro', localidade: 'São Paulo', uf: 'SP' } }),
-        gravarCorrecaoDoCliente: async () => { chamadas.push('confirmacao'); return { ok: true }; },
+        sessionStorage: {
+            getItem: chave => armazenados.get(chave) ?? null,
+            setItem: (chave, valor) => armazenados.set(chave, valor),
+            removeItem: chave => armazenados.delete(chave)
+        },
+        emReal: valor => 'R$ ' + valor.toFixed(2).replace('.', ','),
+        gravarCorrecaoDoCliente: async (_numero, _texto, _selo, _decisoes, marcador) => {
+            fluxoFrete.push(marcador?.situacao || 'confirmacao');
+            if (marcador?.situacao !== 'pendente') chamadas.push('confirmacao');
+            return { ok: true };
+        },
         supabaseClient: {
-            rpc: async (nome, args) => {
+            rpc(nome, args) {
+                return nome === 'link_cliente_pedido' ? this.relerPedido(args) : this.gravarEndereco(nome, args);
+            },
+            relerPedido: async () => {
+                fluxoFrete.push('reler');
+                const frete = c.freteOficial || opcaoFrete;
+                return { data: { ...c.portalDados, pedido: { ...c.portalDados.pedido, numero: '123', valor_frete: opcaoFrete.valor,
+                    valor_total: 119.5 }, frete: { servico: '  ' + frete.servico.toLowerCase().replaceAll(' ', '  ') + '  ', valor: frete.valor } } };
+            },
+            aplicarFrete: async args => {
+                fluxoFrete.push('aplicar');
+                const frete = { ...opcaoFrete, ...args.opcao };
+                c.freteOficial = frete;
+                return { data: { ok: true, pedido: 123, cep: args.cep, frete } };
+            },
+            gravarEndereco: async (nome, args) => {
                 chamadas.push(nome);
+                fluxoFrete.push(args.p_acao);
                 requisicoes.push(JSON.parse(JSON.stringify(args)));
                 return { data: reciboEndereco(args, c.portalDados.enderecos_entrega) };
             },
             functions: { invoke: async (nome, opcoes) => {
+                if (nome === 'aplicar-frete-vibe') return c.supabaseClient.aplicarFrete(opcoes.body);
                 const d = opcoes.body.documento;
                 if (d.length === 11) return { data: { ok: true, tipo: 'cpf', cpf: d, nome: 'Pessoa Teste' }, error: null };
                 return { data: { ok: true, tipo: 'cnpj', cnpj: d, nome: 'Empresa Recebedora', cep: '01001000',
@@ -55,9 +85,11 @@ function ambiente() {
     };
     c.window = c;
     vm.createContext(c);
-    for (const arquivo of ['cliente-confirmacoes.js', 'cliente-entrega-form.js'])
+    for (const arquivo of ['pagamento-do-pedido.js', 'cliente-confirmacoes.js', 'cliente-entrega-form.js'])
         vm.runInContext(fs.readFileSync(path.join(raiz, 'frontend', arquivo), 'utf8'), c);
-    return { c, chamadas, requisicoes };
+    // O diálogo e o transporte da cotação são exercitados no harness Chromium.
+    c.confirmarPreviaFreteEntrega = async () => { fluxoFrete.push('escolher'); return opcaoFrete; };
+    return { c, chamadas, requisicoes, fluxoFrete, armazenados };
 }
 async function preencher(c, usar = false) {
     await c.informarOutroEnderecoEntrega();
@@ -130,7 +162,8 @@ async function main() {
 
     ({ c, chamadas, requisicoes } = ambiente());
     await preencher(c);
-    c.gravarCorrecaoDoCliente = async () => ({ ok: false });
+    c.gravarCorrecaoDoCliente = async (_numero, _texto, _selo, _decisoes, marcador) =>
+        ({ ok: marcador?.situacao === 'pendente' });
     await c.usarNovoEnderecoEntrega();
     assert.equal(c.portalConfirmacoes.entrega, null, 'salvar endereço não antecipa confirmação');
     assert.ok(c.portalDados.endereco);
@@ -138,15 +171,14 @@ async function main() {
     c.gravarCorrecaoDoCliente = async () => ({ ok: true });
     await c.decidirDados('entrega', true);
     assert.equal(c.portalConfirmacoes.entrega, true, 'falha parcial permite repetir');
-    assert.deepEqual(requisicoes.map(r => [r.p_acao, r.p_endereco_id]), [['criar', null], ['confirmar', idCriado]]);
-    assert.deepEqual(requisicoes[1].p_anterior, { ...endereco, do_cadastro: false });
+    assert.deepEqual(requisicoes.map(r => [r.p_acao, r.p_endereco_id]), [['criar', null]]);
 
     for (const recibo of [null, [], { ...reciboEndereco({ p_endereco: endereco }), numero: '456' },
         { ...reciboEndereco({ p_endereco: endereco }), endereco: { ...endereco, numero: '999' } },
         { ...reciboEndereco({ p_endereco: endereco }), enderecos_entrega: null }]) {
         ({ c, chamadas } = ambiente());
         await preencher(c);
-        c.supabaseClient.rpc = async () => ({ data: recibo });
+        c.supabaseClient.gravarEndereco = async () => ({ data: recibo });
         await c.usarNovoEnderecoEntrega();
         assert.equal(c.portalConfirmacoes.entrega, null);
         assert.equal(c.portalDados.endereco, null);
@@ -228,7 +260,7 @@ async function main() {
         'o endereço atual com UUID cadastrado aparece uma única vez');
     assert.deepEqual(modalComEnderecoNaLista.match(/selecionarEnderecoEntrega\(\d+\)/g),
         ['selecionarEnderecoEntrega(0)', 'selecionarEnderecoEntrega(1)']);
-    c.supabaseClient.rpc = async (nome, args) => ({ data: reciboEndereco(args, [enderecoNovo]) });
+    c.supabaseClient.gravarEndereco = async (nome, args) => ({ data: reciboEndereco(args, [enderecoNovo]) });
     await c.selecionarEnderecoEntrega(1);
     assert.deepEqual(c.portalDados.enderecos_entrega, [enderecoNovo], 'a lista do recibo remove opções que deixaram de ser elegíveis');
 
@@ -241,12 +273,140 @@ async function main() {
         c.portalDados.endereco = endereco;
         c.portalDados.endereco_entrega_id = idAtual;
         c.portalDados.enderecos_entrega = [enderecoNovo];
-        c.supabaseClient.rpc = async () => falha;
+        c.supabaseClient.gravarEndereco = async () => falha;
         await c.selecionarEnderecoEntrega(0);
         assert.equal(c.portalConfirmacoes.entrega, null);
         assert.equal(c.portalDados.endereco_entrega_id, idAtual);
         assert.deepEqual(chamadas, []);
         if (falha.error) assert.match(c.cartaoDeDecisaoEntrega(), /Reabra o link/);
+    }
+
+function recusaFrete(status, codigo, campos = {}) {
+    return { error: { context: new Response(JSON.stringify({ ok: false, codigo, ...campos }), { status }) } };
+}
+
+async function testarAplicacaoFrete() {
+    {
+        const { c, requisicoes, fluxoFrete, armazenados } = ambiente();
+        const aplicar = c.supabaseClient.aplicarFrete;
+        c.supabaseClient.aplicarFrete = async () => {
+            fluxoFrete.push('aplicar');
+            throw new Error('Sem recibo');
+        };
+        await preencher(c, true);
+        assert.deepEqual(fluxoFrete, ['escolher', 'pendente', 'criar', 'aplicar']);
+        assert.equal(c.portalConfirmacoes.entrega, null);
+        assert.equal(c.freteEntregaPendente(), true);
+        assert.match(c.cartaoDeDecisaoEntrega(), /Escolher frete/);
+
+        c.supabaseClient.aplicarFrete = aplicar;
+        const reler = c.supabaseClient.relerPedido;
+        c.supabaseClient.relerPedido = async () => {
+            const recebido = await reler();
+            recebido.data.pedido.valor_frete = 10;
+            return recebido;
+        };
+        await c.retomarFreteEntrega();
+        assert.equal(c.portalConfirmacoes.entrega, null, 'releitura desatualizada não confirma');
+        assert.deepEqual(requisicoes.map(q => q.p_acao), ['criar']);
+        const journal = armazenados.get('portal-frete-entrega-123');
+        assert.match(journal, /"etapa":"reler"/);
+        assert.doesNotMatch(journal, /sintetico|Pessoa Teste|Praça de teste|cpf_recebedor/);
+        vm.runInContext('freteEntregaEmAndamento = null; rascunhoEntrega = null;', c);
+        c.supabaseClient.relerPedido = reler;
+        await c.retomarFreteEntrega();
+        assert.equal(c.portalConfirmacoes.entrega, true);
+        assert.deepEqual(fluxoFrete, ['escolher', 'pendente', 'criar', 'aplicar', 'escolher', 'aplicar', 'reler', 'reler', 'aplicado']);
+        assert.deepEqual(requisicoes.map(q => q.p_acao), ['criar']);
+        assert.equal(armazenados.has('portal-frete-entrega-123'), false);
+    }
+
+    {
+        const { c, requisicoes, fluxoFrete } = ambiente();
+        c.portalDados.endereco = { ...endereco };
+        c.portalDados.endereco_entrega_id = idAtual;
+        c.portalDados.enderecos_entrega = [{ ...endereco, cep: '13010000', id: idSelecionado }];
+        c.portalDados.freteEntregaPortal = { cep: '99999999', situacao: 'pendente' };
+        const aplicar = c.supabaseClient.aplicarFrete;
+        const chamadasAplicar = [];
+        const alternativas = [{ transportadora: 'Azul Cargo', servico: 'AZUL EXPRESSO', valor: 23, prazo: '3 dias úteis' }];
+        c.supabaseClient.aplicarFrete = async args => {
+            chamadasAplicar.push(args);
+            if (chamadasAplicar.length === 1) {
+                fluxoFrete.push('aplicar');
+                return recusaFrete(409, 'OPCAO_INDISPONIVEL', { opcoes: alternativas });
+            }
+            return aplicar(args);
+        };
+        await c.selecionarEnderecoEntrega(0);
+        assert.equal(c.freteEntregaPendente(), true);
+        assert.equal(c.portalConfirmacoes.entrega, null);
+        c.confirmarPreviaFreteEntrega = async (_pedido, _atual, opcoes) => {
+            assert.equal(opcoes[0].servico, 'AZUL EXPRESSO');
+            return opcoes[0];
+        };
+        await c.retomarFreteEntrega();
+        assert.equal(c.portalConfirmacoes.entrega, true);
+        assert.deepEqual(requisicoes.map(q => q.p_acao), ['selecionar']);
+        assert.deepEqual(JSON.parse(JSON.stringify(chamadasAplicar)), [
+            { numero: '123', token: 'sintetico', cep: '13010000',
+                opcao: { transportadora: 'Correios SEDEX', servico: 'SEDEX' } },
+            { numero: '123', token: 'sintetico', cep: '13010000',
+                opcao: { transportadora: 'Azul Cargo', servico: 'AZUL EXPRESSO' } }
+        ]);
+    }
+
+    for (const codigo of ['BLOQUEADO', 'CEP_DIVERGENTE', 'SEM_ENDERECO']) {
+        const { c, requisicoes } = ambiente();
+        let aplicacoes = 0;
+        c.supabaseClient.aplicarFrete = async () => {
+            aplicacoes++;
+            return recusaFrete(codigo === 'SEM_ENDERECO' ? 422 : 409, codigo);
+        };
+        await preencher(c, true);
+        assert.equal(c.portalConfirmacoes.entrega, null);
+        assert.equal(c.freteEntregaPendente(), true);
+        assert.match(c.cartaoDeDecisaoEntrega(), /fale com o seu vendedor/i);
+        vm.runInContext('freteEntregaEmAndamento = null; rascunhoEntrega = null;', c);
+        assert.match(c.cartaoDeDecisaoEntrega(), /fale com o seu vendedor/i, 'bloqueio mantém orientação ao recarregar a aba');
+        await c.retomarFreteEntrega();
+        assert.equal(aplicacoes, 1);
+        assert.deepEqual(requisicoes.map(q => q.p_acao), ['criar']);
+    }
+
+    {
+        const { c, requisicoes, fluxoFrete } = ambiente();
+        c.portalDados.endereco = { ...endereco, cep: '13010000' };
+        c.portalDados.endereco_entrega_id = idAtual;
+        c.portalDados.entrega = { observacoes: { frete_entrega_portal: { cep: '13010000', situacao: 'pendente' } } };
+        await c.retomarFreteEntrega();
+        assert.deepEqual(fluxoFrete, ['escolher', 'aplicar', 'reler', 'aplicado']);
+        assert.deepEqual(requisicoes, [], 'nova aba recupera pelo pedido, sem recriar o endereço');
+        assert.equal(c.portalConfirmacoes.entrega, true);
+    }
+}
+
+    for (const falha of [
+        { error: { code: 'P0001', message: 'O endereço <img src=x> não atende à rota.' },
+            esperado: /O endereço &lt;img src=x> não atende à rota/ },
+        { error: { code: 'P0001', message: 'ENDERECO_COBRANCA_GERADA' },
+            esperado: /já possui uma cobrança gerada\. Fale com o seu vendedor/ },
+        { error: { code: 'P0001', hint: 'ENTREGA_BLOQUEADA_COBRANCA', message: 'Mensagem interna' },
+            esperado: /não permite trocar o endereço pelo portal\. Fale com o seu vendedor/ },
+        { error: { code: 'XX000', message: 'Detalhes internos da conexão' },
+            esperado: /O banco não confirmou a gravação/ }
+    ]) {
+        ({ c, chamadas } = ambiente());
+        c.portalDados.endereco = endereco;
+        c.portalDados.endereco_entrega_id = idAtual;
+        c.portalDados.enderecos_entrega = [enderecoNovo];
+        c.supabaseClient.gravarEndereco = async () => ({ error: falha.error });
+        await c.selecionarEnderecoEntrega(0);
+        const cartao = c.cartaoDeDecisaoEntrega();
+        assert.match(cartao, falha.esperado);
+        assert.doesNotMatch(cartao, /<img src=x>|Detalhes internos da conexão|ENDERECO_COBRANCA_GERADA/);
+        assert.equal(c.portalDados.endereco_entrega_id, idAtual);
+        assert.deepEqual(chamadas, []);
     }
 
     ({ c, chamadas } = ambiente());
@@ -266,11 +426,12 @@ async function main() {
     ({ c, chamadas } = ambiente());
     await preencher(c);
     let concluir;
-    c.supabaseClient.rpc = (nome, args) => { chamadas.push(nome); return new Promise(resolve => {
+    c.supabaseClient.gravarEndereco = (nome, args) => { chamadas.push(nome); return new Promise(resolve => {
         concluir = () => resolve({ data: reciboEndereco(args) });
     }); };
     const salvando = c.usarNovoEnderecoEntrega();
     await c.usarNovoEnderecoEntrega();
+    await new Promise(resolve => setImmediate(resolve));
     assert.equal(chamadas.length, 1);
     assert.equal(c.portalConfirmacoes.entrega, null);
     concluir(); await salvando;
@@ -327,37 +488,33 @@ async function main() {
     assert.equal(c.dadosDoFormularioEntrega().alterando, false, 'selecionar outro endereço conclui edição');
     assert.equal(c.portalConfirmacoes.entrega, true);
 
-    ({ c, chamadas } = ambiente());
-    c.portalDados.endereco = { ...endereco, cidade: 'São Paulo' };
-    c.portalDados.pagamentos = [{ status: 'PAID' }, { status: 'A_RECEBER' }];
-    c.portalDados.enderecos_entrega = [
-        { ...endereco, id: idAtual, cidade: '  SAO   PAULO ' },
-        { ...endereco, id: idSelecionado, cidade: 'Campinas' }
-    ];
-    let avisos = [];
-    c.confirm = texto => { avisos.push(texto); return false; };
-    await c.selecionarEnderecoEntrega(0);
-    assert.equal(avisos.length, 0, 'mesma cidade não exibe aviso mesmo com cobrança paga');
-    assert.equal(c.dadosDoFormularioEntrega().valores.cidade, '  SAO   PAULO ');
-    await c.selecionarEnderecoEntrega(c.portalDados.enderecos_entrega.findIndex(e => e.cidade === 'Campinas'));
-    assert.equal(avisos.length, 1, 'cidade diferente exibe aviso quando há cobrança paga');
-    assert.equal(avisos[0], 'Este pedido já possui uma cobrança paga. A alteração de endereço gerará uma diferença no valor do frete e será cobrada à parte.');
-    assert.equal(c.dadosDoFormularioEntrega().valores.cidade, '  SAO   PAULO ', 'cancelar mantém o endereço selecionado');
-    c.confirm = texto => { avisos.push(texto); return true; };
-    await c.selecionarEnderecoEntrega(c.portalDados.enderecos_entrega.findIndex(e => e.cidade === 'Campinas'));
-    assert.equal(c.dadosDoFormularioEntrega().valores.cidade, 'Campinas', 'confirmar permite mudar a cidade');
-
-    ({ c, chamadas } = ambiente());
-    c.portalDados.endereco = { ...endereco, cidade: 'São Paulo' };
-    c.portalDados.pagamentos = [{ status: 'A_RECEBER' }];
-    c.portalDados.enderecos_entrega = [{ ...endereco, id: idSelecionado, cidade: 'Campinas' }];
-    c.confirm = texto => { throw new Error('não deveria avisar sem cobrança paga: ' + texto); };
-    await c.selecionarEnderecoEntrega(0);
-    assert.equal(c.dadosDoFormularioEntrega().valores.cidade, 'Campinas', 'sem cobrança paga permite outra cidade');
+    for (const cobranca of [
+        { pagamentos: [{ status: 'PAID' }] },
+        { pagamentos: [{ status: 'A_RECEBER' }] },
+        { pagamentos: [], troca_endereco_bloqueada: true }
+    ]) {
+        ({ c, chamadas, requisicoes } = ambiente());
+        Object.assign(c.portalDados, cobranca, { endereco: { ...endereco, do_cadastro: true },
+            endereco_entrega_id: idAtual, enderecos_entrega: [{ ...enderecoNovo, cep: '13010000' }] });
+        c.confirmarPreviaFreteEntrega = async () => { throw new Error('Uma troca bloqueada não pode cotar.'); };
+        assert.match(c.cartaoDeDecisaoEntrega(), /já possui uma cobrança gerada\. Fale com o seu vendedor/);
+        assert.doesNotMatch(c.modalEnderecosEntrega(), /selecionarEnderecoEntrega|informarOutroEnderecoEntrega/);
+        await c.selecionarEnderecoEntrega(0);
+        await c.informarOutroEnderecoEntrega();
+        await c.usarNovoEnderecoEntrega();
+        assert.deepEqual(chamadas, []);
+        await c.confirmarEnderecoAtualEntrega();
+        assert.equal(c.portalConfirmacoes.entrega, true);
+        assert.deepEqual(requisicoes.map(r => [r.p_acao, r.p_endereco_id]), [['confirmar', idAtual]]);
+    }
+    ({ c } = ambiente());
+    assert.equal(c.trocaEnderecoBloqueada({ pagamentos: [{ status: ' cancelado ' }] }), false);
+    assert.equal(c.trocaEnderecoBloqueada({ pagamentos: [{ status: 'CANCELADO' }, { status: 'A_RECEBER' }] }), true);
+    assert.equal(c.trocaEnderecoBloqueada({ pagamentos: [], troca_endereco_bloqueada: true }), true);
     // A seleção e o cadastro usam os mesmos recibos e não confirmam em falha.
     ({ c, chamadas } = ambiente());
     c.portalDados.enderecos_entrega = [{ ...endereco, id: idSelecionado }];
-    c.supabaseClient.rpc = async () => ({ error: { message: 'offline' } });
+    c.supabaseClient.gravarEndereco = async () => ({ error: { message: 'offline' } });
     await c.selecionarEnderecoEntrega(0);
     assert.equal(c.portalConfirmacoes.entrega, null);
     assert.equal(c.portalErroConfirmacao.entrega, true);
@@ -375,6 +532,7 @@ async function main() {
     await Promise.all([c.selecionarEnderecoEntrega(0), c.selecionarEnderecoEntrega(0)]);
     assert.deepEqual(chamadas, [RPC_ENTREGA, 'confirmacao', 'avanco:faturamento']);
 
+    await testarAplicacaoFrete();
     console.log('OK: endereço somente leitura, Alterar Endereço, CPF/CEP, CNPJ bloqueado e gravação confirmada.');
 }
 main().catch(e => { console.error(e); process.exitCode = 1; });

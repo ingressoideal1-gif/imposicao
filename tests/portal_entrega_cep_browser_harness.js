@@ -23,11 +23,19 @@ const raiz = path.resolve(__dirname, '..');
             const idEntrega = '00000000-0000-0000-0000-000000000001';
             const idPrincipal = '00000000-0000-0000-0000-000000000002';
             window.portalDados = { endereco: { ...entrega, do_cadastro: false }, endereco_entrega_id: idEntrega,
-                cliente: null, pedido: { frete_escolhido: 'PAC' }, enderecos_entrega: [
+                cliente: null, pedido: { numero: '123', frete_escolhido: 'PAC' }, enderecos_entrega: [
                     { ...entrega, id: idEntrega, tipo_endereco: 'ENTREGA' },
                     { ...principal, id: idPrincipal, tipo_endereco: 'PRINCIPAL' }
                 ] };
             window.gravacoesDeEndereco = [];
+            window.passosFrete = [];
+            window.aplicarFreteMock = async body => {
+                passosFrete.push('aplicar');
+                window.ultimaAplicacao = body;
+                const frete = { ...body.opcao, valor: 31.25, prazo: '2 dias úteis' };
+                window.freteOficialMock = frete;
+                return { data: { ok: true, pedido: 123, cep: body.cep, frete } };
+            };
             window.clienteState = { numero: '123', token: 'teste', pedidoFinalizado: false };
             window.state = {};
             window.SECOES = ['entrega','faturamento'];
@@ -54,7 +62,13 @@ const raiz = path.resolve(__dirname, '..');
                 : { cep: '01001-000', logradouro: 'Rua de teste', bairro: 'Centro', localidade: 'São Paulo', uf: 'SP' } });
             window.supabaseClient = {
                 rpc: async (nome, args) => {
+                    if (nome === 'link_cliente_pedido') {
+                        passosFrete.push('reler');
+                        return { data: { ...portalDados, pedido: { ...portalDados.pedido, valor_frete: freteOficialMock.valor,
+                            valor_total: 150.25 }, frete: freteOficialMock } };
+                    }
                     gravacoesDeEndereco.push({ nome, ...args });
+                    passosFrete.push(args.p_acao);
                     const endereco_id = args.p_endereco_id
                         || '00000000-0000-0000-0000-00000000000' + (gravacoesDeEndereco.length + 1);
                     const enderecos_entrega = portalDados.enderecos_entrega.filter(e =>
@@ -66,6 +80,7 @@ const raiz = path.resolve(__dirname, '..');
                         endereco: { ...args.p_endereco, do_cadastro: false }, enderecos_entrega } };
                 },
                 functions: { invoke: async (nome, opcoes) => {
+                    if (nome === 'aplicar-frete-vibe') return aplicarFreteMock(opcoes.body);
                     const d = opcoes.body.documento;
                     if (d.length === 11) return { data: { ok: true, tipo: 'cpf', cpf: d, nome: 'Pessoa Cadastrada' }, error: null };
                     return { data: { ok: true, tipo: 'cnpj', cnpj: d, nome: 'Empresa Oficial', cep: '01310930',
@@ -73,9 +88,13 @@ const raiz = path.resolve(__dirname, '..');
                 } }
             };
         });
-        for (const name of ['cliente-confirmacoes.js','cliente-entrega-form.js'])
+        for (const name of ['pagamento-do-pedido.js', 'cliente-confirmacoes.js', 'cliente-entrega-form.js'])
             await page.addScriptTag({ content: fs.readFileSync(path.join(raiz,'frontend',name),'utf8') });
-        await page.evaluate(() => redesenharSecao('entrega'));
+        await page.evaluate(() => {
+            window.previaComContrato = confirmarPreviaFreteEntrega;
+            confirmarPreviaFreteEntrega = async () => ({ transportadora: 'Transportadora de teste', servico: 'PAC' });
+            redesenharSecao('entrega');
+        });
         assert.equal(await page.$('#entrega-cep'), null, 'endereço principal não usa campos editáveis');
         assert.equal(await page.$('[onclick="buscarCepEntrega()"]'), null);
         assert.ok((await page.$eval('#secao-entrega', e => e.textContent)).includes('Alterar Endereço'));
@@ -168,8 +187,6 @@ const raiz = path.resolve(__dirname, '..');
             portalDados.endereco_entrega_id = null;
             portalDados.enderecos_entrega = [alternativa];
             portalDados.pagamentos = [{ status: 'PAID' }];
-            window.avisosDeMudanca = [];
-            window.confirm = mensagem => { avisosDeMudanca.push(mensagem); return true; };
             gravacoesDeEndereco.length = 0;
             portalConfirmacoes.entrega = null;
             rascunhoEntrega = null;
@@ -177,8 +194,11 @@ const raiz = path.resolve(__dirname, '..');
             return alternativa.id;
         });
         const botaoEnderecoErp = '[onclick="confirmarEnderecoAtualEntrega()"]';
+        assert.match(await page.$eval('#secao-entrega', e => e.textContent), /já possui uma cobrança gerada\. Fale com o seu vendedor/);
         await page.click('[onclick="abrirEnderecosEntrega()"]');
         assert.ok((await page.$eval('#portal-modal-enderecos', e => e.textContent)).includes('Rua escolhida no ERP'));
+        assert.equal(await page.$('[onclick^="selecionarEnderecoEntrega"]'), null);
+        assert.equal(await page.$('[onclick="informarOutroEnderecoEntrega()"]'), null);
         assert.equal(await page.$(botaoEnderecoErp), null, 'endereço sem UUID só aparece para consulta');
         await page.click('[onclick="fecharEnderecosEntrega()"]');
         await page.evaluate(id => {
@@ -189,21 +209,217 @@ const raiz = path.resolve(__dirname, '..');
         assert.equal(await page.$eval(botaoEnderecoErp, e => e.textContent.trim()), 'Confirmar este endereço');
         await page.click(botaoEnderecoErp);
         await page.waitForFunction(() => portalConfirmacoes.entrega === true);
-        const confirmacaoErp = await page.evaluate(() => ({ gravacoes: gravacoesDeEndereco, avisos: avisosDeMudanca,
+        const confirmacaoErp = await page.evaluate(() => ({ gravacoes: gravacoesDeEndereco,
             atual: portalDados.endereco.endereco, alternativas: portalDados.enderecos_entrega.map(e => e.id) }));
         assert.deepEqual(confirmacaoErp.gravacoes.map(g => [g.p_acao, g.p_endereco_id]), [['confirmar', idEnderecoErp]]);
-        assert.deepEqual(confirmacaoErp.avisos, [], 'confirmar o endereço atual preserva o destino com cobrança paga');
         assert.equal(confirmacaoErp.atual, 'Rua escolhida no ERP');
         assert.deepEqual(confirmacaoErp.alternativas, [idAlternativa]);
 
-        await page.click('[onclick="abrirEnderecosEntrega()"]');
-        await page.click('[onclick="selecionarEnderecoEntrega(0)"]');
-        await page.waitForFunction(id => portalDados.endereco_entrega_id === id && portalConfirmacoes.entrega === true,
-            {}, idAlternativa);
-        const trocaErp = await page.evaluate(() => ({ gravacoes: gravacoesDeEndereco, avisos: avisosDeMudanca }));
-        assert.deepEqual(trocaErp.gravacoes.map(g => [g.p_acao, g.p_endereco_id]),
-            [['confirmar', idEnderecoErp], ['selecionar', idAlternativa]]);
-        assert.equal(trocaErp.avisos.length, 1, 'trocar para outra cidade com cobrança paga conserva o aviso');
+        await page.evaluate(() => {
+            portalDados.pagamentos = [{ status: 'CANCELADO' }];
+            window.consultasFrete = [];
+            window.esperasFrete = [];
+            window.confirmacoesPrevia = [];
+            window.opcoesEscolhidas = [];
+            window.emReal = valor => valor.toFixed(2).replace('.', ',').replace(/^/, 'R$ ');
+            confirmarPreviaFreteEntrega = async (...args) => {
+                const escolhida = await previaComContrato(...args);
+                opcoesEscolhidas.push(escolhida);
+                return escolhida;
+            };
+            supabaseClient.functions.invoke = (funcao, opcoes) => {
+                if (funcao === 'aplicar-frete-vibe') return aplicarFreteMock(opcoes.body);
+                consultasFrete.push({ funcao, opcoes });
+                passosFrete.push('cotar');
+                return new Promise((resolve, reject) => { esperasFrete.push({ resolve, reject }); });
+            };
+            window.gravarCorrecaoDoCliente = async (_numero, _texto, _selo, decisoes, marcador) => {
+                if (marcador?.situacao) passosFrete.push(marcador.situacao);
+                confirmacoesPrevia.push(decisoes.entrega);
+                return { ok: true };
+            };
+            portalDados.enderecos_entrega = [
+                { ...portalDados.endereco, id: '00000000-0000-0000-0000-000000000096',
+                    cep: portalDados.endereco.cep.replace(/\D/g, '') },
+                { ...portalDados.endereco, id: '00000000-0000-0000-0000-000000000097', cep: '13010-000' }
+            ];
+            gravacoesDeEndereco.length = 0;
+            rascunhoEntrega = null;
+            redesenharSecao('entrega');
+        });
+        const seletorPrevia = 'dialog[aria-labelledby="portal-previa-frete-titulo"]';
+        await page.evaluate(async () => {
+            portalConfirmacoes.entrega = null;
+            await confirmarEnderecoAtualEntrega();
+        });
+        assert.equal(await page.evaluate(() => consultasFrete.length), 0, 'confirmar o endereço atual dispensa a prévia');
+        assert.deepEqual(await page.evaluate(() => gravacoesDeEndereco.map(g => g.p_acao)), ['confirmar']);
+        await page.evaluate(() => {
+            // A leitura dos endereços disponíveis é simulada pelo harness.
+            portalDados.enderecos_entrega = [
+                { ...portalDados.endereco, id: '00000000-0000-0000-0000-000000000096',
+                    cep: portalDados.endereco.cep.replace(/\D/g, '') }
+            ];
+            gravacoesDeEndereco.length = 0;
+        });
+        await page.evaluate(() => selecionarEnderecoEntrega(0));
+        assert.equal(await page.evaluate(() => consultasFrete.length), 0, 'mesmo CEP normalizado dispensa a prévia');
+        assert.equal(await page.evaluate(() => gravacoesDeEndereco.length), 1);
+        await page.evaluate(() => {
+            // O recibo da seleção simplificado só preserva os endereços elegíveis.
+            portalDados.enderecos_entrega = [
+                { ...portalDados.endereco, id: '00000000-0000-0000-0000-000000000097', cep: '13010-000' }
+            ];
+            gravacoesDeEndereco.length = 0;
+            confirmacoesPrevia.length = 0;
+        });
+        await page.evaluate(async () => {
+            portalDados.troca_endereco_bloqueada = true;
+            await selecionarEnderecoEntrega(0);
+            await informarOutroEnderecoEntrega();
+            await usarNovoEnderecoEntrega();
+            portalDados.troca_endereco_bloqueada = false;
+        });
+        assert.deepEqual(await page.evaluate(() => [consultasFrete.length, portalConfirmacoes.entrega, gravacoesDeEndereco.length]), [0, true, 0]);
+        await page.evaluate(() => { window.tentativasPrevia = [selecionarEnderecoEntrega(0), selecionarEnderecoEntrega(0)]; });
+        await page.waitForSelector(seletorPrevia + '[open]');
+        assert.deepEqual(await page.evaluate(() => consultasFrete), [{
+            funcao: 'cotacao-frete-vibe', opcoes: { method: 'POST', body: { numero: '123', token: 'teste', cep: '13010000' } }
+        }]);
+        assert.deepEqual(await page.evaluate(() => [portalConfirmacoes.entrega, gravacoesDeEndereco.length, confirmacoesPrevia]), [true, 0, []]);
+        await page.keyboard.press('Escape');
+        await page.waitForFunction(seletor => !document.querySelector(seletor), {}, seletorPrevia);
+        await page.evaluate(async () => {
+            await Promise.all(tentativasPrevia);
+            void selecionarEnderecoEntrega(0);
+        });
+        await page.waitForSelector(seletorPrevia + '[open]');
+        await page.evaluate(() => esperasFrete[0].resolve({ data: { ok: true, opcoes: [
+            { transportadora: 'Resposta antiga', servico: 'PAC', prazo: '', valor: 500 }
+        ], nao_cotaram: [] } }));
+        assert.doesNotMatch(await page.$eval(seletorPrevia, e => e.textContent), /Resposta antiga/);
+        await page.evaluate(() => {
+            window.previaSimulada = { data: { ok: true, opcoes: [
+                { transportadora: '<img src=x>', servico: 'PAC', prazo: '<b>3 dias</b>', valor: 19.5 },
+                { transportadora: 'Azul Cargo', servico: 'Azul Expresso', prazo: '1 dia útil', valor: 25,
+                    observacao: 'retirada na unidade da Azul' },
+                { transportadora: 'Retira no Balcão', servico: 'Retirada no local', prazo: 'A combinar', valor: 0 }
+            ], nao_cotaram: [{ fonte: 'Outra transportadora', motivo: '<b>não respondeu</b>' }] } };
+            esperasFrete.at(-1).resolve(previaSimulada);
+        });
+        const seletorRadio = seletorPrevia + ' input[name="opcao-frete"]';
+        const seletorContinuar = seletorPrevia + ' button[value="continuar"]';
+        await page.waitForSelector(seletorRadio);
+        assert.equal(await page.$(seletorPrevia + ' img'), null);
+        assert.equal(await page.$(seletorPrevia + ' b'), null);
+        const previa = await page.$eval(seletorPrevia, e => e.textContent);
+        assert.match(previa, /<img src=x>.*PAC.*R\$ 19,50.*<b>3 dias<\/b>.*Azul Cargo.*R\$ 25,00/);
+        const cartoes = await page.$$eval(seletorPrevia + ' li', els => els.map(e => e.textContent));
+        assert.equal(cartoes.length, 3, 'fontes sem cotação não recebem cartão');
+        assert.match(cartoes[1], /retirada na unidade da Azul/);
+        assert.match(cartoes[2], /Retira no Balcão.*R\$ 0,00/);
+        assert.match(previa, /Sem cotação nesta consulta: Outra transportadora \(<b>não respondeu<\/b>\)/);
+        assert.equal((await page.$$(seletorRadio)).length, 3);
+        assert.equal(await page.$eval(seletorRadio + '[value="2"]', e => e.disabled), true, 'Retira no Balcão não pode ser aplicada');
+        assert.equal(await page.$(seletorRadio + ':checked'), null, 'nenhuma opção é escolhida por padrão');
+        assert.equal(await page.$eval(seletorContinuar, e => e.disabled), true);
+        await page.focus(seletorRadio + '[value="0"]');
+        await page.keyboard.press('ArrowDown');
+        assert.equal(await page.$eval(seletorRadio + ':checked', e => e.value), '1');
+        assert.equal(await page.$eval(seletorContinuar, e => e.disabled), false);
+        await page.click(seletorPrevia + ' button[value="cancelar"]');
+        await page.waitForFunction(seletor => !document.querySelector(seletor), {}, seletorPrevia);
+        assert.deepEqual(await page.evaluate(() => [portalConfirmacoes.entrega, gravacoesDeEndereco.length, opcoesEscolhidas]), [true, 0, [null, null]]);
+        await page.evaluate(() => { passosFrete.length = 0; void selecionarEnderecoEntrega(0); });
+        await page.waitForSelector(seletorPrevia + '[open]');
+        await page.evaluate(() => esperasFrete.at(-1).resolve(previaSimulada));
+        await page.waitForSelector(seletorRadio + '[value="1"]');
+        await page.click(seletorRadio + '[value="1"]');
+        await page.click(seletorContinuar);
+        await page.waitForFunction(() => portalDados.endereco.cep === '13010-000' && portalConfirmacoes.entrega === true);
+        assert.deepEqual(await page.evaluate(() => confirmacoesPrevia), [null, true]);
+        assert.deepEqual(await page.evaluate(() => gravacoesDeEndereco.map(g => g.p_acao)), ['selecionar']);
+        assert.deepEqual(await page.evaluate(() => passosFrete), ['cotar', 'pendente', 'selecionar', 'aplicar', 'reler', 'aplicado']);
+        assert.deepEqual(await page.evaluate(() => ultimaAplicacao), {
+            numero: '123', token: 'teste', cep: '13010000', opcao: { transportadora: 'Azul Cargo', servico: 'Azul Expresso' }
+        });
+        assert.deepEqual(await page.evaluate(() => [portalDados.pedido.valor_frete, portalDados.pedido.valor_total,
+            portalDados.freteEntregaPortal.situacao]), [31.25, 150.25, 'aplicado']);
+        assert.deepEqual(await page.evaluate(() => opcoesEscolhidas.at(-1)), {
+            transportadora: 'Azul Cargo', servico: 'Azul Expresso', prazo: '1 dia útil', valor: 25,
+            observacao: 'retirada na unidade da Azul'
+        });
+        assert.deepEqual(await page.evaluate(() => Object.keys(gravacoesDeEndereco[0]).sort()), [
+            'nome', 'p_acao', 'p_anterior', 'p_endereco', 'p_endereco_id', 'p_numero', 'p_token'
+        ], 'o RPC de endereço não recebe valores cotados');
+
+        await page.evaluate(async () => {
+            await informarOutroEnderecoEntrega();
+            const r = dadosDoFormularioEntrega();
+            Object.assign(r.valores, portalDados.endereco, { cep: '01001000' });
+            r.documentoLiberado = true;
+            r.consultado = '01001000';
+        });
+        await page.waitForFunction(() => document.getElementById('portal-modal-enderecos').open);
+        await page.evaluate(() => { void usarNovoEnderecoEntrega(); });
+        await page.waitForSelector(seletorPrevia + '[open]');
+        await page.evaluate(() => esperasFrete.at(-1).reject(new Error('Detalhe interno da integração')));
+        await page.waitForFunction(seletor => document.querySelector(seletor)?.textContent.includes('Não foi possível consultar'), {}, seletorPrevia);
+        assert.doesNotMatch(await page.$eval(seletorPrevia, e => e.textContent), /Detalhe interno/);
+        assert.equal(await page.$eval(seletorPrevia + ' button[value="continuar"]', e => e.disabled), true);
+        await page.click(seletorPrevia + ' button[value="cancelar"]');
+        await page.waitForFunction(seletor => !document.querySelector(seletor), {}, seletorPrevia);
+        assert.deepEqual(await page.evaluate(() => [portalConfirmacoes.entrega, confirmacoesPrevia, gravacoesDeEndereco.length]), [true, [null, true], 1]);
+        for (const caso of [
+            { status: 400, codigo: 'DADOS_INVALIDOS', erro: 'O CEP <img src=x> requer oito dígitos.', mensagem: 'O CEP <img src=x> requer oito dígitos.' },
+            { status: 401, codigo: 'NAO_AUTORIZADO', erro: 'Detalhe da autenticação', mensagem: 'em alguns minutos' },
+            { status: 404, codigo: 'NAO_ENCONTRADO', erro: 'Dados internos', mensagem: 'Reabra o Link do Cliente' },
+            { status: 422, codigo: 'SEM_PESO', erro: 'Dados internos', mensagem: 'ainda não tem peso' },
+            { status: 422, codigo: 'RECUSADO', erro: 'O CEP <img src=x> não existe.', mensagem: 'O CEP <img src=x> não existe.' },
+            { status: 429, codigo: 'LIMITE', erro: 'Dados internos', retry_after: 18, cabecalho: '32', mensagem: '32 segundos' },
+            { status: 429, codigo: 'LIMITE', erro: 'Dados internos', retry_after: 18, mensagem: '18 segundos' },
+            { status: 503, codigo: 'INDISPONIVEL', erro: 'Dados internos', mensagem: 'em alguns minutos' },
+            { status: 200, codigo: 'SEM_OPCOES', erro: 'Dados internos', mensagem: 'Nenhuma opção disponível' },
+            { status: 200, somenteRetirada: true, mensagem: 'Nenhuma opção disponível' }
+        ]) {
+            await page.evaluate(() => { void usarNovoEnderecoEntrega(); });
+            await page.waitForSelector(seletorPrevia + '[open]');
+            const chamadas = await page.evaluate(caso => {
+                const data = caso.somenteRetirada ? { ok: true, opcoes: [
+                    { transportadora: 'Retira no Balcão', servico: 'Retirada no local', prazo: 'A combinar', valor: 0 }
+                ] } : { ok: false, codigo: caso.codigo, erro: caso.erro, retry_after: caso.retry_after };
+                if (caso.status === 200) esperasFrete.at(-1).resolve({ data });
+                else {
+                    const headers = caso.cabecalho ? { 'Retry-After': caso.cabecalho } : {};
+                    esperasFrete.at(-1).resolve({
+                        error: { context: new Response(JSON.stringify(data), { status: caso.status, headers }) }
+                    });
+                }
+                return consultasFrete.length;
+            }, caso);
+            await page.waitForFunction((seletor, mensagem) => document.querySelector(seletor)?.textContent.includes(mensagem),
+                {}, seletorPrevia, caso.mensagem);
+            const texto = await page.$eval(seletorPrevia, e => e.textContent);
+            assert.doesNotMatch(texto, /Dados internos|Detalhe da autenticação|R\$ 0,00/);
+            assert.equal(await page.$(seletorPrevia + ' img'), null);
+            assert.equal(await page.$eval(seletorPrevia + ' button[value="continuar"]', e => e.disabled), true);
+            await page.click(seletorPrevia + ' button[value="cancelar"]');
+            await page.waitForFunction(seletor => !document.querySelector(seletor), {}, seletorPrevia);
+            assert.deepEqual(await page.evaluate(() => [consultasFrete.length, portalConfirmacoes.entrega, gravacoesDeEndereco.length]),
+                [chamadas, true, 1]);
+        }
+        await page.evaluate(() => { void usarNovoEnderecoEntrega(); });
+        await page.waitForSelector(seletorPrevia + '[open]');
+        await page.evaluate(() => esperasFrete.at(-1).resolve({ data: { ok: true, opcoes: [
+            { transportadora: 'Transportadora B', servico: 'Expresso', prazo: '', valor: 25 }
+        ], nao_cotaram: [] } }));
+        await page.waitForSelector(seletorRadio);
+        assert.equal(await page.$eval(seletorContinuar, e => e.disabled), true, 'opção única exige confirmação explícita');
+        await page.click(seletorRadio);
+        await page.click(seletorContinuar);
+        await page.waitForFunction(() => portalDados.endereco.cep === '01001000' && portalConfirmacoes.entrega === true);
+        assert.deepEqual(await page.evaluate(() => gravacoesDeEndereco.map(g => g.p_acao)), ['selecionar', 'criar']);
+        console.log('OK: prévia informativa antes de selecionar/criar, CEP, cancelamento, falha e resposta atrasada.');
         assert.deepEqual(erros, []);
         console.log('OK: navegador móvel — confirmar o endereço do ERP, selecionar por ID, criar pelo formulário e avançar.');
     } finally { await browser.close(); }

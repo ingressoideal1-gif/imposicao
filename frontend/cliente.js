@@ -1954,7 +1954,7 @@ function mostrarProximaEtapaAposArte() {
  *
  * @returns {Promise<{ok: boolean, erro?: string}>}
  */
-async function gravarCorrecaoDoCliente(numPedInt, texto, statusEntrega, confirmacoes) {
+async function gravarCorrecaoDoCliente(numPedInt, texto, statusEntrega, confirmacoes, estadoFrete) {
     if (typeof supabaseClient === 'undefined' || !supabaseClient) {
         return { ok: false, erro: 'sem conexao com o banco' };
     }
@@ -2022,6 +2022,7 @@ async function gravarCorrecaoDoCliente(numPedInt, texto, statusEntrega, confirma
             finalizado: confirmacoes.finalizado === true
         };
     }
+    if (estadoFrete) obs.frete_entrega_portal = estadoFrete;
     const campos = { observacoes: obs };
     if (statusEntrega !== null && statusEntrega !== undefined) campos.entrega_dados = statusEntrega;
     const itensPedido = (typeof state !== 'undefined' && state.osItens
