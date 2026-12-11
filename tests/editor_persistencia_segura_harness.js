@@ -16,6 +16,7 @@ function scenario(opts = {}) {
     }) } } };
     const ctx = { window, Blob, Uint8Array, AbortController, setTimeout, clearTimeout, atob, console: { error() {}, warn() {} },
         toast: (message, type) => events.push({ type, message }),
+        corrigirBordaTransparenteDoPdf: async () => {},
         uploadToStorage: async () => { events.push({ type: 'upload' }); if (opts.duringUpload) await opts.duringUpload(editorState); return opts.upload ?? 'https://synthetic.invalid/novo.pdf'; },
         fetch: async () => { if (opts.fetchError) throw new Error('offline'); return { ok: opts.http !== false, arrayBuffer: async () => opts.corrupt ? new Uint8Array([0]).buffer : pdf.buffer }; },
         saveAmostraToDB: async (id, os, data) => { events.push({ type: 'save', data }); assert.equal(item.arte_url, 'antiga');
