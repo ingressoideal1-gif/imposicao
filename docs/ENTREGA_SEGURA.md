@@ -98,7 +98,11 @@ pode continuar com seu trabalho local. A execução bem-sucedida informa
 ## 3. Verificar antes de publicar
 
 Execute dentro da worktree. A validação usa a referência local de `origin/main`.
-Use `atualizar` para consultar a origem. Para revisar somente a documentação, use `.\entrega-segura.ps1 verificar -Escopo Documentacao -Teste tests/documentacao_harness.js`. O [guia de desenvolvimento](21-Desenvolvimento/README.md) explica a cobertura.
+Use `atualizar` para consultar a origem. Para revisar somente a documentação, use `.\entrega-segura.ps1 verificar -Escopo Documentacao`.
+
+Em todos os escopos, `verificar`, `commitar` e `publicar` executam `node tests/documentacao_harness.js` em cada validação. A ação `retomar` repete o teste depois de conferir a árvore do commit e antes de prosseguir com o PR. Uma falha interrompe a operação. Não é preciso indicar o teste com `-Teste`.
+
+Revise o conteúdo com o [guia de desenvolvimento](21-Desenvolvimento/README.md). O teste verifica se o README da raiz e o AGENTS.md apontam para o índice, se os guias, páginas e anexos são acessíveis e se os caminhos usados pelas ferramentas continuam disponíveis.
 
 ```powershell
 .\entrega-segura.ps1 verificar -Escopo Frontend
@@ -148,8 +152,8 @@ versão do cache quando aplicável.
 | HTML/CSS do frontend | referências de assets, teste dirigido disponível e revisão do diff |
 | Python local | testes relacionados e importação segura dos módulos afetados |
 | Edge Function | testes Deno da função alterada |
-| Documentação | links/caminhos, conteúdo e `git diff --check` |
-| Qualquer escopo | caminho principal, um erro ou limite relevante e revisão de segredos |
+| Documentação | revisão do conteúdo e do histórico, links e `git diff --check` |
+| Qualquer escopo | validação documental automática, caminho principal, um erro ou limite relevante e revisão de segredos |
 
 Se o ambiente necessário não existir, o comando deve falhar com uma mensagem
 objetiva. Não deve instalar dependências, pular testes ou usar produção como
@@ -317,6 +321,7 @@ O relatório deve incluir:
 - hash do commit local ou integrado e tag, quando houver;
 - arquivos incluídos;
 - testes executados e resultados;
+- documentos atualizados ou justificativa para manter a orientação atual;
 - hospedagem e URLs conferidas;
 - hashes locais e públicos;
 - limites da comprovação;

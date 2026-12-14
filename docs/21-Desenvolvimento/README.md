@@ -6,7 +6,7 @@
 
 Leia as instruções aplicáveis e confira branch, diferenças e arquivos não rastreados. Escolha o módulo, identifique o contrato, reproduza o caso com dados sintéticos e teste um limite. O fluxo de entrega parte de uma cópia isolada.
 
-Ao encerrar, atualize o guia afetado, registre os limites e valide os links. Para consultas operacionais, confirme antes o alvo e o acesso. A conferência operacional completa acessa serviços reais.
+O encerramento de cada desenvolvimento inclui a revisão documental. Atualize a orientação afetada na mesma entrega e cite os arquivos no relatório. Se a orientação continuar válida, justifique no relatório por que nenhuma edição foi necessária. Para consultas operacionais, confirme antes o alvo e o acesso. A conferência operacional completa acessa serviços reais.
 
 ## Onde conferir
 
@@ -33,13 +33,13 @@ git diff --check
 
 O teste verifica os links locais em Markdown, o acesso às páginas e aos anexos de `docs/` pelo índice e os caminhos usados pelas ferramentas. Os nomes de arquivo são sensíveis a maiúsculas. Não consulta sites externos nem valida o conteúdo dos anexos.
 
-Para a validação da entrega documental, execute na worktree isolada com a referência local de `origin/main` disponível.
+A Entrega Segura executa o teste automaticamente em todos os escopos. Para verificar uma alteração exclusivamente documental, use a cópia isolada com a referência local de `origin/main` disponível.
 
 ```powershell
-.\entrega-segura.ps1 verificar -Escopo Documentacao -Teste tests/documentacao_harness.js
+.\entrega-segura.ps1 verificar -Escopo Documentacao
 ```
 
-Em uma cópia com arquivos locais fora do Git, o teste pode encontrar registros sem índice ou links particulares quebrados. Compare com a base limpa. Revise a privacidade de cada registro antes de incluí-lo.
+Para consultar uma pasta que contém registros particulares, use `node tests/documentacao_harness.js --somente-versionados`. O comando lê o conteúdo atual dos caminhos rastreados, inclusive edições locais, e informa quantos arquivos ficaram de fora. A Entrega Segura sempre faz a verificação completa na cópia isolada, incluindo documentos novos que o Git ainda não rastreia. Revise a privacidade de cada registro antes de incluí-lo.
 
 ### Modelo de encerramento
 

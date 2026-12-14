@@ -11,10 +11,12 @@ function inventory(...args) {
 }
 
 // Os caminhos Git usam / e preservam a caixa inclusive no Windows.
-const files = new Set([
-    ...inventory(),
-    ...inventory('--others', '--exclude-standard', '--', 'docs/', 'tests/documentacao_harness.js'),
-].filter(p => existsSync(resolve(root, p))));
+const args = process.argv.slice(2);
+const trackedOnly = args.length === 1 && args[0] === '--somente-versionados';
+assert.ok(!args.length || trackedOnly, 'Uso: node tests/documentacao_harness.js [--somente-versionados]');
+const local = inventory('--others', '--exclude-standard', '--', 'docs/', 'tests/documentacao_harness.js');
+if (trackedOnly) console.log('Consulta apenas dos caminhos versionados. Arquivos locais excluídos da análise:', local.length);
+const files = new Set([...inventory(), ...(trackedOnly ? [] : local)].filter(p => existsSync(resolve(root, p))));
 const dirs = new Set();
 for (const file of files) {
     for (let parent = posix.dirname(file); parent !== '.'; parent = posix.dirname(parent)) {
@@ -45,11 +47,12 @@ function targets(file, text) {
     return result;
 }
 
-const edges = new Map(['README.md', ...pages].map(p => [p, targets(p, readFileSync(resolve(root, p), 'utf8'))]));
+const edges = new Map(['README.md', 'AGENTS.md', ...pages].map(p => [p, targets(p, readFileSync(resolve(root, p), 'utf8'))]));
 function requireLink(from, to) {
     if (!edges.get(from)?.has(to)) errors.push(from + ' precisa apontar para ' + to);
 }
 requireLink('README.md', index);
+requireLink('AGENTS.md', index);
 for (const guide of guides) {
     requireLink(index, guide);
     requireLink(guide, index);
