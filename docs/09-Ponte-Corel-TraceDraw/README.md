@@ -8,6 +8,22 @@ O grupo inicial mantém o documento conjunto. Cada modelo acrescentado recebe um
 
 Compare as revisões antes e depois de Atualizar. Verifique o recibo de cada face e o backup do nativo. A abertura no TraceDraw e a abertura no CorelDRAW são aceites distintos. Veja o [resultado da entrega e os testes pendentes](entrega-2026-12-11.md).
 
+## Recuperar as identificações das páginas do CDR · 14/12/2026
+
+**Ponte 1.10.44.** Na segunda gravação do pedido 26290, o CorelDRAW exibiu frente e verso do cordão. Ao reabrir, a Ponte detectou que a identificação interna de pelo menos uma página divergia do mapa. Por isso a abertura ficou pendente e **Atualizar** pediu que o modelo fosse aberto. A gravação não permite distinguir uma camada ausente de outra duplicada ou conflitante.
+
+**Como retomar.** Salve o trabalho, feche apenas o CDR desse modelo e reabra pelo botão **CorelDRAW** do cartão. Se a Ponte informar que recuperou as identificações em outra cópia, confira a arte das duas faces, as medidas e a numeração antes de atualizar. Se houver conflito, preserve o CDR e o mapa local para conferência. Não troque os nomes das abas nem apague camadas para forçar a abertura.
+
+**Limites da recuperação.** Ao montar novas cópias, a Ponte identifica cada página depois de retirar as antigas e confere a ordem antes de salvar. Ao reabrir uma cópia nativa local com numeração pendente, só recupera marcadores ausentes ou duplicatas idênticas, vazias, protegidas e não imprimíveis. Exige modelos e vínculos inalterados, nomes de aba únicos na ordem prevista e medidas compatíveis com o mapa. Uma identificação de outra página, camada mestre, conteúdo no marcador ou ambiguidade interrompe a recuperação.
+
+A Ponte trabalha em outro CDR, sem mover páginas, importar PDFs ou redimensionar a arte. Confere o arquivo depois de salvá-lo e reabri-lo e verifica novamente após inserir as referências. Antes de trocar o mapa, confere se a origem continua fechada e se o CDR e o mapa anteriores permanecem iguais. **Atualizar** continua exigindo a identificação correta de cada página.
+
+**Evidência.** A versão 1.10.43 reproduziu a divergência com marcadores ausentes em teste sintético. Passaram os 374 testes da Ponte, incluindo 90 testes focados, além dos cinco testes de escopo do Drive e da verificação dos cartões. A simulação incluiu o cordão de 850 × 27 mm, inversão das faces, perda de marcador ao salvar, edição concorrente e a tentativa de atualizar após nova perda de identificação. A automação do CorelDRAW foi simulada.
+
+**Recuperação.** O CDR anterior permanece no catálogo. A Ponte guarda o mapa anterior em `antes-mapa-<id>.json` antes de substituir `documento.json`. Para recuperar o vínculo anterior, com os documentos fechados, preserve o mapa atual e confira o arquivo indicado no mapa anterior antes de restaurá-lo. Para reverter a fonte, inverta o [patch da Ponte](../../ferramentas/ponte-1.10.44/ponte-1.10.44.patch) em cópia isolada. A aplicação e a reversão na base 1.10.43, painel `5e87f3ea`, reproduziram os seis arquivos do [manifesto](../../ferramentas/ponte-1.10.44/fontes.json) em UTF-8 com finais de linha LF.
+
+**Aceite pendente.** Após distribuição e confirmação da versão na estação, retomar o modelo 1013030 do pedido 26290. Conferir a frente na primeira página, o verso na segunda, as medidas de 850 × 27 mm e a arte em relação ao rascunho preservado. A abertura não autoriza publicar a arte do pedido.
+
 ## Recuperar frente e verso de um cordão no CorelDRAW · 14/12/2026
 
 **Ponte 1.10.43.** No pedido 26290, o aviso de operação não confirmada apareceu ao clicar em **CorelDRAW**, antes de **Atualizar**. O tamanho do caminho é uma possível causa. A gravação da estação não identifica a exceção.
