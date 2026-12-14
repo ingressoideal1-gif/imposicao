@@ -1,0 +1,27 @@
+{
+  "base": "1.10.40",
+  "candidato": "1.10.41",
+  "patch_sha256": "e3c966b5edcf8f64c271e8d3cf5b372644bbe672424b1fc83ed6b224fac9f640",
+  "arquivos": [
+    {
+      "arquivo": "laboratorio/tracedraw/pedidos_leitura.py",
+      "base_sha256_lf": "f00186efc014e976d540361061abd7676185e629de17288ba3161dc9b7e60030",
+      "candidato_sha256_lf": "d424cc1c76ac5c9cfe6f03a085ec2d168b93067d18d6f876a9d9a92bcd5a2ef1"
+    },
+    {
+      "arquivo": "laboratorio/tracedraw/resolver_modelos.js",
+      "base_sha256_lf": "7131669d6ce7e63156970d97e90049d08f9c8bf2683219a625a2dd564ab6bca3",
+      "candidato_sha256_lf": "5f32af7faed985c6dad860e17e0ca102cfd3e48c443b215465585e36781d32e0"
+    },
+    {
+      "arquivo": "laboratorio/tracedraw/test_resolver_cor_formato.py",
+      "base_sha256_lf": "e88a3d870bc67b64ee4501f0e5fb1f99c01c1808d0eb85f5e835e3056e63f769",
+      "candidato_sha256_lf": "28c9576bcdaf428ee659bc34b003496c7b624a1528708d04ec7be52ecc0c04e3"
+    },
+    {
+      "arquivo": "ponte_imposition/runtime.py",
+      "base_sha256_lf": "cfd6a7e34c66b85ab571640f94e91893cdbb9cce393902c80e9377750298c09b",
+      "candidato_sha256_lf": "ff5e6083d6608cbbf5091b3229f10dbe57d5c51f176b632295efe2bb2a57eb89"
+    }
+  ]
+}
