@@ -1,0 +1,27 @@
+{
+  "base": "1.10.44",
+  "candidato": "1.10.45",
+  "patch_sha256": "28c18f77aa10f6a4ee65a85db7c0bed17d55345785578d4868525e1bedeea455",
+  "arquivos": [
+    {
+      "arquivo": "laboratorio/tracedraw/producao_local.py",
+      "base_sha256_lf": "1ee98aca2a20011c02b68e9010f907f9da251295566dead991ea37f3cd7aaa36",
+      "candidato_sha256_lf": "da6bf6c90a27ae64da1f06c95bc83ad5c99e2a98afbd0df51b9303276a2d5b6a"
+    },
+    {
+      "arquivo": "laboratorio/tracedraw/retomar_documento.py",
+      "base_sha256_lf": "6ac62724ea80b5114ffdc5ec3c8ac4f4ade056c9713b93de171e703672610a2e",
+      "candidato_sha256_lf": "535af1e0e501f2ffc8c8ea4325a6d5224122cd2d741373b9dcb494db409927ae"
+    },
+    {
+      "arquivo": "ponte_imposition/runtime.py",
+      "base_sha256_lf": "4d11a1bfc87a4766c0e4967d9d903e221534241fbf5560f15e98eb67c419e05c",
+      "candidato_sha256_lf": "a70a196851deaa89b26792e65024304775f9f53b1552861d29877b5e2a927e80"
+    },
+    {
+      "arquivo": "tests/test_documentos_arte_v2.py",
+      "base_sha256_lf": "c5b38180eb807e7aa2f9e17f16d3d73b45909af2d1f57e94f1fe71607cf2798b",
+      "candidato_sha256_lf": "f6ae759db2510693cc020356dc04acbf8a5c779871e977963affa0a859dfb842"
+    }
+  ]
+}

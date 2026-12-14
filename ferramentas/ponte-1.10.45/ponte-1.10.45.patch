@@ -1,0 +1,234 @@
+diff --git a/laboratorio/tracedraw/producao_local.py b/laboratorio/tracedraw/producao_local.py
+--- a/laboratorio/tracedraw/producao_local.py
++++ b/laboratorio/tracedraw/producao_local.py
+@@ -195,13 +195,23 @@
+             self.open_versions = versions
+
+     @staticmethod
+-    def member_version(row, state):
+-        links = [
+-            row.get('arte_url') or row.get('url_arquivo_arte') or row.get('url_arquivo'),
+-            row.get('verso_arte_url') or row.get('url_arquivo_arte_verso') or row.get('verso_url_arquivo'),
+-            row.get('amostra_arte_base64'), row.get('verso_amostra_arte_base64'),
+-        ]
+-        return [state.get('operation') or state.get('operacao'), state.get('art_revision'), sha256(json.dumps(links).encode()).hexdigest()]
++    def member_version(row, state, *, include_previews=False):
++        front = row.get('arte_url') or row.get('url_arquivo_arte') or row.get('url_arquivo')
++        back = row.get('verso_arte_url') or row.get('url_arquivo_arte_verso') or row.get('verso_url_arquivo')
++        # O painel pode renderizar novamente as prévias sem publicar outro PDF.
++        # Sem arquivo de origem, a amostra pode ser o único vínculo da face.
++        hashes = (state.get('manifesto') or {}).get('hashes') or {}
++        links = [front, back, (hashes.get('front') or {}).get('pdf'), (hashes.get('back') or {}).get('pdf')]
++        if include_previews or not front:
++            links.append(row.get('amostra_arte_base64'))
++        if include_previews or not (back or (front and row.get('modo_pdf') is True)):
++            links.append(row.get('verso_amostra_arte_base64'))
++        bindings = [row.get(k) for k in (
++            'id_int', 'id', 'empresa_id', 'id_produto', 'id_produto_proposta_origem',
++            'amostra_cor_id', 'id_cor', 'cor_id', 'amostra_num_id', 'numeracao_id', 'modo_pdf', 'verso_tipo',
++        )]
++        return [state.get('operation') or state.get('operacao'), state.get('art_revision', state.get('revision')),
++                sha256(json.dumps(links).encode()).hexdigest(), sha256(json.dumps(bindings).encode()).hexdigest()]
+
+     def save_opening(self, order, versions):
+         path = self.opening_file(order)
+@@ -220,10 +230,20 @@
+             member = receipt['modelo']
+             row = rows.get(member)
+             state = self.state(order, member)
+-            if (not row or str(member) not in versions or state.get('operation') != receipt['operacao']
+-                    or any(row.get(k) != v for k,v in receipt['arquivos'].items())):
++            previous = versions.get(str(member))
++            if (not row or not isinstance(previous, list) or len(previous) != 4
++                    or (state.get('operation') or state.get('operacao')) != receipt['operacao']):
+                 return
+-            versions[str(member)] = self.member_version(row, state)
++            current = self.member_version(row, state)
++            # O recibo já foi confirmado. Só a prévia derivada pode ter sido
++            # regenerada entre a confirmação e a releitura deste modelo.
++            files = receipt['arquivos']
++            if (current[3] != previous[3]
++                    or any(row.get(k) != v for k,v in files.items()
++                           if k not in ('amostra_arte_base64', 'verso_amostra_arte_base64'))
++                    or current != self.member_version({**row, **files}, state)):
++                return
++            versions[str(member)] = current
+         self.save_opening(order, versions)
+
+     def document_group(self, snapshot, model):
+diff --git a/laboratorio/tracedraw/retomar_documento.py b/laboratorio/tracedraw/retomar_documento.py
+--- a/laboratorio/tracedraw/retomar_documento.py
++++ b/laboratorio/tracedraw/retomar_documento.py
+@@ -105,7 +105,9 @@
+     if not all(matches):
+         from .producao_local import protected_model_ids
+         if (batch['status']=='confirmada' or any(matches) or any(str(v['model']) in protected_model_ids(snapshot,scoped=True) for v in journals)
+-                or any(service.member_version(rows[v['model']],{}) != service.member_version(v['base'],{}) for v in journals)):
++                # A retomada de um envio sem confirmação ainda exige a base completa.
++                or any(service.member_version(rows[v['model']],{},include_previews=True)
++                       != service.member_version(v['base'],{},include_previews=True) for v in journals)):
+             mark(service,order,'superada')
+             raise AuthError('A revisão ou a proteção mudou após o envio. Reabra o documento para conferir a arte atual.')
+         if data.get('confirm_pending_only'):
+diff --git a/ponte_imposition/runtime.py b/ponte_imposition/runtime.py
+--- a/ponte_imposition/runtime.py
++++ b/ponte_imposition/runtime.py
+@@ -6,7 +6,7 @@
+ import sys
+ import threading
+
+-VERSION = '1.10.44'
++VERSION = '1.10.45'
+
+
+ def resource_root():
+diff --git a/tests/test_documentos_arte_v2.py b/tests/test_documentos_arte_v2.py
+--- a/tests/test_documentos_arte_v2.py
++++ b/tests/test_documentos_arte_v2.py
+@@ -143,6 +143,115 @@
+         resumed.execute('prepare',data,'X'*40)
+
+
++@pytest.mark.parametrize('cls,editor,action',[(CorelProduction,'coreldraw','open'),(ProductionLocal,'tracedraw','open_cdr')])
++def test_previas_regeneradas_no_documento_inteiro_permitem_atualizar(tmp_path,monkeypatch,cls,editor,action):
++    ids = list(range(1,9))
++    scope = dict(documento='produto-42',escopo='produto',modelos=ids,habilitado=True)
++    snapshot = pedido()
++    snapshot['models'] = [dict(snapshot['models'][0], id=i, arte_url=f'{i}.pdf',
++                               amostra_arte_base64=f'ponte-{i}.png') for i in ids]
++    data = dict(order=23,model=1,editor=editor,document_scope_v2=True)
++    def start():
++        svc,_ = service_for(cls,tmp_path,monkeypatch,reply=scope)
++        svc.source.snapshot.return_value = deepcopy(snapshot)
++        svc.state.side_effect = lambda order,i:dict(operation=f'op-{i}',art_revision=1)
++        def opened(*args,**kwargs):
++            return dict(document_models=ids,document_sources={})
++        prepare = Mock(return_value=dict(drafts=[],document_models=ids))
++        if cls is CorelProduction:
++            svc.open_document = opened
++            svc.refresh_print_boxes = svc.pending_clears = Mock()
++            svc.prepare = prepare
++        else:
++            monkeypatch.setattr(tracedraw_cdr,'open_cdr',opened)
++            monkeypatch.setattr(tracedraw_cdr,'prepare_saved',prepare)
++        editors = Editors(svc if cls is ProductionLocal else None,svc if cls is CorelProduction else None,tmp_path)
++        return Station(editors),prepare
++    station,_ = start()
++    station.execute(action,data,'X'*40)
++    for row in snapshot['models']:
++        row['amostra_arte_base64'] = f"amostra_frente_vibe_23_{row['id']}_123.jpg"
++    station,prepare = start()
++    assert station.execute('prepare',data,'X'*40)['document_models']==ids
++    prepare.assert_called_once()
++    snapshot['models'][-1]['arte_url'] = 'outra.pdf'
++    station,prepare = start()
++    with pytest.raises(AuthError,match='desde a abertura'):
++        station.execute('prepare',data,'X'*40)
++    prepare.assert_not_called()
++
++
++@pytest.mark.parametrize('field,value', [
++    ('arte_url','novo.pdf'),('verso_arte_url',None),('verso_arte_url','novo-verso.pdf'),
++    ('operation','outra'),('art_revision',2),('amostra_num_id',7),('amostra_cor_id',8),
++    ('id_produto_proposta_origem',15),('id_produto',43),('id',9),
++])
++def test_previas_nao_ocultam_mudancas_reais(field,value):
++    row = dict(pedido()['models'][0],verso_arte_url='verso.pdf',id_produto_proposta_origem=12,
++               amostra_arte_base64='a.png',verso_amostra_arte_base64='b.png')
++    state = dict(operation='mesma',art_revision=1)
++    before = ProductionLocal.member_version(row,state)
++    row.update(amostra_arte_base64='frente.jpg',verso_amostra_arte_base64='verso.jpg')
++    assert ProductionLocal.member_version(row,state)==before
++    (state if field in state else row)[field] = value
++    assert ProductionLocal.member_version(row,state)!=before
++
++
++@pytest.mark.parametrize('changed',[None,'operation','arte_url','amostra_num_id'])
++def test_previa_entre_recibo_e_releitura_nao_invalida_nova_abertura(tmp_path,changed):
++    svc = ProductionLocal.__new__(ProductionLocal)
++    svc.root = tmp_path
++    svc.active_document = DocumentoArte('modelo-1',(1,))
++    row = pedido()['models'][0]
++    state = dict(operation='antes',art_revision=1)
++    previous = {'1':svc.member_version(row,state)}
++    svc.save_opening(23,previous)
++    files = dict(arte_url='publicado.pdf',amostra_arte_base64='publicada.png')
++    row.update(files)
++    row['amostra_arte_base64'] = 'regenerada.jpg'
++    state.update(operation='agora',art_revision=2)
++    if changed:
++        (state if changed=='operation' else row)[changed] = 'divergente'
++    svc.source = Mock()
++    svc.source.snapshot.return_value = dict(models=[row])
++    svc.state = Mock(return_value=state)
++    svc.update_opening(23,[dict(modelo=1,operacao='agora',arquivos=files)])
++    saved = json.loads(svc.opening_file(23).read_bytes())
++    assert saved==(previous if changed else {'1':svc.member_version(row,state)})
++
++
++def test_revisao_compara_hash_do_pdf_e_preserva_amostra_sem_origem():
++    row = dict(id=1, url_arquivo_arte='frente.pdf', url_arquivo_arte_verso='verso.pdf',
++               amostra_arte_base64='a.png', verso_amostra_arte_base64='b.png')
++    version = ProductionLocal.member_version
++    state = dict(operacao='op',revision=1,manifesto={'hashes':{'front':{'pdf':'a'*64,'sample':'b'*64}}})
++    initial = version(row,state)
++    assert initial != version(row,dict(state,revision=2))
++    assert initial != version(row,dict(state,operacao='outra'))
++    assert initial != version(dict(row,url_arquivo_arte_verso='outro.pdf'),state)
++    assert initial != version(dict(row,url_arquivo_arte='outro.pdf'),state)
++    state['manifesto']['hashes']['front']['sample'] = 'c'*64
++    assert initial == version(row,state)
++    state['manifesto']['hashes']['front']['pdf'] = 'd'*64
++    assert initial != version(row,state)
++    row['url_arquivo_arte'] = None
++    assert version(row,state) != version(dict(row,amostra_arte_base64='outra.png'),state)
++
++
++def test_membros_e_abertura_antiga_exigem_reabertura(tmp_path):
++    svc = ProductionLocal.__new__(ProductionLocal)
++    svc.root = tmp_path
++    svc.active_document = DocumentoArte('produto-42',(1,2))
++    svc.state = Mock(return_value={'operation':'op','art_revision':1})
++    data = pedido()
++    group = [{'id':'1'},{'id':'2'}]
++    svc.checked_opening(23,1,'open',data,group,svc.state.return_value)
++    for versions in ({'1':svc.open_versions['1']}, {i:v[:3] for i,v in svc.open_versions.items()}):
++        svc.save_opening(23,versions)
++        with pytest.raises(AuthError,match='desde a abertura'):
++            svc.checked_opening(23,1,'prepare',data,group,svc.state.return_value)
++
++
+ def test_arquivo_e_recibo_do_avulso_nao_localizam_arquivo_do_produto(tmp_path):
+     row={'id':'3','produto':'42','empresa':'loja','pedido':'23','multipaginas':False}
+     single={**row,'_documento':'modelo-3'}
+@@ -236,7 +345,7 @@
+
+ @pytest.mark.parametrize('editor',['coreldraw','tracedraw'])
+ @pytest.mark.parametrize('protected',[False,True,'divergente','impresso'])
+-@pytest.mark.parametrize('response',['normal','lost','superseded','not_committed'])
++@pytest.mark.parametrize('response',['normal','lost','superseded','not_committed','pending_preview'])
+ def test_prepara_e_publica_somente_a_no_documento_a_b(tmp_path,monkeypatch,editor,protected,response):
+     from laboratorio.tracedraw.contratos import Documento, Pagina
+     from laboratorio.tracedraw.importacao_pedido import contract
+@@ -352,7 +461,7 @@
+         assert set(item['p_manifesto']['estrutura_pdf_v2'])=={'front'}
+         assert item['p_manifesto']['assinatura_amostra_v2']==value['assinatura_amostra_v2']
+         sent_payloads.append(items)
+-        if response=='not_committed' and len(sent_payloads)==1:
++        if response in ('not_committed','pending_preview') and len(sent_payloads)==1:
+             raise httpx.ReadTimeout('conexão interrompida antes de confirmar')
+         snapshot['models'][0].update(item['p_arquivos'])
+         states[1].update(operation=item['p_operacao'],art_revision=2,modelo=1,pedido=23,manifesto=item['p_manifesto'])
+@@ -381,6 +490,12 @@
+         with pytest.raises(httpx.ReadTimeout):
+             svc.commit_document(23,1,data,snapshot,group)
+         count=svc.repository.upload_verified.call_count
++        if response=='pending_preview':
++            snapshot['models'][0]['amostra_arte_base64']='alterada-apos-envio.jpg'
++            with pytest.raises(AuthError,match='revisão ou a proteção'):
++                svc.execute_model('prepare',{'order':23,'model':1},'X'*40)
++            assert len(sent_payloads)==1 and svc.repository.upload_verified.call_count==count
++            return
+         if response=='not_committed':
+             with pytest.raises(AuthError,match='ainda não confirma'):
+                 svc.execute_model('prepare',{'order':23,'model':1,'confirm_pending_only':True},'X'*40)

@@ -8,6 +8,20 @@ O grupo inicial mantém o documento conjunto. Cada modelo acrescentado recebe um
 
 Compare as revisões antes e depois de Atualizar. Verifique o recibo de cada face e o backup do nativo. A abertura no TraceDraw e a abertura no CorelDRAW são aceites distintos. Veja o [resultado da entrega e os testes pendentes](entrega-2026-12-11.md).
 
+## Atualizar após a regeneração de prévias · 14/12/2026
+
+**Ponte 1.10.45.** No pedido 26707, os oito modelos compartilhavam um documento. A Lista de Arte regenerou as oito prévias após a publicação da revisão 1. Os vínculos dos PDFs permaneceram iguais. Na 1.10.44, a simples troca do endereço da prévia de um único modelo já podia bloquear **Atualizar** em todos os cartões do documento.
+
+**Regra de abertura.** No CorelDRAW e no TraceDraw, a prévia derivada de um PDF pode ser regenerada entre a abertura e **Atualizar**, inclusive na releitura após um recibo confirmado. Quando a amostra é o único vínculo da face, ela continua na comparação. A Ponte confere a operação, a revisão, os links de frente e verso e os hashes dos PDFs disponíveis no manifesto. Também verifica os modelos e seus vínculos de pedido, produto, cor e numeração.
+
+**Proteções.** A retomada de um envio sem confirmação ainda compara as prévias da base original. Continuam valendo as verificações de aprovação, impressão, recibos e concorrência na publicação. Se houver aviso de revisão, salve o trabalho e reabra pelo cartão antes de tentar novamente. A primeira atualização de uma abertura registrada na versão anterior exige reabertura para registrar os vínculos no novo formato.
+
+**Evidência.** Com oito modelos sintéticos, os dois editores reproduziram o aviso anterior. Após a correção, a preparação prosseguiu com oito prévias novas e parou quando mudou o PDF de outro modelo. Os testes também cobrem revisão, operação, verso, vínculos, prévia sem PDF e envio pendente. Passaram os 400 testes da Ponte, os cinco testes de escopo do Drive e a verificação dos cartões. Os serviços e os editores foram simulados.
+
+**Fonte e recuperação.** O [patch da Ponte](../../ferramentas/ponte-1.10.45/ponte-1.10.45.patch) parte da 1.10.44, painel `550608eb`. A aplicação e a reversão reproduziram os quatro arquivos do [manifesto](../../ferramentas/ponte-1.10.45/fontes.json) com finais de linha LF. Para recuperar a fonte anterior, inverta o patch em cópia isolada e confira os hashes de base. Preserve os documentos locais e os recibos. Após mudança de versão, reabra o documento pelo cartão.
+
+**Aceite pendente.** Após distribuição e confirmação da versão ativa, reabrir o documento do pedido 26707 pela Lista de Arte. Na próxima atualização autorizada, conferir os oito modelos e verificar que a regeneração das prévias, por si só, permite preparar a atualização. Uma troca de PDF ou revisão deve exigir nova abertura.
+
 ## Recuperar as identificações das páginas do CDR · 14/12/2026
 
 **Ponte 1.10.44.** Na segunda gravação do pedido 26290, o CorelDRAW exibiu frente e verso do cordão. Ao reabrir, a Ponte detectou que a identificação interna de pelo menos uma página divergia do mapa. Por isso a abertura ficou pendente e **Atualizar** pediu que o modelo fosse aberto. A gravação não permite distinguir uma camada ausente de outra duplicada ou conflitante.
