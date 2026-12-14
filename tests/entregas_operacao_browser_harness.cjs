@@ -45,7 +45,11 @@ const fonte = nome => fs.readFileSync(path.join(__dirname,'../frontend',nome),'u
                     calls.push([n,a]);
                     if (n==='ve_entregas_permissoes') return {data:perm};
                     if (n==='ve_admin_contexto') return {data:{editar:perm.editar,entregadores:[1,2].map(usuario=>({usuario:String(usuario),ativo:true,nome:motorista[usuario-1],empresas:['A']}))}};
-                    if (n==='ve_admin_rotas') return {data:structuredClone(rotas)};
+                    if (n==='ve_admin_rotas') {
+                        const copia = structuredClone(rotas);
+                        if (window.conflitoUnico) { copia[0].id='antiga'; window.conflitoUnico=false; }
+                        return {data:copia};
+                    }
                     if (n==='ve_admin_mapa_modalidades') return {data:itens.map(({agendada_em,tipo,solicitante_login,...p})=>p)};
                     if (n==='ve_admin_mapa_config') return {data:{}};
                     if (n==='ve_admin_pedidos_rota_modalidades') return {data:[]};
@@ -133,10 +137,50 @@ const fonte = nome => fs.readFileSync(path.join(__dirname,'../frontend',nome),'u
         assert.match(await texto('.ve-motorista[aria-pressed=true]'),/Bia/);
         await p.evaluate(()=>EntregasOperacao.abrirRota(1));
         await esperar('.ve-mover');
-        await p.evaluate(()=>{rotas[0].id='outra-sessao';return EntregasPainel.abrir();});
-        assert.match(await texto('#ve-mensagem'),/fila mudou/);
-        assert.equal(await contar('.ve-mais,.ve-mover'),0);
-        await p.evaluate(()=>{rotas[0].id='r1';});
+        // Uma rota pode conservar uma parada pendente que o filtro da fila já não inclui.
+        await p.evaluate(()=>{
+            calls.length=0;
+            rotas[1].paradas.push({...rotas[1].paradas[0],chave:'fora',pedido:9999});
+            return EntregasPainel.abrir();
+        });
+        assert.equal(await contar('.ve-item'),3,'A fila válida deve continuar visível');
+        assert.equal(await contar('.ve-motorista'),2);
+        assert.match(await texto('#ve-mensagem'),/9999/);
+        assert.equal(await p.evaluate(()=>calls.filter(([n])=>n==='ve_admin_rotas').length),2);
+        assert.equal(await p.evaluate(()=>calls.filter(([n])=>n==='ve_admin_mapa_modalidades').length),2);
+        await p.waitForFunction(()=>lines.filter(l=>l.map).length===1);
+        assert.equal(await contar('.ve-mais:enabled'),3);
+        assert.equal(await contar('.ve-mover:enabled'),4);
+        await clicar('.ve-motorista:nth-child(2)');
+        assert.match(await texto('#ve-itinerario'),/9999/);
+        assert.equal(await contar('.ve-mover,#ve-itinerario .btn-primary,.ve-mais:enabled'),0);
+        await p.evaluate(()=>{
+            rotas[1].paradas.pop();
+            rotas[0].id='outra-sessao';
+            return EntregasOperacao.abrirRota(1);
+        });
+        await clicar('.ve-motorista:first-child');
+        assert.match(await texto('#ve-itinerario'),/Conferir/);
+        assert.equal(await contar('.ve-mais:enabled,.ve-mover,#ve-itinerario .btn-primary'),0);
+        await clicar('.ve-item .ve-texto');
+        assert.equal(await contar('#ve-revisao select option[value="1"]:enabled'),0);
+        await clicar('#ve-voltar');
+        await p.evaluate(()=>{
+            rotas[0].id='r1';
+            itens.find(x=>x.chave==='p90').entregador_id=null;
+            return EntregasPainel.abrir();
+        });
+        assert.equal(await contar('.ve-item'),3,'Item em conflito não pode reaparecer para atribuição');
+        assert.match(await texto('#ve-mensagem'),/8101/);
+        assert.equal(await p.evaluate(()=>calls.some(([n])=>/atribuir|salvar|previsoes|retirar/.test(n))),false);
+        await p.evaluate(()=>{
+            itens.find(x=>x.chave==='p90').entregador_id=1;
+            calls.length=0;window.conflitoUnico=true;
+            return EntregasOperacao.abrirRota(1);
+        });
+        assert.equal(await p.evaluate(()=>calls.filter(([n])=>n==='ve_admin_rotas').length),2);
+        assert.equal(await contar('.ve-mover:enabled'),4);
+        assert.doesNotMatch(await texto('#ve-mensagem'),/8101/);
         await p.evaluate(async()=>{perm.editar=false;await EntregasAcesso.atualizar();showView('view-entregas');});
         await esperar('.ve-parada');
         assert.equal(await contar('.ve-mais,.ve-mover'),0);
