@@ -8,6 +8,8 @@ Prepare a alteração em uma worktree isolada. Confira base, escopo, arquivos e 
 
 Registre à parte cada função e migração publicada, o instalador, a adoção por estação e o resultado observado. Reverter o site não restaura banco, arquivos, funções ou executáveis. Para a rotina de documentação, veja [Desenvolvimento](../21-Desenvolvimento/README.md).
 
+Ao encerrar, confirme que a `main` da pasta principal está no mesmo commit que o GitHub. Para PR integrado fora do comando ou sincronização pendente, siga a [sincronia da pasta principal](../ENTREGA_SEGURA.md#sincronia-da-pasta-principal).
+
 ## Onde conferir
 
 - [PUBLICAR.md](../PUBLICAR.md)

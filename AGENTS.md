@@ -104,6 +104,10 @@ Não oculte erros nem repita verificações sem motivo. Informe falhas preexiste
 - Preserve o histórico e os caminhos consumidos pelas ferramentas. Ligue páginas e anexos novos a partir de um guia acessível pelo índice.
 - Confira o conteúdo e o resultado da validação automática na Entrega Segura. No encerramento, indique os documentos atualizados. Se a revisão confirmar que a orientação permanece válida, registre o motivo no relatório da entrega.
 
+### Encerramento após integração ao GitHub
+
+Ao concluir uma entrega integrada, confira o commit da `main` da pasta principal e do remoto. A Entrega Segura tenta sincronizá-los com backup verificado. Para um PR integrado fora do comando, siga a [sincronia da pasta principal](docs/ENTREGA_SEGURA.md#sincronia-da-pasta-principal). Se houver bloqueio, registre o motivo e preserve as alterações. Diferencie o resultado da integração do alinhamento local.
+
 ### NewProd de producao e Piloto
 
 Decisao humana de 07/10/2026: NewProd Piloto substitui o produto original.

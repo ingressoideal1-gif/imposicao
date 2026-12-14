@@ -8,6 +8,8 @@ Confira a raiz exata do clone, as worktrees, os arquivos ignorados e os caminhos
 
 Confira o hash do pacote cifrado. Ensaie a restauração em outra pasta e verifique o histórico, os arquivos alterados e os itens externos. Registre se a chave é portátil ou depende da conta Windows. Banco, Storage e runtime têm coberturas distintas.
 
+O [backup automático da sincronização](../ENTREGA_SEGURA.md#sincronia-da-pasta-principal) cobre a `main` anterior e a edição local admitida de `formats_db.json`. A recuperação depende da mesma conta Windows. Mantenha o backup completo da estação em separado.
+
 ## Onde conferir
 
 - [BACKUP_RESTAURACAO.md](../BACKUP_RESTAURACAO.md)
