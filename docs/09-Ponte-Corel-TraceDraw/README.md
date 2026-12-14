@@ -8,9 +8,23 @@ O grupo inicial mantém o documento conjunto. Cada modelo acrescentado recebe um
 
 Compare as revisões antes e depois de Atualizar. Verifique o recibo de cada face e o backup do nativo. A abertura no TraceDraw e a abertura no CorelDRAW são aceites distintos. Veja o [resultado da entrega e os testes pendentes](entrega-2026-12-11.md).
 
+## Recuperar frente e verso de um cordão no CorelDRAW · 14/12/2026
+
+**Ponte 1.10.43.** No pedido 26290, o aviso de operação não confirmada apareceu ao clicar em **CorelDRAW**, antes de **Atualizar**. O tamanho do caminho é uma possível causa. A gravação da estação não identifica a exceção.
+
+A Ponte cria uma pasta exclusiva de nome curto e usa nomes sequenciais para as cópias temporárias. Continua conferindo o tamanho e o SHA-256 completo de cada CDR. Frente e verso podem usar páginas distintas do mesmo arquivo ou origens diferentes. O nome do documento de trabalho, as regras de escolha da origem e os recibos permanecem iguais.
+
+Se a abertura falhar, confira a etapa indicada no cartão e se o CorelDRAW deixou o documento aberto antes de repetir. Para erros inesperados, a Ponte informa a etapa e, quando disponível, o código do Windows, sem exibir o caminho nem o texto interno da exceção. O código 206 indica caminho longo. As mensagens específicas de integridade, versão e revisão continuam disponíveis.
+
+**Evidência local.** Na simulação com um cordão avulso de 850 × 27 mm, o caminho de origem caiu de 295 para 203 caracteres. A montagem recebeu as páginas de índice 0 e 1 e preservou o CDR anterior. Os oito testes de regressão incluem falhas de download, gravação, montagem, referências e abertura, além da recusa de conteúdo adulterado. O CorelDRAW foi simulado. Passaram os 355 testes da Ponte, os cinco testes de escopo do Drive e a verificação dos cartões.
+
+**Fonte e recuperação.** O [patch da Ponte](../../ferramentas/ponte-1.10.43/ponte-1.10.43.patch) parte da 1.10.42, com o painel na base `7ef96179`. Para recuperar a fonte anterior, aplique o patch ao contrário em uma cópia isolada e confira os hashes de base do [manifesto](../../ferramentas/ponte-1.10.43/fontes.json). A aplicação e a reversão reproduziram os quatro arquivos em UTF-8 com finais de linha LF.
+
+**Aceite pendente na estação.** Após distribuição e confirmação da versão ativa, abra o modelo 1013030 do pedido 26290 pelo botão **CorelDRAW**. Se o modelo continuar sem PDFs próprios e com a mesma origem, confira a indicação do modelo 1011557, a frente, o verso e as medidas de 850 × 27 mm. Encerre o teste de abertura antes de **Atualizar**.
+
 ## Atualizar um documento com arte aprovada · 14/12/2026
 
-**Correção local na Ponte 1.10.42, ainda sem distribuição.** No cenário do pedido 26693, salve o documento no editor e clique em **Atualizar** pelo cartão em alteração. Com a nova versão e a capacidade `documentos-arte-v2`, uma diferença na arte de uma página aprovada ou impressa deixa de exigir a criação de uma cópia pelos PDFs vigentes. O fluxo legado permanece igual.
+**Ponte 1.10.42.** No cenário do pedido 26693, salve o documento no editor e clique em **Atualizar** pelo cartão em alteração. Com a nova versão e a capacidade `documentos-arte-v2`, uma diferença na arte de uma página aprovada ou impressa deixa de exigir a criação de uma cópia pelos PDFs vigentes. O fluxo legado permanece igual.
 
 O CorelDRAW e o TraceDraw mantêm o documento completo e a posição das páginas. A Ponte usa a proteção consultada no pedido ao separar os PDFs. Só os modelos editáveis com mudanças entram na composição das amostras e na publicação. As páginas protegidas ficam fora do lote mesmo quando o desenho no editor mudou. O PDF, a amostra, o status e a revisão dessas páginas permanecem vinculados à publicação anterior. Para conferir a arte aprovada, use o arquivo da revisão do modelo. O rascunho compartilhado pode conter diferenças locais.
 
