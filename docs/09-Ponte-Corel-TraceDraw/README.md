@@ -8,6 +8,20 @@ O grupo inicial mantém o documento conjunto. Cada modelo acrescentado recebe um
 
 Compare as revisões antes e depois de Atualizar. Verifique o recibo de cada face e o backup do nativo. A abertura no TraceDraw e a abertura no CorelDRAW são aceites distintos. Veja o [resultado da entrega e os testes pendentes](entrega-2026-12-11.md).
 
+## Atualizar um documento com arte aprovada · 14/12/2026
+
+**Correção local na Ponte 1.10.42, ainda sem distribuição.** No cenário do pedido 26693, salve o documento no editor e clique em **Atualizar** pelo cartão em alteração. Com a nova versão e a capacidade `documentos-arte-v2`, uma diferença na arte de uma página aprovada ou impressa deixa de exigir a criação de uma cópia pelos PDFs vigentes. O fluxo legado permanece igual.
+
+O CorelDRAW e o TraceDraw mantêm o documento completo e a posição das páginas. A Ponte usa a proteção consultada no pedido ao separar os PDFs. Só os modelos editáveis com mudanças entram na composição das amostras e na publicação. As páginas protegidas ficam fora do lote mesmo quando o desenho no editor mudou. O PDF, a amostra, o status e a revisão dessas páginas permanecem vinculados à publicação anterior. Para conferir a arte aprovada, use o arquivo da revisão do modelo. O rascunho compartilhado pode conter diferenças locais.
+
+A conferência do mapa, das dimensões e das revisões continua ativa. Se o modelo que seria publicado passar a aprovado ou impresso durante a operação, a publicação é recusada. O banco e o painel já aceitam o envio parcial do documento.
+
+**Evidência.** A base 1.10.41 reproduziu o bloqueio nos dois editores com PDFs sintéticos. Passaram 347 testes da Ponte e cinco testes do serviço de armazenamento, além dos testes dos cartões e da publicação em PGlite. Os cenários incluem alteração visível na página protegida, modelo duplex protegido antes da página editável, aprovação concorrente e recuperação de recibo. A exportação seletiva com o conversor do TraceDraw foi verificada em teste específico. A automação do CorelDRAW foi simulada.
+
+**Fonte e recuperação.** O [patch da Ponte](../../ferramentas/ponte-1.10.42/ponte-1.10.42.patch) parte da fonte 1.10.41, com o painel na base `44991bcd`. A aplicação e a reversão em cópia isolada reproduziram os seis arquivos do [manifesto de hashes](../../ferramentas/ponte-1.10.42/fontes.json) em UTF-8 com finais de linha LF. Para recuperar a fonte anterior, inverter o patch em cópia isolada e conferir os hashes de base. Preservar os rascunhos locais e os recibos existentes.
+
+**Aceite pendente.** Após integração, distribuição e conferência da versão ativa, validar em cada editor um documento com dois modelos. Em atualização autorizada do pedido 26693, se mantidos os estados originais, esperar recibo apenas para 1012995. Conferir que 1012996 manteve aprovação, PDF, amostra, revisão e CDR de conferência, inclusive em outra estação.
+
 ## Reutilização de numeração do cliente · 14/12/2026
 
 **Candidata local 1.10.41.** O pedido 26701 mostrou que a Lista de Arte pode exibir o nome de uma numeração criada para outro modelo do mesmo cliente enquanto o ID ainda está vazio. A Ponte mantém a prioridade do ID salvo no modelo ou no produto de origem. Um ID informado que não existe no catálogo continua bloqueando a abertura.
