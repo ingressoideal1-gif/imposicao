@@ -1,5 +1,7 @@
 # Arquitetura atual
 
+> **Vigente** · [Guia do módulo](02-Arquitetura/README.md) · [Índice](README.md)
+
 Este documento descreve a arquitetura pretendida do Ideal Imposition na branch `main`. A configuração efetiva da Cloudflare Pages, do Supabase e das estações deve ser conferida quando a pergunta envolver o que está realmente publicado.
 
 ## Visão geral

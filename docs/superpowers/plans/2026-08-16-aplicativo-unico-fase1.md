@@ -193,7 +193,7 @@ método.
 `?evento=`, já é a lista "Seus eventos" e já faz o login — uma casa em `inicio.html`
 duplicaria os dois, e duplicata de login tranca o cliente para fora do evento dele. Então
 `/ic/` abre o `controle.html`, e ele ganhou o botão **+ Novo Evento** com a câmera, num
-módulo próprio ([frontend/ler-qr.js](../../../frontend/ler-qr.js)), acima e fora do bloco de
+módulo próprio ([frontend/ler-qr.js](https://github.com/ingressoideal1-gif/imposicao/blob/71ecfc4d55e91b95f4c0891b796a32b6bb321f5b/frontend/ler-qr.js)), acima e fora do bloco de
 login. O arranque passou a mandar aparelho pareado direto ao portão, antes de qualquer coisa
 que dependa de rede.
 

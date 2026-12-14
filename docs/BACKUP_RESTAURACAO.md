@@ -1,8 +1,12 @@
 # Backup, restauração e recuperação
 
-A pasta operacional fica em `C:\ProjetosLocais\ideal-imposition`, fora do
-Google Drive. Envie **pacotes cifrados**, nunca a pasta `.git` em funcionamento.
-Escolha uma pasta privada para a cópia externa. O exemplo do script usa
+> **Vigente** · [Cobertura e ensaio de recuperação](20-Backup-e-Recuperacao/README.md) · [Índice](README.md)
+
+Mantenha os checkouts fora da pasta sincronizada e envie **pacotes cifrados**.
+Use `-Raiz` para indicar o checkout que deve ser protegido. Confira o caminho
+com `git rev-parse --show-toplevel` e as cópias vinculadas com `git worktree list`.
+Um clone independente, como uma pasta nova de desenvolvimento, precisa de
+cobertura própria. Escolha uma pasta privada para a cópia externa. O script usa
 `G:\Meu Drive\Ideal Imposition - Backups protegidos`; ajuste `-Drive` conforme
 o ambiente. Links, evidências e autorizações reais ficam fora do Git público.
 
@@ -11,8 +15,8 @@ o ambiente. Links, evidências e autorizações reais ficam fora do Git público
 | Material | Cobertura do procedimento local |
 |---|---|
 | Git | Todas as refs alcançáveis pelo bundle; branches e tags |
-| Trabalho pendente | Patches do índice e da árvore, arquivos não rastreados não ignorados de todas as worktrees |
-| Estação instalada | Arquivos existentes explicitamente selecionados: `formats_db.json`, `acessos_locais.json`, `qr_ideal_pool.bin`, `agent_config.json`, `credencial-publicacao.json` |
+| Trabalho pendente | Patches do índice e da árvore e arquivos não rastreados não ignorados das worktrees listadas para `-Raiz`, com exclusões de arquivos pessoais |
+| Estação instalada | Arquivos selecionados em `-Runtime`. Quando o parâmetro é omitido, o script usa a lista padrão de dados locais do NewProd, incluindo configuração, acessos e dados protegidos de QR |
 | Configurações pessoais e `.env` ignorados | Não coletadas automaticamente; um arquivo adicional exige seleção explícita |
 | Banco compartilhado Supabase | Exportação administrativa e ensaio separados, com escopo autorizado e Docker funcional |
 | Storage Supabase | Requer cópia dos bytes dos objetos, além dos metadados do banco |
@@ -28,12 +32,21 @@ com o administrador do ERP e registre contagens e hashes do banco e Storage.
 ## Fazer e conferir
 
 Instale as dependências em ambiente virtual isolado com
-`requirements-windows.lock`; a validação registrada usou Windows x64 e Python
-3.14.5. O script de backup não importa a aplicação nem inicia o worker.
+`requirements-windows.lock`. A validação registrada usou Windows x64 e Python
+3.14.5. O backup usa uma ferramenta própria, sem iniciar a aplicação ou o worker.
+
+Na pasta principal do clone que deseja proteger, o exemplo cria um backup do
+Git e ensaia a restauração. `-Runtime @()` evita coletar arquivos da estação.
+Se houver um destino `-Drive` disponível, o script copia o pacote cifrado para lá.
 
 ```powershell
-.\ferramentas\backup-estacao.ps1 -Raiz C:\ProjetosLocais\ideal-imposition -CriarChave -Ensaiar
+$raizGit = (git rev-parse --show-toplevel).Trim()
+.\ferramentas\backup-estacao.ps1 -Raiz $raizGit -Runtime @() -Ensaiar
 ```
+
+Use `-Python` com o caminho absoluto do interpretador se o ambiente estiver em
+outra pasta. Em uma configuração inicial autorizada, acrescente `-CriarChave`
+quando a chave de recuperação ainda estiver ausente.
 
 `-CriarChave` só cria uma chave ausente e nunca troca a existente. A chave fica
 em `C:\ProjectBackups\IdealImpositionChave\recuperacao.key`, com ACL privada.
@@ -70,16 +83,21 @@ ressincronize acessos e recadastre SMTP; não suponha que esses blobs abrirão.
 
 ## Automação e retenção
 
+Defina `$raizGit` para o checkout que a tarefa deve proteger, como no exemplo
+anterior. Confira a raiz configurada antes de usar a rotina em outro clone.
+
 ```powershell
-.\ferramentas\agendar-backup.ps1 -Raiz C:\ProjetosLocais\ideal-imposition
-.\ferramentas\agendar-backup.ps1 -Raiz C:\ProjetosLocais\ideal-imposition -Aplicar
+.\ferramentas\agendar-backup.ps1 -Raiz $raizGit
+.\ferramentas\agendar-backup.ps1 -Raiz $raizGit -Aplicar
 ```
 
-A primeira linha mostra a proposta. A segunda registra a tarefa diária às
-20h, sem senha, com a conta do operador logada, uma execução por vez e início
-quando disponível. A tarefa recusa sobrescrever outra tarefa com o mesmo nome.
-O Drive Desktop precisa estar disponível; se estiver ausente, o backup local
-continua e o envio externo fica pendente. Examine `LastTaskResult`, a data do
+A primeira linha mostra a proposta. Com autorização para registrar a tarefa,
+use a segunda. O horário padrão é 20h e pode ser definido com `-Horario` no
+cadastro inicial. A tarefa roda sob a conta logada do operador. Para atualizar
+uma tarefa existente da mesma conta, `-Aplicar -Atualizar` troca a ação e
+preserva os gatilhos. Confira a cobertura da raiz anterior antes de trocar o alvo.
+Quando o Drive Desktop estiver indisponível, o backup local continua e o envio
+externo fica pendente. Examine `LastTaskResult`, a data do
 último pacote e a presença remota. Não trate tarefa cadastrada como execução
 comprovada.
 
@@ -102,10 +120,13 @@ acessa banco remoto e não instala o agente. Um erro mantém o original intacto.
 
 Use o mirror `repository.git` recuperado para criar clones novos. Os diretórios
 `ensaio-worktree-NNN` comprovam os patches; os arquivos não rastreados ficam
-separados em `worktrees/NNN/untracked`, com hashes. Não use o ensaio como pasta
-operacional antes de revisar caminhos e arquivos privados. Reinstale um MSI
-verificado, aplique os arquivos de runtime seletivamente com o agente parado,
-confira identidade e acesso, e valide um pedido sintético antes de reabrir a
+separados em `worktrees/NNN/untracked`, com hashes. Se um trabalho estiver em
+`HEAD` destacado, confira no mirror se o commit específico foi recuperado. Para
+arquivos ignorados ou fora do inventário, confira a cópia que os protege. Revise
+caminhos e arquivos privados antes de adotar uma cópia restaurada como pasta
+operacional. Reinstale um MSI verificado e aplique os arquivos de runtime
+seletivamente com o agente parado. Confira identidade e acesso e valide um
+pedido sintético antes de reabrir a
 produção. Nunca copie o `agent_config.json` para uma segunda estação ativa:
 isso duplica a identidade do agente.
 

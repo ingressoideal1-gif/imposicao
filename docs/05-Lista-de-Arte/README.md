@@ -1,0 +1,65 @@
+# Lista de Arte
+
+[Índice geral](../README.md) · Guia de consulta · Revisão de 14/12/2026
+
+## Entender o cartão, as correções e as prévias
+
+Compare o status de `pedidos_artes`, os modelos e a etapa do link ativo. Identifique a ação de correção e sua origem registrada. O rótulo `REPROVADA_CLIENTE` sozinho não identifica quem pediu a mudança. Uma recarga deve recuperar o que foi salvo.
+
+Confira o ID, a cor, a numeração e as referências de frente e verso. Uma amostra renderizada pode existir sem o PDF da face. Para arte nativa, confira a [Ponte](../09-Ponte-Corel-TraceDraw/README.md). Se houver conflito de revisão, reabra o pedido e confira os modelos antes de repetir a ação.
+
+## Onde conferir
+
+- [lista_de_arte.md](../lista_de_arte.md)
+- [arte-transicao-concorrente-20261112.md](../arte-transicao-concorrente-20261112.md)
+- [distribuicao-designers-operacao.md](../distribuicao-designers-operacao.md)
+- [arte-de-impressao.js](../../frontend/arte-de-impressao.js)
+
+**Material anterior e complementar** · [documentacao_artes.md](../../documentacao_artes.md)
+
+## Acervo por data
+
+A data vem do nome do arquivo. O traço indica que o nome não informa a data completa.
+
+| Data | Uso | Documento |
+|---|---|---|
+| 2026-11-12 | Histórico | [Arte pronta e concorrência entre telas](../arte-transicao-concorrente-20261112.md) |
+| 2026-11-11 | Histórico | [Copiar e colar modelos — correção local de 11/11/2026](../correcao-copiar-colar-modelos-20261111.md) |
+| 2026-10-31 | Histórico | [Dashboard de Arte — modelos e reprovações](../dashboard-arte-modelos-reprovacoes-20261031.md) |
+| 2026-10-31 | Histórico | [Entrega web da distribuição de designers — 31/10/2026](../entrega-distribuicao-designers-2026-10-31.md) |
+| 2026-10-31 | Histórico | [Carregamento do dashboard da Lista de Arte](../registro-2026-10-31-dashboard-arte-carga.md) |
+| 2026-10-31 | Histórico | [Revisão de interação com gatilhos — correções locais validadas](../revisao-distribuicao-gatilhos-2026-10-31.md) |
+| 2026-10-23 | Histórico | [Motivo da correção solicitado pela produção](../corrigir-arte-motivo-producao-20261023.md) |
+| 2026-10-13 | Histórico | [Consulta de modelos sem aprovação — NewProd 1.2.390](../correcao-consulta-modelos-20261013.md) |
+| 2026-10-13 | Histórico | [Complemento da consulta — NewProd 1.2.391](../correcao-consulta-modelos-391-20261013.md) |
+| 2026-10-12 | Histórico | [Cache de artes — NewProd 1.2.389](../correcao-cache-artes-20261012.md) |
+| 2026-10-05 | Histórico | [Arte pronta — quantidade e páginas do PDF](../registro-2026-10-05-arte-pronta-pdf.md) |
+| 2026-09-30 | Histórico | [Lista de Arte — concluídos sob demanda](../lista-arte-leitura-seletiva-2026-09-30.md) |
+| 2026-09-30 | Histórico | [Pesquisa pontual e investigação dos downloads](../lista-arte-pesquisa-direta-2026-09-30.md) |
+| 2026-09-29 | Histórico | [Artes presas ao abrir pedido com atualização da lista em andamento](../correcao-2026-09-29-artes-lista-concorrente.md) |
+| 2026-09-29 | Histórico | [Campos obrigatórios dos modelos — pedido 22770](../correcao-campos-obrigatorios-modelo-22770-2026-09-29.md) |
+| 2026-09-29 | Histórico | [Janela combinada — carregamento e recuperação](../registro-2026-09-29-amostras-carga-recuperacao.md) |
+| 2026-09-28 | Histórico | [PDF da numeração — MESCLAR COM A ARTE](../pdf-mesclar-com-arte-2026-09-28.md) |
+| 2026-09-26 | Histórico | [Avanço após aprovar as artes](../registro-2026-09-26-avanço-apos-aprovar-arte.md) |
+| 2026-09-25 | Histórico | [Combinação de modelos — upload não declarado](../correcao-2026-09-25-uploads-combinados.md) |
+| 2026-09-25 | Histórico | [Retorno ao card Em Arte](../correcao-voltar-para-arte-2026-09-25.md) |
+| 2026-09-25 | Histórico | [Duplicar para Verso sem Modo PDF](../registro-2026-09-25-duplicar-verso-sem-modo-pdf.md) |
+| 2026-09-23 | Histórico | [Pedido 22404 — prévia de Duplicar para Verso no Link do Cliente](../registro-2026-09-23-amostra-duplicar-verso-22404.md) |
+| 2026-09-22 | Histórico | [Editor das observações do briefing](../editor-briefing-proposta-2026-09-22.md) |
+| 2026-09-22 | Histórico | [Recuperação do carregamento da Lista de Arte — 22/09/2026](../registro-2026-09-22-carga-lista-arte.md) |
+| 2026-09-21 | Histórico | [Lista de Arte — páginas do PDF antes de marcar Pronto](../arte-pronta-validacao-pdf-2026-09-21.md) |
+| 2026-09-21 | Histórico | [Lista de Arte — carregamento e atualização das amostras](../registro-2026-09-21-desempenho-lista-arte.md) |
+| 2026-09-20 | Histórico | [Dropdown Produto — Produção por Cor](../correcao-dropdown-produto-2026-09-20.md) |
+| 2026-09-15 | Histórico | [Persistência dos status da arte — 15/09/2026](../registro-2026-09-15-persistencia-status-arte.md) |
+| 2026-09-15 | Histórico | [Pedido 21894 — arte compartilhada entre frente e verso no multi_artes](../registro-2026-09-15-verso-mesma-arte-21894.md) |
+| 2026-09-11 | Histórico | [Pedido 21869 — arte do verso na impressão individual](../registro-2026-09-11-verso-individual-21869.md) |
+| 2026-09-09 | Histórico | [Modelos novos sem arte — pedido 21826](../registro-2026-09-09-modelos-novos-sem-arte.md) |
+| — | Referência | [Como a arte entra na peça — e por que a tela tem de copiar a impressora](../como_a_arte_entra_na_peca.md) |
+| — | Referência | [Prioridade da alteração na Lista de Arte](../correcao-card-arte-24537.md) |
+| — | Referência | [Dashboard da Lista de Arte](../dashboard-lista-arte.md) |
+| — | Referência | [Distribuição automática — instalação e operação](../distribuicao-designers-operacao.md) |
+| — | Referência | [Criador de Arte (Editor 2D) — documento técnico](../editor_de_arte.md) |
+| — | Referência | [Editor de CSV da numeração](../editor_de_csv.md) |
+| — | Referência | [Fluxo dos elementos PDF e SVG da numeração](../fluxo_elementos_pdf_svg.md) |
+| — | Referência | [Gerenciador de Fotos — a foto como dado variável](../gerenciador_de_fotos.md) |
+| — | Referência | [Lista de Arte](../lista_de_arte.md) |

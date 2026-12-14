@@ -1,5 +1,7 @@
 # NewProd: producao e Piloto
 
+> **Histórico da coexistência dos canais** · [Guia do módulo](08-NewProd/README.md) · [Índice](README.md)
+
 As duas variantes usam a mesma fonte Python e frontend. Correcao compartilhada
 deve passar nos testes dos dois canais antes de qualquer entrega. Os recursos
 experimentais permanecem opt-in; nao substituir o codigo completo por uma copia
