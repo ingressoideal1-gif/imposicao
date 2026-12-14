@@ -1,0 +1,484 @@
+diff --git a/ponte_imposition/corel_native_copy.py b/ponte_imposition/corel_native_copy.py
+--- a/ponte_imposition/corel_native_copy.py
++++ b/ponte_imposition/corel_native_copy.py
+@@ -1,5 +1,8 @@
+ """Copia por produto, usando paginas nativas e recibos de origem confirmados."""
++from contextlib import contextmanager
++from contextvars import ContextVar
+ from copy import deepcopy
++from errno import ENAMETOOLONG
+ from hashlib import sha256
+ import json
+ import math
+@@ -15,6 +18,41 @@
+ from laboratorio.tracedraw.oauth_local import AuthError
+ from .corel_geometry import is_editing_size, page_placement
+ from .releases import digest_file
++
++
++_abertura = ContextVar('abertura_corel', default=None)
++
++
++def etapa_abertura(nome):
++    if _abertura.get() is not None:
++        _abertura.set(nome)
++
++
++@contextmanager
++def diagnostico_abertura():
++    """Somente etapas fixas e códigos numéricos podem chegar ao cartão."""
++    from laboratorio.tracedraw.contratos import ErroContrato
++    from tracedraw_publicacao import PublicacaoRecusada
++
++    inicio = _abertura.set('consultar o pedido e o documento')
++    try:
++        yield
++    except (AuthError, ErroContrato, PublicacaoRecusada):
++        raise
++    except Exception as error:
++        codigo = getattr(error, 'winerror', None) if isinstance(error, OSError) else None
++        detalhe = ''
++        if codigo == 206 or (isinstance(error, OSError) and error.errno == ENAMETOOLONG):
++            detalhe = ' Caminho do arquivo muito longo.'
++        elif isinstance(error, PermissionError):
++            detalhe = ' Acesso ao arquivo negado.'
++        elif isinstance(error, FileNotFoundError):
++            detalhe = ' Arquivo não encontrado.'
++        if type(codigo) is int:
++            detalhe += f' (Windows {codigo})'
++        raise AuthError(f'Falha ao {_abertura.get()}.{detalhe} Confira o CorelDRAW antes de repetir.') from None
++    finally:
++        _abertura.reset(inicio)
+
+
+ def document_path(root, record, order):
+@@ -239,20 +277,30 @@
+     if path.exists() and service.adapter.call('is_open',path):
+         raise AuthError('Salve e feche este CDR antes de criar a cópia. Edições preservadas.')
+     nonce=uuid4().hex
+-    staging=Path(root)/('copia-nativa-'+nonce);staging.mkdir()
++    etapa_abertura('criar a pasta de trabalho da cópia')
++    # O catálogo de avulsos já inclui dois identificadores longos. Cada cópia
++    # ganha uma pasta exclusiva e os hashes completos ficam no mapa e nos recibos.
++    staging=Path(root)/('cn-'+nonce[:12])
++    staging.mkdir()
+     prepared={};downloads={};origins={};confirmed={}
+     for (model_id,face),info in infos.items():
+         row=next(r for r in group if r['id']==model_id)
++        etapa_abertura('conferir as páginas do CDR de origem')
+         pages,slots=mapped_pages(info['metadata'],info['source'],info['source_face'],row['empresa'])
+         target=next(m for m in models if m.id==model_id)
+         if len(slots)!=faces(target).count(face):
+             raise AuthError('Quantidade de paginas da face copiada difere do modelo atual. Originais preservados.')
+         digest=info['receipt']['sha256']
+         if digest not in downloads:
++            etapa_abertura('baixar o CDR de origem')
+             content=service.storage.archive.download_copy(model_id,face,info)
+             if len(content)!=info['receipt']['size'] or sha256(content).hexdigest()!=digest:
+                 raise AuthError('Integridade da origem nativa divergente.')
+-            source=staging/(digest+'.cdr');source.write_bytes(content);downloads[digest]=source
++            etapa_abertura('gravar a cópia local do CDR de origem')
++            source=staging/f's{len(downloads)}.cdr'
++            with source.open('xb') as stream:
++                stream.write(content)
++            downloads[digest]=source
+         prepared[(model_id,face)]=(downloads[digest],pages,slots)
+         # A consulta da página existente pode retornar None quando ela já é
+         # a origem do próprio PDF. O recibo da nova página identifica o CDR.
+@@ -267,14 +315,15 @@
+         origins.setdefault(model_id,{})[face]={'source':info['source'],'source_face':info['source_face'],
+                                              'sha256':digest,'url':info['url']}
+     # Paginas atuais nao afetadas sao copiadas do CDR local, nunca reimportadas do PDF.
++    etapa_abertura('preparar as páginas da cópia')
+     local_pages={};offset=0
+     for old in old_models:
+         model=Modelo(**{**old,'modo':Modo(old['modo'])})
+         local_pages[model.id]=list(range(offset,offset+model.paginas));offset+=model.paginas
+     if recovered is not None:
+-        local=staging/'destino-anterior.cdr';local.write_bytes(recovered)
++        local=staging/'base.cdr';local.write_bytes(recovered)
+     elif path.exists() and record:
+-        local=staging/'destino-anterior.cdr';shutil.copy2(path,local)
++        local=staging/'base.cdr';shutil.copy2(path,local)
+     else:local=None
+     local_digest=digest_file(local) if local else None
+     if reconcile and recovered is None and local_digest != original_digest:
+@@ -312,7 +361,7 @@
+                 with fitz.open(stream=pdf,filetype='pdf') as doc:
+                     page={'largura_pt':doc[i].rect.width,'altura_pt':doc[i].rect.height}
+                     if kind=='pdf':
+-                        source=staging/(model.id+'-'+str(i)+'.pdf')
++                        source=staging/f'p{len(pages)}.pdf'
+                         with fitz.open() as single:
+                             single.insert_pdf(doc,from_page=i,to_page=i);source.write_bytes(single.tobytes())
+             g = geometries[row['id']]
+@@ -330,9 +379,11 @@
+     name='Pedido '+models[0].pedido+' - Produto '+models[0].produto+' - '+nonce[:12]+'.cdr'
+     output=Path(root)/name
+     # Manter as configuracoes/perfis do documento de destino, quando existe.
++    etapa_abertura('montar as páginas da cópia no CorelDRAW')
+     service.adapter.call('compose_native',output,pages,inputs,local)
+     if not output.is_file() or not output.stat().st_size:raise AuthError('CorelDRAW nao confirmou a copia nativa.')
+     if any(placements):
++        etapa_abertura('ajustar o formato da cópia no CorelDRAW')
+         adjusted = Path(root)/(output.stem+'-formato.cdr')
+         service.adapter.call('resize_copy', output, adjusted, pages, placements)
+         if not adjusted.is_file() or not adjusted.stat().st_size:
+@@ -352,6 +403,7 @@
+         current_ids = {m.id for m in models}
+         updated['native_copies'] = {key: value for key, value in updated['native_copies'].items() if key in current_ids}
+         service.adapter.call('check_page_map', Path(root)/name, pages)
++    etapa_abertura('salvar o mapa de páginas da cópia')
+     pending=staging/'documento.json';pending.write_text(json.dumps(updated),encoding='utf-8')
+     if reconcile:
+         if (any(file.is_symlink() or (file.exists() and not file.is_file()) for file in (path, manifest))
+diff --git a/ponte_imposition/corel_service.py b/ponte_imposition/corel_service.py
+--- a/ponte_imposition/corel_service.py
++++ b/ponte_imposition/corel_service.py
+@@ -39,6 +39,7 @@
+ from .remote_drive import RemoteDrive
+ from .corel_native_copy import (
+     document_path, inspect_copy, compose_copy, resize_copy, reconciliation_blanks, validate_provisional_art, inherited_model,
++    etapa_abertura,
+ )
+ from .deferred_archive import DeferredArchive
+
+@@ -605,6 +606,7 @@
+         save_document_map(self.catalog.root / key / 'documento.json', record)
+
+     def open_document(self, snapshot, group, data, current):
++        etapa_abertura('localizar o documento no catálogo local')
+         models = tuple(contract(row) for row in group)
+         current_map = model_data(models)
+         names = {str(m['id']):m.get('nome_modelo') or 'Modelo' for m in snapshot['models']}
+@@ -643,6 +645,7 @@
+             ]
+             removed_links = bool(changed_urls) and not any(changed_urls)
+             local_cleanup = removed_links or (not changed_urls and bool(record.get('clear_upload')))
++        etapa_abertura('conferir a cor e o formato do modelo')
+         colors = load_colors(self.source, group)
+         geometries = load_editing_geometries(self.source, group, snapshot, colors)
+
+@@ -657,12 +660,14 @@
+             # Uma URL colada muda a origem antes da escolha disco/Drive. A copia
+             # usa a revisao comprovada do modelo de origem, nunca o CDR obsoleto
+             # encontrado pelo produto de destino.
++            etapa_abertura('consultar o CDR de origem')
+             plan=inspect_copy(self,group,current,record,path)
+             if plan.get('requires_selection'):return plan
+             blank_models=plan['blank_models']
+             if plan['infos'] and not blank_models:
+                 compose_copy(self,group,root,record,path,labels,plan['infos'],geometries=geometries)
+                 return self.open_document(snapshot,group,{**data,'origin':'disk'},current)
++        etapa_abertura('conferir o documento local no CorelDRAW')
+         if origin is None and not removed_links and (not found or found[1]['models']==current_map) and self.adapter.call('is_open',path):
+             if record is None:
+                 raise AuthError('O CDR aberto não tem mapa confirmado. Salve, feche e confira a origem antes de abrir pelo modelo.')
+@@ -679,6 +684,7 @@
+                 if found[1].get('numbering_signature') != numbering_signature(samples):
+                     raise AuthError('A numeração precisa ser carregada nesta cópia. Salve e feche o CDR e clique em CorelDRAW novamente.')
+             self.adapter.call('check_page_map', path, record['pages'])
++            etapa_abertura('abrir o documento no CorelDRAW')
+             return {**self.adapter.call('open',path),'state':current,'editor':'coreldraw',
+                     'document_models':[int(r['id']) for r in group], 'document_sources': confirmed_art_sources(record),
+                     'message':'Documento ja aberto no CorelDRAW; edicoes em andamento preservadas.' + inheritance_notice(group, record)}
+@@ -686,6 +692,7 @@
+             origin='disk'
+         remote=None
+         if origin in (None,'drive'):
++            etapa_abertura('consultar a revisão no Drive')
+             try:remote=self.storage.archive.latest_info()
+             except Exception as error:
+                 if origin is not None or not path.exists() or blank_models:
+@@ -695,7 +702,9 @@
+                                     'O CDR salvo foi preservado. Reabra quando o Drive estiver disponível.') from error
+                 if (record and not stale and not record.get('references_pending')
+                         and not any(editing_pages(record, geometries))):
++                    etapa_abertura('conferir as páginas do CDR local')
+                     self.adapter.call('check_page_map', path, record['pages'])
++                    etapa_abertura('abrir o documento local no CorelDRAW')
+                     return {**self.adapter.call('open',path),'state':current,'editor':'coreldraw',
+                             'document_models':[int(r['id']) for r in group], 'document_sources': confirmed_art_sources(record),
+                             'message':'Documento aberto do disco.' + inheritance_notice(group, record)}
+@@ -719,6 +728,7 @@
+                                 'state':current}
+                     origin='disk'
+                 else:origin='drive' if remote is not None else 'pdf'
++        etapa_abertura('preparar o documento de trabalho')
+         replacing = origin in ('drive','pdf')
+         recovered = None
+         content = None
+@@ -731,6 +741,7 @@
+                 if (not blank_models and not compatible_map(record['models'], current_map)
+                         and reconciliation_blanks(record, group) is None):
+                     return select_current_pdf(current)
++                etapa_abertura('baixar o CDR do Drive')
+                 recovered={'content':self.storage.archive.download(remote['receipt']['id']),'metadata':meta}
+             elif origin=='drive':
+                 raise AuthError('Nao existe CDR salvo no Drive. Escolha disco ou PDF atual.')
+@@ -799,6 +810,7 @@
+         if content is None and record and compatible_map(record['models'], current_map):
+             count = len(record['models'])
+             changes = source_replacements(models[:count], group[:count], record, self.source.download_art, transform)
++        etapa_abertura('conferir os PDFs e as fontes do documento')
+         inputs = ([content] if content is not None else [])
+         inputs += [raw for _,raw in changes if raw is not None]
+         inputs += additions
+@@ -817,6 +829,7 @@
+                 raw=as_curves(template[0].read_bytes());digest=sha256(raw).hexdigest()
+                 outlined=template[0].with_name('curvas-'+digest+'.pdf')
+                 outlined.write_bytes(raw);template=(outlined,digest,template[2])
++        etapa_abertura('preparar a cópia local do documento')
+         if former_record is not None:
+             try:
+                 path = resize_copy(self, root, path, former_record, record, placements,
+@@ -861,6 +874,7 @@
+                 with tempfile.TemporaryDirectory(prefix='imposition-corel-') as temp:
+                     source = Path(temp)/'arte.pdf';source.write_bytes(content)
+                     target = Path(temp)/'novo.cdr'
++                    etapa_abertura('criar o documento no CorelDRAW')
+                     self.adapter.call('create',source,target,pages)
+                     shutil.copy2(target,path)
+                 if recovery:
+@@ -886,6 +900,7 @@
+                     expanded['pages'].append({'id':next_id+i,'name':labels[len(record['pages'])+i],
+                                              'largura_pt':rect.width,'altura_pt':rect.height})
+                 target = root / f'ampliado-{generation}.cdr'
++                etapa_abertura('incluir as novas páginas no CorelDRAW')
+                 self.adapter.call('append_models', path, target, pdfs, record['pages'], expanded['pages'])
+             if changes:
+                 replace_document_art(self.adapter, target, changes, expanded['pages'])
+@@ -908,16 +923,20 @@
+             if template:
+                 raise AuthError('Para adicionar gabarito ao mapa atual, escolha PDF atual. Documento salvo preservado.')
+             # Permitir consulta do salvo sem publicar pagina no modelo errado.
++            etapa_abertura('conferir o mapa salvo no CorelDRAW')
+             self.adapter.call('check_page_map', path, record['pages'])
++            etapa_abertura('abrir o documento no CorelDRAW')
+             return {**self.adapter.call('open',path),'state':current,'editor':'coreldraw'}
+         if any(editing_pages(record, geometries)):
+             raise AuthError('O tamanho do CDR não corresponde ao formato vinculado. Confira o arquivo de origem.')
++        etapa_abertura('conferir as páginas no CorelDRAW')
+         self.adapter.call('check_page_map', path, record['pages'])
+         if changes:
+             replace_document_art(self.adapter, path, changes, record['pages'])
+             # Persistir somente apos a substituicao completa; referencias podem ser retomadas.
+             record['sources']={r['id']:{'front':r['frente'],'back':r['verso']} for r in group}
+             save_document_map(root / 'documento.json', record)
++        etapa_abertura('preparar as referências de cor e numeração')
+         from laboratorio.tracedraw.camada_numeracao import render_reference_pdf
+         samples = self.source.sample_material(snapshot,group)
+         font_catalog = self.source.reference_fonts(samples)
+@@ -955,6 +974,7 @@
+         if clear:
+             self.adapter.call('save',path)
+             shutil.copy2(path,root/('antes-limpeza-'+uuid4().hex+'.cdr'))
++        etapa_abertura('inserir as referências no CorelDRAW')
+         self.adapter.call('references',path,numbering,clear,labels,color_images,note_texts)
+         record['numbering_reference'] = 'curves'
+         record.pop('references_pending',None)
+@@ -964,6 +984,7 @@
+         if template:
+             template_path,digest,count = template
+             targets = template_assignments(models,data['model'],count)
++            etapa_abertura('inserir o gabarito no CorelDRAW')
+             result = self.adapter.call('template',path,template_path,targets,digest)
+             template_message = result['message']
+         for page, label in zip(record['pages'], labels):
+@@ -974,11 +995,14 @@
+             copy_name='pdf-atual-'+uuid4().hex+'.cdr'
+             (root/copy_name).write_bytes(content)
+             record['clear_upload']={'file':copy_name,'sha256':sha256(content).hexdigest()}
++        etapa_abertura('salvar o mapa do documento local')
+         save_document_map(root / 'documento.json', record)
+         if changes and not local_cleanup:
+             try:self.flush_clear(group,(key,record))
+             except Exception:sync_message=' PDF substituido no disco; envio do CDR ao Drive pendente.'
++        etapa_abertura('abrir o documento no CorelDRAW')
+         opened = self.adapter.call('open',path)
++        etapa_abertura('confirmar a abertura e registrar a revisão local')
+         if template_message:opened['message'] += ' ' + template_message
+         if data.get('origin') == 'pdf' and record.get('blank_models'):
+             ids = ', '.join(record['blank_models'])
+diff --git a/ponte_imposition/runtime.py b/ponte_imposition/runtime.py
+--- a/ponte_imposition/runtime.py
++++ b/ponte_imposition/runtime.py
+@@ -1,11 +1,12 @@
+ """Servidor da estacao: somente operacoes de producao, sem OAuth administrativo."""
++from contextlib import nullcontext
+ from pathlib import Path
+ from types import SimpleNamespace
+ import os
+ import sys
+ import threading
+
+-VERSION = '1.10.42'
++VERSION = '1.10.43'
+
+
+ def resource_root():
+@@ -32,10 +33,15 @@
+         if not self.gate.acquire(blocking=False):
+             raise AuthError('Ponte ocupada. Aguarde a operacao atual.')
+         try:
+-            pilot = getattr(self.service, 'pilot_data', None)
+-            if callable(pilot):
+-                data = pilot(action, data, token)
+-            result = self.service.execute(action, data, token)
++            diagnostic = nullcontext()
++            if action == 'open' and data.get('editor') == 'coreldraw':
++                from .corel_native_copy import diagnostico_abertura
++                diagnostic = diagnostico_abertura()
++            with diagnostic:
++                pilot = getattr(self.service, 'pilot_data', None)
++                if callable(pilot):
++                    data = pilot(action, data, token)
++                result = self.service.execute(action, data, token)
+         finally:
+             self.gate.release()
+         job = result.pop('_cdr_backup_job', None) if isinstance(result, dict) else None
+diff --git a/tests/test_corel_opening.py b/tests/test_corel_opening.py
+--- a/tests/test_corel_opening.py
++++ b/tests/test_corel_opening.py
+@@ -253,6 +253,141 @@
+         assert pdf[0].get_drawings()
+         assert not pdf[0].get_fonts()
+     service.source.download_reference.assert_not_called()
++
++
++def avulso_duplex(tmp_path, monkeypatch):
++    from ponte_imposition.runtime import Station
++    from ponte_imposition.editors import Editors
++    service, group, original, _, _ = setup(tmp_path,monkeypatch)
++    old = dict(group[0],modo='duplex',verso='anterior')
++    row = dict(old,id='8',frente=None,verso=None,_documento='modelo-8')
++    group[:] = [row]
++    service.storage.group=group
++    service.source.sample_material.return_value=[{'id':'8'}]
++    data=b'CDR duplex original'
++    pages=[dict(id=i,name=str(i),largura_pt=100,altura_pt=30) for i in (1,2)]
++    metadata=dict(editor='coreldraw',models=model_data([contract(old)]),reference={'corel_pages':pages})
++    def lookup(model,face):
++        return dict(available=True,url=None,source={'order':123,'model':7},source_face=face,
++                    metadata=metadata,receipt={'size':len(data),'sha256':sha256(data).hexdigest()})
++    service.storage.archive.copy_info.side_effect=lookup
++    service.storage.archive.download_copy.return_value=data
++    service.pilot_data=Mock(side_effect=lambda action,args,token:args)
++    service.execute=Mock(side_effect=lambda action,args,token:service.open_document({'models':[]},group,args,{}))
++    station=Station(Editors(None,service,tmp_path))
++    return station,service,original,data
++
++
++def test_avulso_duplex_usa_origem_curta_e_mantem_as_duas_paginas(tmp_path,monkeypatch):
++    station,service,original,content=avulso_duplex(tmp_path,monkeypatch)
++    seen=[]
++    def corel(method,*args):
++        if method=='compose_native':
++            output,pages,inputs,seed=args
++            assert [p['index'] for p in inputs]==[0,1]
++            source=inputs[0]['path']
++            assert source==inputs[1]['path'] and source.read_bytes()==content
++            seen.append(source)
++            output.write_bytes(b'CDR novo')
++        if method=='open':
++            return {'message':'aberto'}
++        if method=='is_open':
++            return False
++    service.adapter.call.side_effect=corel
++    result=station.execute('open',dict(order=123,model=8,editor='coreldraw'),'x'*40)
++    assert 'Páginas copiadas do modelo 7' in result['message']
++    source,=seen
++    assert len(str(source.relative_to(source.parents[1])))<=32
++    assert original.read_bytes()==b'local'
++    record=json.loads((source.parents[1]/'documento.json').read_bytes())
++    assert record['models'][0]['id']=='8' and len(record['pages'])==2
++    assert {v['sha256'] for v in record['native_copies']['8'].values()}=={sha256(content).hexdigest()}
++    service.storage.archive.download_copy.assert_called_once()
++
++
++@pytest.mark.parametrize('failure,expected',[
++    ('download','baixar o CDR de origem'),
++    ('compose_native','montar as páginas da cópia'),
++    ('references','inserir as referências'),
++    ('open','abrir o documento no CorelDRAW'),
++])
++def test_erro_avulso_indica_etapa_sem_detalhes_privados(tmp_path,monkeypatch,failure,expected):
++    from fastapi.testclient import TestClient
++    from ponte_imposition.runtime import create_app
++    station,service,original,_=avulso_duplex(tmp_path,monkeypatch)
++    secret='detalhe-privado-sintetico'
++    if failure=='download':
++        service.storage.archive.download_copy.side_effect=RuntimeError(secret)
++    def corel(method,*args):
++        if method==failure:raise PermissionError(secret)
++        if method=='compose_native':args[0].write_bytes(b'copia')
++        if method=='is_open':return False
++    service.adapter.call.side_effect=corel
++    with TestClient(create_app(station,tmp_path),base_url='http://localhost:9012') as client:
++        response=client.post('/api/editor/producao/open',headers={'origin':'http://localhost:9012'},
++            json={'token':'x'*40,'data':dict(order=123,model=8,editor='coreldraw')})
++    assert response.status_code==400
++    assert expected in response.json()['message'] and secret not in response.text
++    assert original.read_bytes()==b'local' and not (tmp_path/'editores.json').exists()
++    if failure in ('download','compose_native'):
++        assert not list(service.catalog.root.glob('*/documento.json'))
++    service.storage.archive.stage.assert_not_called()
++
++
++def test_avulso_separa_duas_origens_e_preserva_hash_completo(tmp_path,monkeypatch):
++    station,service,original,_=avulso_duplex(tmp_path,monkeypatch)
++    lookup=service.storage.archive.copy_info.side_effect
++    def separate(model,face):
++        info=lookup(model,face)
++        data=face.encode()
++        info['receipt']=dict(size=len(data),sha256=sha256(data).hexdigest())
++        return info
++    service.storage.archive.copy_info.side_effect=separate
++    service.storage.archive.download_copy.side_effect=lambda model,face,info:face.encode()
++    sources=[]
++    def corel(method,*args):
++        if method=='compose_native':
++            sources.extend(part['path'] for part in args[2])
++            args[0].write_bytes(b'copia')
++        if method=='open':return {'message':'aberto'}
++        if method=='is_open':return False
++    service.adapter.call.side_effect=corel
++    station.execute('open',dict(order=123,model=8,editor='coreldraw'),'x'*40)
++    assert [source.read_bytes() for source in sources]==[b'front',b'back']
++    record=json.loads((sources[0].parents[1]/'documento.json').read_bytes())
++    for face in ('front','back'):
++        assert record['native_copies']['8'][face]['sha256']==sha256(face.encode()).hexdigest()
++    assert original.read_bytes()==b'local'
++
++
++def test_avulso_recusa_cdr_adulterado_sem_trocar_mapa(tmp_path,monkeypatch):
++    station,service,original,content=avulso_duplex(tmp_path,monkeypatch)
++    service.storage.archive.download_copy.return_value=b'X'*len(content)
++    with pytest.raises(AuthError,match='Integridade da origem nativa divergente'):
++        station.execute('open',dict(order=123,model=8,editor='coreldraw'),'x'*40)
++    assert not list(service.catalog.root.glob('*/documento.json'))
++    service.adapter.call.assert_not_called()
++    assert original.read_bytes()==b'local'
++
++
++def test_avulso_caminho_longo_informa_etapa_e_codigo_sem_vazar_caminho(tmp_path,monkeypatch):
++    station,service,_,_=avulso_duplex(tmp_path,monkeypatch)
++    previous=type(tmp_path).open
++    def fail_cdr(path,mode='r',*args,**kwargs):
++        if mode=='xb' and path.suffix=='.cdr':
++            error=OSError('caminho-privado')
++            error.winerror=206
++            raise error
++        return previous(path,mode,*args,**kwargs)
++    monkeypatch.setattr(type(tmp_path),'open',fail_cdr)
++    with pytest.raises(AuthError,match='gravar a cópia local.*muito longo.*206') as exc:
++        station.execute('open',dict(order=123,model=8,editor='coreldraw'),'x'*40)
++    assert 'caminho-privado' not in str(exc.value)
++    service.execute.side_effect=RuntimeError('outra falha')
++    with pytest.raises(AuthError,match='consultar o pedido'):
++        station.execute('open',dict(order=123,model=8,editor='coreldraw'),'x'*40)
++    with pytest.raises(RuntimeError,match='outra falha'):
++        station.execute('prepare',dict(order=123,model=8,editor='coreldraw'),'x'*40)
+
+
+ @pytest.mark.parametrize('local,prova',[(True,'url'),(False,'url'),(False,'exportacao')])

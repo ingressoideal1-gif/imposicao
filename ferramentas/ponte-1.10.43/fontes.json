@@ -1,0 +1,27 @@
+{
+  "base": "1.10.42",
+  "candidato": "1.10.43",
+  "patch_sha256": "fd89d4e3144c6ee12a032da76d57a1ab274a36e844f56e9650f6f0c6e5404049",
+  "arquivos": [
+    {
+      "arquivo": "ponte_imposition/corel_native_copy.py",
+      "base_sha256_lf": "cdc9fac278962faed08a35c2af88e4f6d9e43cfec6750b93f22267ccdfa46660",
+      "candidato_sha256_lf": "85f901090407a112f11fbf080da9ccd98be2d7583a819c36a46473f99fe3f66d"
+    },
+    {
+      "arquivo": "ponte_imposition/corel_service.py",
+      "base_sha256_lf": "6fe0cbd5fed8a7956b8951b9c319cfe53a305d430144130549464166fbab7c31",
+      "candidato_sha256_lf": "8e0c116d10265b8b96a6f725255252dac55e74ac9946edecb6c38cf870e3ee57"
+    },
+    {
+      "arquivo": "ponte_imposition/runtime.py",
+      "base_sha256_lf": "b41131630c6893318d115069c9ecb43a81da1593c75dc787f3ecbbc1f295a13e",
+      "candidato_sha256_lf": "2920188d066037a03418e8d7c92e2bfdebc46901ff4da9489250565f74b47873"
+    },
+    {
+      "arquivo": "tests/test_corel_opening.py",
+      "base_sha256_lf": "9514a1d6d133348abde7d3443f04c0f8c94ec20d31f1cb047f009643fb0ad471",
+      "candidato_sha256_lf": "45fab87d5b83016f4de40cf4eb338f1aa08130ece1c703b53c35d01c64d9b659"
+    }
+  ]
+}
