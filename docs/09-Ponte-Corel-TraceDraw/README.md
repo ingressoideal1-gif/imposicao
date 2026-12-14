@@ -8,6 +8,16 @@ O grupo inicial mantém o documento conjunto. Cada modelo acrescentado recebe um
 
 Compare as revisões antes e depois de Atualizar. Verifique o recibo de cada face e o backup do nativo. A abertura no TraceDraw e a abertura no CorelDRAW são aceites distintos. Veja o [resultado da entrega e os testes pendentes](entrega-2026-12-11.md).
 
+## Origem dos PDFs do Vibe · 14/12/2026
+
+Na abertura pelo CorelDRAW, a Ponte confere primeiro a revisão publicada e o mapa de origens do CDR. Se esses registros não identificarem a origem, a [função ponte-drive](../../supabase/functions/ponte-drive/copy.mjs) reconhece os PDFs enviados pela Lista de Arte e os gerados pelo Criador de Arte. Para dispensar o aviso de colagem, pedido, modelo e face do arquivo precisam coincidir com o destino.
+
+Uma arte de outro modelo só pode fornecer páginas nativas com origem confirmada. Entre pedidos, a Ponte verifica também a permissão de acesso. Se a origem for ambígua ou faltar o CDR confirmado de uma cópia, o operador ainda pode cancelar ou criar pelo PDF atual.
+
+Na base `59e746a3`, os [testes de origem](../../supabase/functions/ponte-drive/copy_test.mjs) reproduziram o aviso indevido dos dois formatos do pedido 26583 com dados sintéticos. Com a correção, os dois modelos passaram com suas próprias frentes e mantiveram o aviso ao trocar os PDFs sem CDR confirmado.
+
+Após publicar `ponte-drive`, conferir na estação a abertura de um documento com os dois formatos e de uma colagem sem origem confirmada. Para recuperar o comportamento anterior, reverter apenas esta alteração de `copy.mjs` e republicar a função. Os vínculos, PDFs e CDRs permanecem intactos.
+
 ## Onde conferir
 
 Para o instalador, confira o canal e a versão oferecidos no painel. O registro de distribuição pelo Drive descreve a entrega de outubro.

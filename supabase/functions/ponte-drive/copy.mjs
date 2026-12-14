@@ -3,6 +3,13 @@ import {Refusal, LIMIT, hash} from './core.mjs';
 
 const query = (table, values) => table + '?' + new URLSearchParams(values);
 const field = face => face === 'front' ? 'arte_url' : 'verso_arte_url';
+// Caminhos gerados por onItemArteUpload, pelo fatiamento e pelo Criador de Arte.
+// O prefixo temporal do Criador pertence à chave do objeto dentro do bucket.
+function uploadOwner(path) {
+  return /^arte_(frente|verso)_vibe_([1-9]\d{0,14})_([1-9]\d{0,14})_\d{10,}\.[pP][dD][fF]$/.exec(path)
+    ?? /^artes\/\d{10,}_arte_criada_(frente|verso)_(?:vibe_)?([1-9]\d{0,14})_([1-9]\d{0,14})_\d{10,}\.pdf$/.exec(path)
+    ?? /^arte_(frente|verso)_([1-9]\d*)_([1-9]\d*)_\d{10,}\./.exec(path.split('/').at(-1));
+}
 const unavailable = url => ({copied:true, available:false, url,
   message:'O CDR da arte colada nao esta disponivel. Escolha criar do PDF atual ou cancele.'});
 const receipt = (sha256, size) => {
@@ -18,7 +25,8 @@ export async function copySource({db, coordinator, queue, authorizeSource, resol
     id:'eq.'+identity.model,id_int:'eq.'+identity.order,select:'id,id_int,arte_url,verso_arte_url,modo_pdf,id_produto_proposta_origem'}));
   if (rows.length !== 1) throw new Refusal('Modelo de destino indisponivel.',403);
   const url = rows[0][field(face)] || null;
-  if (url && (typeof url !== 'string' || !url.startsWith(base+'/storage/v1/object/public/artes/'))) return null;
+  const bucket=base+'/storage/v1/object/public/artes/';
+  if (url && (typeof url !== 'string' || !url.startsWith(bucket))) return null;
   const currentLocal=await queue.nativeIsLocal(identity);
   if(await queue.pending(identity))throw new Refusal('Backup do CDR de destino pendente. Aguarde antes de copiar.',409);
   const current=currentLocal?null:await coordinator.latest(identity);
@@ -131,11 +139,12 @@ export async function copySource({db, coordinator, queue, authorizeSource, resol
       });
   }
   // Identidade no nome serve somente para detectar copia sem CDR; nao autoriza download.
-  const name=url.split('/').at(-1);
-  const owner=/^arte_(frente|verso)_([1-9]\d*)_([1-9]\d*)_\d{10,}\./.exec(name);
+  const owner=uploadOwner(url.slice(bucket.length));
+  const sourceFace=owner && (owner[1]==='frente'?'front':'back');
   const native=/\/tracedraw\/([1-9]\d*)\/([1-9]\d*)\//.exec(url);
   const ownerOrder=owner?.[2]||native?.[1],ownerModel=owner?.[3]||native?.[2];
-  if(owner && candidates.length===0 && (Number(ownerModel)!==identity.model || Number(ownerOrder)!==identity.order)) {
+  const otherModel=ownerModel && (Number(ownerModel)!==identity.model || Number(ownerOrder)!==identity.order);
+  if(owner && candidates.length===0 && otherModel) {
     // Upload legado: o nome localiza; permissao, vinculo comercial e mapa
     // persistido devem confirmar a origem antes de permitir ler o CDR.
     if(Number(ownerOrder)!==identity.order)await authorizeSource(Number(ownerOrder),Number(ownerModel));
@@ -154,7 +163,7 @@ export async function copySource({db, coordinator, queue, authorizeSource, resol
       }
       const sourceIdentity={order:Number(ownerOrder),model:Number(ownerModel),document,kind:'native'};
       if(await queue.nativeIsLocal(sourceIdentity) || await queue.pending(sourceIdentity))return {info:unavailable(url)};
-      const origin=await coordinator.latest(sourceIdentity),sourceFace=owner[1]==='frente'?'front':'back';
+      const origin=await coordinator.latest(sourceIdentity);
       if(origin?.metadata?.reference?.sources?.[ownerModel]?.[sourceFace]===url)
         return result(origin.metadata,{order:sourceIdentity.order,model:sourceIdentity.model},sourceFace,
           receipt(origin.receipt.sha256,origin.receipt.size),async()=>{
@@ -163,7 +172,7 @@ export async function copySource({db, coordinator, queue, authorizeSource, resol
           });
     }
   }
-  if(candidates.length>1 || (ownerModel && (Number(ownerModel)!==identity.model || Number(ownerOrder)!==identity.order)))
+  if(candidates.length>1 || otherModel || (owner && sourceFace!==face))
     return {info:unavailable(url)};
   // Arte propria identificada pode seguir a importacao existente. Origem
   // desconhecida exige escolha explicita, inclusive colagens antigas.
