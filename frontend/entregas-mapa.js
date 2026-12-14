@@ -369,6 +369,40 @@ window.EntregasMapa.iniciarOperacao = function () {
         }
         return true;
     }
+    // O mapa contém a fila operacional filtrada. Uma rota ativa pode conservar
+    // paradas que saíram desse recorte. Nunca remonte uma rota com parte dos itens.
+    async function lerOperacao(atual) {
+        const [lista, resposta] = await Promise.all([
+            mapa.consultar(vibeClient, atual), vibeClient.rpc('ve_admin_rotas',{})
+        ]);
+        if (!atual()) return;
+        if (resposta.error || !Array.isArray(resposta.data)) throw Error('Não foi possível consultar rotas. Atualize a operação.');
+        const porChave = new Map(lista.map(p => [p.chave,p]));
+        const abertas = resposta.data.filter(r => r.paradas?.some(p => !p.entregue));
+        const porRota = new Map(abertas.map(r => [r.id,r]));
+        const conflitos = new Set();
+        for (const r of abertas) {
+            for (const p of r.paradas) {
+                const item = porChave.get(p.chave);
+                if (p.entregue ? !!item : !item || item.rota_id !== r.id || item.entregador_id !== r.usuario) {
+                    conflitos.add(p.chave);
+                }
+            }
+        }
+        const extras = new Map();
+        for (const p of lista) {
+            const rota = porRota.get(p.rota_id);
+            if (!rota || rota.paradas.some(x => x.chave === p.chave)) continue;
+            conflitos.add(p.chave);
+            if (!extras.has(rota.id)) extras.set(rota.id, []);
+            extras.get(rota.id).push(p);
+        }
+        for (const r of abertas) {
+            const divergentes = r.paradas.filter(p => conflitos.has(p.chave));
+            r.conferir = divergentes.concat(extras.get(r.id) || []).map(ref).join(', ');
+        }
+        return {lista, abertas, conflitos, limite:resposta.data.length >= 50};
+    }
     async function atualizar() {
         if (!permitido() || !ativo()) return;
         const anterior = usuario, geral = todas;
@@ -377,39 +411,41 @@ window.EntregasMapa.iniciarOperacao = function () {
         const turno = geracao, atual = () => turno === geracao && ativo() && permitido();
         aviso('Consultando pedidos e rotas…');
         try {
-            const [lista, resposta, ctx] = await Promise.all([
-                mapa.consultar(vibeClient, atual), vibeClient.rpc('ve_admin_rotas',{}),
-                window.EntregasGestao.contextoLinhas()
-            ]);
+            let [leitura, ctx] = await Promise.all([lerOperacao(atual), window.EntregasGestao.contextoLinhas()]);
             if (!atual()) return;
-            if (resposta.error || !Array.isArray(resposta.data)) throw Error('Não foi possível consultar rotas. Atualize a operação.');
+            if (leitura.conflitos.size) {
+                // Apenas uma releitura, sem escrita, para alterações entre as duas consultas.
+                leitura = await lerOperacao(atual);
+                if (!atual()) return;
+            }
+            const {lista, abertas, conflitos, limite} = leitura;
             const agendaOk = await agendas(lista, atual).catch(() => false);
             if (!atual()) return;
-            contexto = ctx;
-            itens = lista;
+            const restritas = abertas.filter(r => r.conferir);
+            const bloqueados = new Set(restritas.map(r => String(r.usuario)));
+            contexto = {...ctx, entregadores:ctx.entregadores.filter(d => !bloqueados.has(String(d.usuario)))};
+            itens = lista.filter(p => !conflitos.has(p.chave));
             const porChave = new Map(itens.map(p => [p.chave,p]));
-            rotas = resposta.data.filter(r => r.paradas?.some(p => !p.entregue));
+            rotas = abertas;
             for (const r of rotas) {
-                r.paradas = r.paradas.map((p,i) => {
-                    const item = porChave.get(p.chave);
-                    if (!p.entregue && (!item || item.rota_id !== r.id || item.entregador_id !== r.usuario)) {
-                        throw Error('A fila mudou durante a consulta. Atualize antes de planejar.');
-                    }
-                    return {...item,...p,entregador_id:r.usuario,rota_id:r.id,ordem:i+1,retorno:r.retorno,
-                        endereco_completo:!!p.endereco, iniciada_em:r.iniciada_em};
-                });
+                r.paradas = r.paradas.map((p,i) => ({
+                    ...porChave.get(p.chave),...p,entregador_id:r.usuario,rota_id:r.id,ordem:i+1,retorno:r.retorno,
+                    endereco_completo:!!p.endereco, iniciada_em:r.iniciada_em
+                }));
                 r.grupos = agrupar(r.paradas);
                 r.grupos.forEach((g,i) => g.forEach(p => { p.numero = i+1; }));
             }
-            usuario = rotas.find(r => r.usuario === anterior)?.usuario || rotas[0]?.usuario || null;
+            const validas = rotas.filter(r => !r.conferir);
+            usuario = validas.find(r => r.usuario === anterior)?.usuario || validas[0]?.usuario || rotas[0]?.usuario || null;
             todas = geral;
             desenhar();
             const rotasVisiveis = new Set(rotas.map(r => r.id));
-            const fora = lista.filter(p => !rotasVisiveis.has(p.rota_id));
-            aviso([!agendaOk && 'Agenda indisponível. Confira os horários das avulsas.',
-                (resposta.data.length >= 50 || fora.some(p => p.entregador_id)) && 'Até 50 rotas. Confira atribuições fora da sequência em Pedidos.'].filter(Boolean).join(' '));
-            // Inclui confirmações do percurso em andamento sem devolvê-las à fila.
-            mapa.atualizar([...fora,...rotas.flatMap(r => r.paradas)]);
+            const fora = itens.filter(p => !rotasVisiveis.has(p.rota_id) && !bloqueados.has(String(p.entregador_id)));
+            aviso([restritas.length && 'Conferir em Pedidos e atualizar a operação · ' +
+                    restritas.map(r => motorista(r) + ' — ' + r.conferir).join(' · '),
+                !agendaOk && 'Agenda indisponível. Confira os horários das avulsas.',
+                (limite || fora.some(p => p.entregador_id)) && 'Até 50 rotas. Confira atribuições fora da sequência em Pedidos.'].filter(Boolean).join(' '));
+            mapa.atualizar([...fora,...validas.flatMap(r => r.paradas)]);
         } catch (e) {
             if (atual()) { limpar(); aviso(e.message); $('ve-mapa-status').textContent = 'Atualize a operação para recarregar o mapa.'; }
         }
@@ -462,7 +498,7 @@ window.EntregasMapa.iniciarOperacao = function () {
     }
     function incluir(p) {
         const r = selecionada();
-        if (!editar() || !r || r.iniciada_em || r.paradas.length >= 20 || p.entregador_id || p.status_erp !== 'EXPEDICAO') return;
+        if (!editar() || !r || r.conferir || r.iniciada_em || r.paradas.length >= 20 || p.entregador_id || p.status_erp !== 'EXPEDICAO') return;
         const select = window.EntregasGestao.seletor(p,contexto);
         select.value = r.usuario;
         if (!select.value || select.disabled) return aviso('Entregador indisponível para este pedido.');
@@ -496,7 +532,7 @@ window.EntregasMapa.iniciarOperacao = function () {
             item.append(b);
             if (editar() && grupo === 'prontos') {
                 const mais = botao('+',()=>r ? incluir(p) : abrirPonto([p]),'ve-mais');
-                mais.disabled = !!r && (!!r.iniciada_em || r.paradas.length >= 20);
+                mais.disabled = !!r && (!!r.conferir || !!r.iniciada_em || r.paradas.length >= 20);
                 mais.title = `Adicionar ${ref(p)}${r?' à rota de '+motorista(r):' a uma rota'}`;
                 mais.setAttribute('aria-label', mais.title);
                 item.append(mais);
@@ -507,16 +543,18 @@ window.EntregasMapa.iniciarOperacao = function () {
         $('ve-fila-info').textContent = grupo === 'producao' ? 'Previstos para hoje. Atribua após a expedição.' :
             grupo === 'conferir' ? 'Confira o endereço e a localização antes da saída.' :
             !editar() ? 'Acesso de consulta.' : !r ? 'Use + para escolher um entregador.' :
+            r.conferir ? 'Confira a rota em Pedidos ou selecione outra rota.' :
             r.iniciada_em ? 'Rota em andamento. Selecione uma rota planejada para incluir itens.' :
             r.paradas.length >= 20 ? 'Limite de 20 itens atingido.' : `Use + para incluir na rota de ${motorista(r)}.`;
     }
     function enquadrar() {
-        mapa.focar(todas ? null : usuario);
+        const semFoco = todas || selecionada()?.conferir;
+        mapa.focar(semFoco ? null : usuario);
         $('ve-todas').textContent = todas && usuario ? 'Focar na rota' : 'Ver todas';
-        $('ve-todas').disabled = rotas.length < 2;
+        $('ve-todas').disabled = !!selecionada()?.conferir || rotas.filter(r => !r.conferir).length < 2;
         const legenda = $('ve-legenda');
         legenda.replaceChildren();
-        for (const r of rotas.filter(r=>todas || r.usuario===usuario)) {
+        for (const r of rotas.filter(r=>!r.conferir && (semFoco || r.usuario===usuario))) {
             const label = no('span',motorista(r));
             label.style.setProperty('--cor',mapa.cor(r.usuario));
             legenda.append(label);
@@ -554,6 +592,11 @@ window.EntregasMapa.iniciarOperacao = function () {
             const b = botao('',() => { usuario=r.usuario; todas=false; focado=null; desenhar(); },'ve-motorista');
             b.style.setProperty('--rota',mapa.cor(r.usuario));
             b.setAttribute('aria-pressed',String(usuario===r.usuario));
+            if (r.conferir) {
+                b.append(no('strong',motorista(r)),no('span','Conferir'),no('small',r.conferir,'ve-conflito'));
+                cartoes.append(b);
+                continue;
+            }
             const proxima = r.paradas.find(p=>!p.entregue);
             const prontas = r.grupos.filter(g=>g.every(p=>p.entregue)).length;
             b.append(no('strong',motorista(r)),no('span',r.iniciada_em?'Em rota':'Planejada',r.iniciada_em?'ve-ativa':''),
@@ -578,6 +621,13 @@ window.EntregasMapa.iniciarOperacao = function () {
         box.replaceChildren();
         if (!r) {
             box.append(no('p',editar() ? 'Selecione um entregador na fila ou crie uma rota para planejar a saída.' : 'Não há rotas pendentes para acompanhar.','ve-vazio'));
+            return;
+        }
+        if (r.conferir) {
+            box.append(no('h3','Conferir rota · '+motorista(r),'ve-titulo'),
+                no('p','A fila e a rota divergem em '+r.conferir+'. Confira os vínculos em Pedidos e atualize. O mapa mostra apenas rotas conferidas.','ve-vazio'),
+                botao('Consultar pedidos',()=>navegar('consulta','','minha')),
+                botao('Atualizar operação',atualizar));
             return;
         }
         const cab = no('div',null,'ve-titulo'), lista = no('div',null,'ve-scroll'), acoes = no('div',null,'ve-rodape');
