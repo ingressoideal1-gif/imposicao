@@ -155,7 +155,15 @@ function Get-CheckoutPrincipal {
 }
 
 function Invoke-SincronizarPrincipal {
+    param([string]$Integrado)
     $principal = Get-CheckoutPrincipal
+    Invoke-Git @('fetch', 'origin', 'refs/heads/main:refs/remotes/origin/main') | Out-Null
+    $alvo = ([string](Invoke-Git @('rev-parse', 'refs/remotes/origin/main'))).Trim()
+    if ($Integrado -and $alvo -ne $Integrado) {
+        Write-Host '  origin/main avancou depois da integracao. Confira o novo alvo antes de sincronizar.' -ForegroundColor Yellow
+        return 2
+    }
+    $aplicar = -not $Simular -and ($Integrado -or $Sim -or $BackupPrincipal)
     $interpretador = $Python
     if (-not $interpretador) {
         foreach ($base in @($script:Raiz, $principal)) {
@@ -175,9 +183,11 @@ function Invoke-SincronizarPrincipal {
         $codigo = if ([int]$contagem[0] -eq 0 -and [int]$contagem[1] -eq 0 -and $branchPrincipal.Trim() -eq 'main') { 0 } else { 2 }
         $estado = [pscustomobject]@{ estado = if ($codigo -eq 0) { 'ALINHADO' } else { 'PENDENTE' }; adiante = [int]$contagem[0]; atras = [int]$contagem[1]; motivos = @() }
     } else {
-        $argumentos = @((Join-Path $script:Raiz 'ferramentas\sincronizar_git.py'), '--raiz', $principal)
-        if ($BackupPrincipal -and -not $Simular) {
-            $argumentos += @('--aplicar', '--backup', $BackupPrincipal)
+        $argumentos = @('-B', (Join-Path $script:Raiz 'ferramentas\sincronizar_git.py'), '--raiz', $principal)
+        if ($aplicar) {
+            $argumentos += @('--aplicar', '--alvo', $alvo)
+            if ($BackupPrincipal) { $argumentos += @('--backup', $BackupPrincipal) }
+            else { $argumentos += '--backup-automatico' }
         }
         $saida = @(& $interpretador @argumentos)
         $codigo = $LASTEXITCODE
@@ -187,10 +197,32 @@ function Invoke-SincronizarPrincipal {
     Write-Host "  Pasta principal: $principal"
     Write-Host "  Git: $($estado.estado); adiante $($estado.adiante); atras $($estado.atras)"
     foreach ($motivo in @($estado.motivos)) { if ($motivo) { Write-Host "  $motivo" -ForegroundColor Yellow } }
-    if ($codigo -eq 2) {
-        Write-Host '  Preserve o trabalho e forneca -BackupPrincipal com ensaio validado para alinhar.' -ForegroundColor Yellow
+    if ($estado.backup) { Write-Host "  Backup verificado: $($estado.backup)" }
+    if ($codigo -eq 0) {
+        $remoto = [string](Invoke-Git @('ls-remote', '--exit-code', 'origin', 'refs/heads/main'))
+        $local = [string](Invoke-Git @('-C', $principal, 'rev-parse', 'HEAD'))
+        $ramo = [string](Invoke-Git @('-C', $principal, 'branch', '--show-current'))
+        if ($ramo.Trim() -cne 'main' -or $local.Trim() -ne $alvo -or ($remoto -split '\s+')[0] -ne $alvo) {
+            Write-Host '  A main mudou durante a sincronizacao. Confira novamente.' -ForegroundColor Yellow
+            return 2
+        }
+        Write-Host "  main local e remota confirmadas em $alvo"
+    } elseif (-not $interpretador) {
+        Write-Host '  Informe -Python para aplicar o alinhamento com backup.' -ForegroundColor Yellow
+    } elseif ($estado.estado -eq 'PENDENTE') {
+        Write-Host '  Revise o alvo e execute sincronizar -Sim para alinhar com backup automatico.' -ForegroundColor Yellow
     }
     return $codigo
+}
+
+function Complete-SincroniaEntrega {
+    param([Parameter(Mandatory)][string]$Integrado)
+    try {
+        return (Invoke-Etapa 'sincronia-principal' { Invoke-SincronizarPrincipal -Integrado $Integrado })
+    } catch {
+        Write-Host "  Sincronia pendente: $($_.Exception.Message)" -ForegroundColor Yellow
+        return 2
+    }
 }
 
 function Assert-Repositorio {
@@ -934,7 +966,7 @@ function Complete-PublicacaoFrontend {
     }
     Write-Host "  Commit integrado: $integrado" -ForegroundColor Green
     Write-Host "  Tag: v$($Registro.Versao)" -ForegroundColor Green
-    $sincronia = Invoke-Etapa 'sincronia-principal' { Invoke-SincronizarPrincipal }
+    $sincronia = Complete-SincroniaEntrega $integrado
     if ($sincronia -ne 0) {
         Write-Host 'ESTADO: PUBLICADA_E_VERIFICADA_SINCRONIA_PENDENTE' -ForegroundColor Yellow
         return 2
@@ -1266,7 +1298,7 @@ function Invoke-Publicar {
     Write-Host "  Commit integrado: $integrado" -ForegroundColor Green
     if ($versao -gt 0) { Write-Host "  Tag: v$versao" -ForegroundColor Green }
     Write-Host '  Frontend publicado nao comprova NewProd nem impressao fisica.'
-    $sincronia = Invoke-Etapa 'sincronia-principal' { Invoke-SincronizarPrincipal }
+    $sincronia = Complete-SincroniaEntrega $integrado
     if ($sincronia -ne 0) {
         Write-Host 'ESTADO: PUBLICADA_E_VERIFICADA_SINCRONIA_PENDENTE' -ForegroundColor Yellow
         return 2
@@ -1289,7 +1321,6 @@ try {
             exit 0
         }
         'sincronizar' {
-            Invoke-Git @('fetch', 'origin', '--prune') | Out-Null
             $codigo = Invoke-SincronizarPrincipal
             if ($codigo -eq 0) { Write-Host 'ESTADO: PRINCIPAL_ALINHADA' }
             else { Write-Host 'ESTADO: SINCRONIA_PENDENTE' }

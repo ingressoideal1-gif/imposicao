@@ -53,7 +53,7 @@ def test_fast_forward_preserva_arquivo_nao_rastreado(repos, monkeypatch):
     publicador, principal = repos
     publicar(publicador, principal)
     (principal / 'rascunho.txt').write_text('preservar', encoding='utf-8')
-    monkeypatch.setattr(sync, 'conferir_backup', lambda _: None)
+    monkeypatch.setattr(sync, 'conferir_backup', lambda _: {})
     resultado = sync.alinhar(principal, 'backup-sintetico')
     assert resultado['estado'] == 'ALINHADO'
     assert (principal / 'base.txt').read_text() == 'novo'
@@ -145,5 +145,146 @@ def test_entrega_segura_explica_pasta_atrasada_e_exige_backup(repos, aplicar):
     assert resultado.returncode == (1 if aplicar else 2)
     assert (b'SINCRONIA_PENDENTE' in resultado.stdout if not aplicar else
             b'FALHA_ANTES_DA_PUBLICACAO' in resultado.stdout)
+    assert git(principal, 'rev-parse', 'HEAD') == anterior
+    assert (principal / 'base.txt').read_text() == 'base'
+
+
+def preparar_config(repos):
+    publicador, principal = repos
+    publicar(publicador, principal, sync.CONFIG, 'base')
+    git(principal, 'merge', '--ff-only', 'origin/main')
+    config = principal / sync.CONFIG
+    config.write_bytes(b'config local\r\n')
+    return config
+
+
+def test_commits_iguais_com_edicoes_locais_nao_exigem_backup(repos):
+    config = preparar_config(repos)
+    principal = repos[1]
+    git(principal, 'add', sync.CONFIG)
+    assert sync.alinhar(principal, automatico=True)['estado'] == 'ALINHADO'
+    assert git(principal, 'diff', '--cached', '--name-only') == sync.CONFIG
+    assert config.read_bytes() == b'config local\r\n'
+
+
+@pytest.mark.parametrize('caso', ['conflito', 'indice', 'alvo', 'outra-edicao'])
+def test_nao_avanca_nem_cria_backup_se_houver_risco(repos, caso):
+    publicador, principal = repos
+    config = preparar_config(repos)
+    inicial = git(principal, 'rev-parse', 'HEAD')
+    publicar(publicador, principal, sync.CONFIG if caso == 'conflito' else 'novo.txt')
+    if caso == 'indice':
+        git(principal, 'add', sync.CONFIG)
+    if caso == 'outra-edicao':
+        (principal / 'base.txt').write_bytes(b'alterado')
+    resultado = sync.alinhar(principal, automatico=True, alvo=inicial if caso == 'alvo' else None)
+    assert resultado['estado'] == 'BLOQUEADO'
+    assert git(principal, 'rev-parse', 'HEAD') == inicial
+    assert config.read_bytes() == b'config local\r\n'
+
+
+def test_bloqueia_arquivo_ignorado_no_pai_de_caminho_novo(repos):
+    publicador, principal = repos
+    (principal / '.git/info/exclude').write_text('pasta\n')
+    (principal / 'pasta').write_bytes(b'local')
+    (publicador / 'pasta').mkdir()
+    publicar(publicador, principal, 'pasta/arquivo.txt')
+    assert sync.alinhar(principal, automatico=True)['estado'] == 'BLOQUEADO'
+    assert (principal / 'pasta').read_bytes() == b'local'
+
+
+def test_reconfere_alteracoes_durante_backup(repos, monkeypatch):
+    publicador, principal = repos
+    config = preparar_config(repos)
+    anterior = git(principal, 'rev-parse', 'HEAD')
+    publicar(publicador, principal)
+
+    def alterar_config(_):
+        config.write_bytes(b'nova edicao')
+        return {}
+
+    monkeypatch.setattr(sync, 'conferir_backup', alterar_config)
+    assert sync.alinhar(principal, 'sintetico')['estado'] == 'BLOQUEADO'
+    assert config.read_bytes() == b'nova edicao'
+    assert git(principal, 'rev-parse', 'HEAD') == anterior
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='Backup local com DPAPI')
+def test_publicacao_local_sincroniza_main_e_confere_backup(repos, monkeypatch, tmp_path):
+    publicador, principal = repos
+    config = preparar_config(repos)
+    monkeypatch.setenv('LOCALAPPDATA', str(tmp_path / 'perfil'))
+    fontes = Path(__file__).resolve().parents[1]
+    for pasta in ('frontend', 'ferramentas', 'tests'):
+        (publicador / pasta).mkdir()
+    for nome in ('Publicacao.psm1', 'EntregaSegura.psm1', 'EntregaSeguraGitHub.psm1', 'sincronizar_git.py'):
+        shutil.copy2(fontes / 'ferramentas' / nome, publicador / 'ferramentas')
+    shutil.copy2(fontes / 'entrega-segura.ps1', publicador)
+    (publicador / 'frontend/base.txt').write_bytes(b'base')
+    (publicador / 'tests/documentacao_harness.js').write_bytes(b'console.log("teste");')
+    git(publicador, 'add', '.')
+    publicar(publicador, principal, 'guia.md')
+    git(principal, 'merge', '--ff-only', 'origin/main')
+    anterior = git(principal, 'rev-parse', 'HEAD')
+    (principal / 'rascunho.local').write_bytes(b'preservar')
+    entrega = tmp_path / 'entrega'
+    git(principal, 'worktree', 'add', '-b', 'fix/teste-sync', str(entrega))
+    (entrega / 'guia.md').write_bytes(b'atualizado')
+    comando = ['pwsh.exe', '-NoProfile', '-NonInteractive', '-File',
+               str(entrega / 'entrega-segura.ps1'), 'publicar', '-Escopo', 'Documentacao',
+               '-Mensagem', 'Teste', '-Integracao', 'Direta', '-Sim', '-Python', sys.executable]
+    resultado = subprocess.run(comando, capture_output=True, timeout=90)
+    assert resultado.returncode == 0, (resultado.stdout + resultado.stderr).decode(errors='replace')
+    assert b'ESTADO: PUBLICADA_E_VERIFICADA' in resultado.stdout
+    assert git(principal, 'rev-parse', 'HEAD') == git(entrega, 'rev-parse', 'HEAD') != anterior
+    assert (principal / 'guia.md').read_bytes() == b'atualizado'
+    assert (principal / 'rascunho.local').read_bytes() == b'preservar'
+    assert config.read_bytes() == b'config local\r\n'
+    [pasta] = (tmp_path / 'perfil/Ideal Imposition/BackupSincronia').iterdir()
+    sync.conferir_backup(pasta)
+    with sync.ler_pacote(pasta) as zipado:
+        assert zipado.read(sync.CONFIG) == config.read_bytes()
+        assert anterior.encode() in zipado.read('main.bundle')[:128]
+    assert not any(p.is_dir() for p in pasta.iterdir())
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='PowerShell e DPAPI locais')
+def test_sincronizar_simula_aplica_e_reconhece_main_atual(repos, monkeypatch, tmp_path):
+    publicador, principal = repos
+    monkeypatch.setenv('LOCALAPPDATA', str(tmp_path / 'perfil'))
+    config = preparar_config(repos)
+    publicar(publicador, principal)
+    anterior = git(principal, 'rev-parse', 'HEAD')
+    entrega = tmp_path / 'entrega'
+    git(principal, 'worktree', 'add', '-b', 'fix/alinhamento', str(entrega))
+    fontes = Path(__file__).resolve().parents[1]
+    shutil.copy2(fontes / 'entrega-segura.ps1', entrega)
+    (entrega / 'ferramentas').mkdir()
+    for nome in ('Publicacao.psm1', 'EntregaSegura.psm1', 'sincronizar_git.py'):
+        shutil.copy2(fontes / 'ferramentas' / nome, entrega / 'ferramentas')
+    comando = ['powershell.exe', '-NoProfile', '-NonInteractive', '-File',
+               str(entrega / 'entrega-segura.ps1'), 'sincronizar', '-Python', sys.executable]
+    simulado = subprocess.run(comando + ['-Sim', '-Simular'], capture_output=True, timeout=60)
+    assert simulado.returncode == 2 and b'SINCRONIA_PENDENTE' in simulado.stdout
+    assert git(principal, 'rev-parse', 'HEAD') == anterior
+    assert not (tmp_path / 'perfil/Ideal Imposition/BackupSincronia').exists()
+    for args in (['-Sim'], []):
+        r = subprocess.run(comando + args, capture_output=True, timeout=60)
+        assert r.returncode == 0 and b'PRINCIPAL_ALINHADA' in r.stdout, (r.stdout + r.stderr).decode(errors='replace')
+    assert git(principal, 'rev-parse', 'HEAD') == git(publicador, 'rev-parse', 'HEAD')
+    assert config.read_bytes() == b'config local\r\n'
+
+
+def test_falha_ao_preparar_backup_nao_move_a_main(repos, monkeypatch):
+    publicador, principal = repos
+    publicar(publicador, principal)
+    anterior = git(principal, 'rev-parse', 'HEAD')
+
+    def falhar(*args):
+        raise OSError('backup indisponivel')
+
+    monkeypatch.setattr(sync, 'backup_automatico', falhar)
+    with pytest.raises(OSError, match='backup indisponivel'):
+        sync.alinhar(principal, automatico=True)
     assert git(principal, 'rev-parse', 'HEAD') == anterior
     assert (principal / 'base.txt').read_text() == 'base'

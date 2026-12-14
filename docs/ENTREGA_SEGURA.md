@@ -223,7 +223,7 @@ base do PR. Confere os hashes das provas locais e o sucesso explícito do CI do
 mesmo PR, commit e base. Só então marca o PR como pronto e solicita o merge
 protegido. Depois, confirma o commit integrado, cria a tag anotada aplicável,
 aguarda o check Cloudflare Pages e compara os hashes públicos com cache-buster.
-Registra o resultado da publicação e verifica a sincronia da pasta principal.
+Registra o resultado da publicação e sincroniza a pasta principal com backup verificado.
 
 ### Retomar o mesmo PR
 
@@ -310,7 +310,7 @@ O resumo deve terminar em exatamente um dos estados:
 | `AGUARDANDO_INTEGRACAO` | Branch enviada, mas ainda fora de `main` |
 | `PUBLICADA_E_VERIFICADA` | Integração, prova pública aplicável e Git principal alinhado |
 | `PUBLICADA_E_VERIFICADA_SINCRONIA_PENDENTE` | Entrega comprovada; a pasta principal ainda exige preservação/alinhamento |
-| `PRINCIPAL_ALINHADA` | Main principal alinhada por avanço direto, sem comprovar implantação |
+| `PRINCIPAL_ALINHADA` | Commit da pasta principal confirmado com o remoto, sem comprovar implantação |
 | `SINCRONIA_PENDENTE` | Pasta principal atrasada, divergente ou bloqueada por trabalho local |
 | `FALHA_ANTES_DA_PUBLICACAO` | Nenhuma mudança pública ocorreu |
 | `FALHA_APOS_INTEGRACAO` | Código integrou, mas implantação ou prova pública falhou |
@@ -359,26 +359,57 @@ exige as evidências do remoto e da hospedagem daquela entrega.
 
 ## Sincronia da pasta principal
 
-O comando confere a pasta principal ao terminar a publicação. Compara os dois
-sentidos do histórico; enviar uma branch ou publicar o site não basta para
-declarar esta pasta alinhada. Sem `-BackupPrincipal`, a conferência não altera
-seus arquivos. Com esse parâmetro, tenta apenas avanço direto da `main`, após
-conferir hash AES-256-GCM e evidência de restauração com `git fsck`.
+Ao concluir uma publicação ou retomada, a Entrega Segura busca a `main` do remoto.
+Se ela continua no commit integrado, o comando tenta atualizar a pasta principal
+por avanço direto e confirma novamente o commit no servidor. Uma entrega só
+termina com `PUBLICADA_E_VERIFICADA` quando as duas pontas coincidem, sem
+commits à frente ou atrás. A branch isolada pode ficar um commit atrás pelo
+próprio merge do PR.
 
-Commits locais exclusivos, alterações rastreadas e arquivos locais ocupando
-caminhos novos da `main` impedem a atualização. Não usa stash, reset, limpeza
-nem sobrescrita. Preserve cada colisão antes de repetir a operação.
+A conferência distingue a posição dos commits das edições locais. Com a
+`main` já alinhada, nenhuma edição precisa ser movida e nenhum backup novo é
+gerado. Para avançar, a única alteração rastreada admitida é a edição local de
+`formats_db.json` fora do índice, desde que a atualização não altere o arquivo.
+O comando preserva o arquivo no lugar e confere seus bytes antes e depois.
 
-Para conferir ou concluir o alinhamento separadamente, na worktree da entrega:
+Commits exclusivos, outra branch, alterações preparadas para commit, outras
+edições rastreadas e colisões com arquivos locais, inclusive ignorados,
+impedem o avanço. Se o remoto avançar novamente ou a proteção falhar, confira
+o motivo e preserve o trabalho antes de repetir. A publicação comprovada
+continua registrada como `PUBLICADA_E_VERIFICADA_SINCRONIA_PENDENTE`.
+
+### Concluir um PR integrado fora do comando
+
+Na cópia de entrega, consulte primeiro a situação. Se o alvo estiver correto,
+execute a segunda linha para alinhar com backup automático.
 
 ```powershell
-.\entrega-segura.ps1 sincronizar -Python .\.venv\Scripts\python.exe
-.\entrega-segura.ps1 sincronizar -Python .\.venv\Scripts\python.exe -BackupPrincipal C:\ProjectBackups\IdealImpositionProtegido\backup-AAAAMMDD-HHMMSS-ID
+.\entrega-segura.ps1 sincronizar
+.\entrega-segura.ps1 sincronizar -Sim
 ```
 
-`-Simular` impede o avanço direto, inclusive quando há `-BackupPrincipal`.
-A pasta principal é a que contém o diretório Git comum da worktree. Confirme a raiz protegida no manifesto, os caminhos ignorados e a cobertura das alterações locais. Um ensaio de outro clone não comprova essa cobertura.
+`-Simular` impede o avanço, inclusive com `-Sim` ou `-BackupPrincipal`.
+Se necessário, informe `-Python` com o interpretador do projeto. O código 2
+indica sincronia pendente. Verifique `PRINCIPAL_ALINHADA` e o commit
+confirmado antes de encerrar. Essa ação não publica nem instala aplicativos.
 
-O comando consulta o remoto antes de comparar. Código de saída 2 significa
-sincronia pendente, sem desfazer uma publicação já comprovada. O alinhamento
-Git não instala NewProd, não executa SQL e não valida impressão física.
+### Recuperação
+
+Antes de avançar, o modo automático cria um pacote local em
+`%LOCALAPPDATA%\Ideal Imposition\BackupSincronia`. O pacote contém o histórico
+da `main` anterior e, quando editado, o `formats_db.json` local. Exige Python
+com `cryptography` e `pywin32`. A chave AES-256-GCM fica protegida pela DPAPI da
+conta Windows. O ensaio abre o pacote salvo, restaura os objetos Git em
+pasta temporária, executa `git fsck` e compara a configuração em memória.
+A ferramenta não apaga pacotes antigos.
+
+Para recuperar, use a mesma conta, valide a pasta com `conferir_backup` e abra
+o ZIP com `ler_pacote` de [sincronizar_git.py](../ferramentas/sincronizar_git.py).
+Extraia `main.bundle` para uma pasta privada e faça um clone separado com
+`git clone -b main main.bundle recuperacao`. Confira o commit anterior no
+manifesto e compare a configuração em ambiente privado antes de restaurá-la.
+
+A opção `-BackupPrincipal` continua aceitando um backup fornecido com hash
+e ensaio validados. Confira a cobertura do clone e das edições locais.
+Para as demais cópias de trabalho, arquivos particulares e dados da estação,
+siga o [procedimento de backup completo](BACKUP_RESTAURACAO.md).
