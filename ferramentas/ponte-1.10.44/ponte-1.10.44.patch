@@ -1,0 +1,495 @@
+diff --git a/ponte_imposition/corel_adapter.py b/ponte_imposition/corel_adapter.py
+--- a/ponte_imposition/corel_adapter.py
++++ b/ponte_imposition/corel_adapter.py
+@@ -20,6 +20,10 @@
+ COLOR_REFERENCE = 'Imposition - Cor - referencia'
+ PENDING_REFERENCE = 'Imposition - referencia pendente '
+ SLOT = 'Imposition - pagina '
++
++
++class PageMarkerMismatch(AuthError):
++    pass
+
+
+ def has_page_marker(page, page_id):
+@@ -320,19 +324,93 @@
+             raise AuthError('O mapa salvo contém identificadores de página repetidos.')
+         for page, expected in zip(doc.Pages, pages):
+             if not has_page_marker(page, expected['id']):
+-                raise AuthError('A associação de página do CDR difere do mapa salvo.')
++                raise PageMarkerMismatch('A associação de página do CDR difere do mapa salvo.')
+             if (abs(page.SizeWidth-expected['largura_pt']) > .15 or
+                     abs(page.SizeHeight-expected['altura_pt']) > .15):
+                 raise AuthError('Uma página do CDR foi redimensionada fora do mapa salvo. Confira o arquivo antes de abrir ou atualizar.')
+
+-    def _check_page_map(self, path, pages):
++    def _check_page_map(self, path, pages, recovery=None):
++        if recovery is not None and self._document(path, False) is not None:
++            raise AuthError('Salve e feche a cópia antes de conferir suas páginas.')
+         doc = self._document(path)
++        valid = False
+         unit = doc.Unit
+         try:
+             doc.Unit = 14
++            try:
++                self._validate_page_map(doc, pages)
++                valid = True
++            except PageMarkerMismatch:
++                if recovery is None:
++                    raise
++                self._marker_plan(doc, pages)
++        finally:
++            doc.Unit = unit
++            if not valid and recovery is not None:
++                # Somente o documento que esta chamada abriu pode ser fechado.
++                doc.Close()
++        if not valid:
++            self._restore_page_markers(path, pages, recovery)
++            return True
++
++    @staticmethod
++    def _marker_plan(doc, pages):
++        names = [safe_page_name(p['name']) for p in pages]
++        if (len(set(n.casefold() for n in names)) != len(names)
++                or any(not n.strip() for n in names)):
++            raise AuthError('Nomes de página ambíguos. Cópia anterior preservada.')
++        plan = []
++        if doc.Pages.Count != len(pages):
++            raise AuthError('Quantidade de páginas divergente. Cópia anterior preservada.')
++        for page, expected, name in zip(doc.Pages, pages, names, strict=True):
++            if (page.Name != name or not all(
++                    math.isclose(actual, expected[key], abs_tol=.15, rel_tol=0)
++                    for actual, key in ((page.SizeWidth, 'largura_pt'), (page.SizeHeight, 'altura_pt')))):
++                raise AuthError('Ordem, nome ou tamanho de página divergente. Cópia anterior preservada.')
++            label = SLOT + str(expected['id'])
++            markers = [layer for layer in page.Layers if layer.Name.startswith(SLOT)]
++            if any(layer.Name != label or layer.IsSpecialLayer or layer.Master or layer.Printable
++                   or layer.Editable or layer.Shapes.Count != 0 for layer in markers):
++                raise AuthError('Identificação de página conflitante. Cópia anterior preservada.')
++            plan.append((page, label, markers))
++        return plan
++
++    def _restore_page_markers(self, path, pages, target):
++        """Repara apenas a cópia pendente, nunca o arquivo usado como origem."""
++        with path.open('rb') as source, target.open('xb') as out:
++            shutil.copyfileobj(source, out)
++        doc = self._document(target)
++        try:
++            unit = doc.Unit
++            doc.Unit = 14
++            plan = self._marker_plan(doc, pages)
++            # Conferir todas as faces antes de tocar nas camadas técnicas vazias.
++            for page, label, markers in plan:
++                if len(markers) == 1:
++                    continue
++                page.Activate()
++                for duplicate in markers[1:]:
++                    duplicate.Editable = True
++                    duplicate.Delete()
++                if not markers:
++                    protect_reference_layer(page.CreateLayer(label))
+             self._validate_page_map(doc, pages)
+-        finally:
+             doc.Unit = unit
++            self._save_compatible(doc, target)
++        finally:
++            doc.Close()
++        # O CorelDRAW pode alterar a identificação durante o salvamento.
++        verified = self._document(target)
++        unit = verified.Unit
++        try:
++            verified.Unit = 14
++            self._validate_page_map(verified, pages)
++            self._marker_plan(verified, pages)
++        except Exception:
++            verified.Unit = unit
++            verified.Close()
++            raise
++        verified.Unit = unit
+
+     def _resize_copy(self, source, output, pages, placements):
+         """Ajusta a caixa em uma cópia do CDR e translada as camadas sem escala."""
+diff --git a/ponte_imposition/corel_native_adapter.py b/ponte_imposition/corel_native_adapter.py
+--- a/ponte_imposition/corel_native_adapter.py
++++ b/ponte_imposition/corel_native_adapter.py
+@@ -84,7 +84,8 @@
+
+ def compose_native(adapter, output, pages, inputs, seed=None):
+     from .corel_adapter import (REFERENCE,COLOR_REFERENCE,SLOT,TEMPLATE,
+-                               safe_page_name, clipboard_call, activate_art_layer, has_page_marker)
++                               safe_page_name, clipboard_call, activate_art_layer, has_page_marker,
++                               protect_reference_layer)
+     from .corel_pdf_fonts import require_local_fonts
+     import pythoncom
+     output=Path(output)
+@@ -125,6 +126,7 @@
+             shutil.copyfileobj(source,target)
+         doc=adapter._document(output);doc.Unit=14
+         original_pages=list(doc.Pages)
++        created=[]
+         # As camadas mestre aplicaveis sao copiadas por pagina. Remover as do
+         # documento duplicado evita aplicar a arte mestre de uma origem a todas.
+         for layer in list(doc.MasterPage.Layers):
+@@ -134,6 +136,7 @@
+             source=None if part['kind']=='blank' else sources[str(Path(part['path']).resolve())]
+             original=source.Pages.Item(part['index']+1) if source is not None else None
+             page=doc.AddPagesEx(1,expected['largura_pt'],expected['altura_pt'])
++            created.append(page)
+             page.Name=safe_page_name(expected['name'])
+             layers=() if original is None else list(original.Layers)
+             for layer in reversed(layers):
+@@ -158,11 +161,18 @@
+                             clipboard_call(lambda:pythoncom.OleSetClipboard(previous))
+                             clipboard_call(pythoncom.OleFlushClipboard)
+                 target.Visible=layer.Visible;target.Printable=layer.Printable;target.Editable=layer.Editable
+-            marker=page.CreateLayer(SLOT+str(expected['id']))
+-            marker.Printable=False;marker.Editable=False
+-            activate_art_layer(page)
+         for page in reversed(original_pages):page.Delete()
+         if doc.Pages.Count!=len(pages):raise AuthError('Copia terminou com quantidade incorreta de paginas.')
++        # Atribuir identificações somente quando a cópia estiver na ordem final,
++        # sem as páginas antigas que ainda usam os mesmos nomes de camada.
++        for page, expected in zip(created, pages, strict=True):
++            page.Activate()
++            if not has_page_marker(page, expected['id']):
++                protect_reference_layer(page.CreateLayer(SLOT+str(expected['id'])))
++            activate_art_layer(page)
++        for page, expected in zip(doc.Pages, pages, strict=True):
++            if page.Name != safe_page_name(expected['name']) or not has_page_marker(page, expected['id']):
++                raise AuthError('A ordem ou identificação das páginas mudou na montagem. Original preservado.')
+         adapter._save_compatible(doc,output)
+     finally:
+         if doc is not None:doc.Close()
+diff --git a/ponte_imposition/corel_native_copy.py b/ponte_imposition/corel_native_copy.py
+--- a/ponte_imposition/corel_native_copy.py
++++ b/ponte_imposition/corel_native_copy.py
+@@ -114,6 +114,40 @@
+         if any(not math.isfinite(page[k]) or page[k] <= 0 for k in ('largura_pt', 'altura_pt')):
+             raise ValueError()
+     return models
++
++
++def check_pending_copy(service, path, record):
++    """Apenas na abertura de uma cópia nativa local com referências pendentes."""
++    manifest = path.parent/'documento.json'
++    if any(p.is_symlink() or not p.is_file() for p in (path, manifest)):
++        raise AuthError('CDR ou mapa local indisponível para conferência.')
++    before = manifest.read_bytes()
++    if json.loads(before) != record:
++        raise AuthError('O mapa local mudou. Reabra o pedido.')
++    try:
++        _confirmed_map(record['models'], record['pages'])
++    except (KeyError, TypeError, ValueError, OverflowError) as exc:
++        raise AuthError('Mapa local inválido. Cópia anterior preservada.') from exc
++    nonce = uuid4().hex[:12]
++    model = record['models'][0]
++    target = path.with_name(f"Pedido {model['pedido']} - Produto {model['produto']} - {nonce}.cdr")
++    digest = digest_file(path)
++    etapa_abertura('conferir e recuperar as identificações da cópia no CorelDRAW')
++    if service.adapter.call('check_page_map', path, record['pages'], target) is True:
++        return dict(source=path, target=target, digest=digest, manifest=before, nonce=nonce)
++
++
++def verify_marker_recovery(service, repair, pages):
++    path = repair['source']
++    manifest = path.parent/'documento.json'
++    etapa_abertura('confirmar as identificações da cópia após a numeração')
++    service.adapter.call('check_page_map', repair['target'], pages)
++    if (any(p.is_symlink() or not p.is_file() for p in (manifest, path, repair['target']))
++            or service.adapter.call('is_open', path) or digest_file(path) != repair['digest']
++            or manifest.read_bytes() != repair['manifest']):
++        raise AuthError('O CDR ou seu mapa mudou durante a recuperação. Reabra o pedido.')
++    with path.with_name('antes-mapa-'+repair['nonce']+'.json').open('xb') as backup:
++        backup.write(repair['manifest'])
+
+
+ def mapped_pages(metadata, source, face, company):
+diff --git a/ponte_imposition/corel_service.py b/ponte_imposition/corel_service.py
+--- a/ponte_imposition/corel_service.py
++++ b/ponte_imposition/corel_service.py
+@@ -39,7 +39,7 @@
+ from .remote_drive import RemoteDrive
+ from .corel_native_copy import (
+     document_path, inspect_copy, compose_copy, resize_copy, reconciliation_blanks, validate_provisional_art, inherited_model,
+-    etapa_abertura,
++    etapa_abertura, check_pending_copy, verify_marker_recovery,
+ )
+ from .deferred_archive import DeferredArchive
+
+@@ -930,7 +930,20 @@
+         if any(editing_pages(record, geometries)):
+             raise AuthError('O tamanho do CDR não corresponde ao formato vinculado. Confira o arquivo de origem.')
+         etapa_abertura('conferir as páginas no CorelDRAW')
+-        self.adapter.call('check_page_map', path, record['pages'])
++        marker_recovery = None
++        if (origin == 'disk' and record.get('references_pending') is True and record.get('native_copies')
++                and not (changes or additions or former_record or local_cleanup or record.get('clear_upload'))
++                and record.get('file') == path.name and record['models'] == current_map
++                and not linked_art_changed(record, group)
++                and [p.get('name') for p in record['pages']] == labels
++                and all(p.get('id') == i for i, p in enumerate(record['pages'], 1))):
++            marker_recovery = check_pending_copy(self, path, record)
++            if marker_recovery:
++                path = marker_recovery['target']
++                record = deepcopy(record)
++                record['file'] = path.name
++        else:
++            self.adapter.call('check_page_map', path, record['pages'])
+         if changes:
+             replace_document_art(self.adapter, path, changes, record['pages'])
+             # Persistir somente apos a substituicao completa; referencias podem ser retomadas.
+@@ -995,6 +1008,8 @@
+             copy_name='pdf-atual-'+uuid4().hex+'.cdr'
+             (root/copy_name).write_bytes(content)
+             record['clear_upload']={'file':copy_name,'sha256':sha256(content).hexdigest()}
++        if marker_recovery:
++            verify_marker_recovery(self, marker_recovery, record['pages'])
+         etapa_abertura('salvar o mapa do documento local')
+         save_document_map(root / 'documento.json', record)
+         if changes and not local_cleanup:
+@@ -1003,6 +1018,8 @@
+         etapa_abertura('abrir o documento no CorelDRAW')
+         opened = self.adapter.call('open',path)
+         etapa_abertura('confirmar a abertura e registrar a revisão local')
++        if marker_recovery:
++            opened['message'] += ' As identificações das páginas foram recuperadas em outra cópia. Confira a arte antes de Atualizar.'
+         if template_message:opened['message'] += ' ' + template_message
+         if data.get('origin') == 'pdf' and record.get('blank_models'):
+             ids = ', '.join(record['blank_models'])
+diff --git a/ponte_imposition/runtime.py b/ponte_imposition/runtime.py
+--- a/ponte_imposition/runtime.py
++++ b/ponte_imposition/runtime.py
+@@ -6,7 +6,7 @@
+ import sys
+ import threading
+
+-VERSION = '1.10.43'
++VERSION = '1.10.44'
+
+
+ def resource_root():
+diff --git a/tests/test_corel_opening.py b/tests/test_corel_opening.py
+--- a/tests/test_corel_opening.py
++++ b/tests/test_corel_opening.py
+@@ -553,7 +553,8 @@
+     service.storage.upload_many.assert_called_once()
+
+
+-def test_copia_nativa_cria_camada_editavel_sem_herdar_arte_na_pagina_nova(tmp_path):
++@pytest.mark.parametrize('invertida',[False, True])
++def test_copia_nativa_cria_camada_editavel_sem_herdar_arte_na_pagina_nova(tmp_path,invertida):
+     from ponte_imposition.corel_adapter import SLOT
+     from ponte_imposition.corel_native_adapter import compose_native
+
+@@ -576,12 +577,15 @@
+         page=Mock(Layers=[])
+
+         def create(name):
++            if name.startswith(SLOT):
++                assert previous not in doc.Pages
++                page.Activate.assert_called_once()
+             added=layer(name)
+             page.Layers.append(added)
+             return added
+
+         page.CreateLayer.side_effect=create
+-        doc.Pages.append(page)
++        doc.Pages.insert(0 if invertida else len(doc.Pages),page)
+         return page
+
+     doc.AddPagesEx.side_effect=add_page
+@@ -593,6 +597,12 @@
+     old=[dict(id=1,largura_pt=100,altura_pt=30)]
+     pages=[dict(old[0],name='Nova'),dict(old[0],id=2,name='Anterior')]
+     inputs=[dict(kind='blank',path=None),dict(kind='native',path=seed,index=0,pages=old)]
++    if invertida:
++        with pytest.raises(AuthError,match='ordem'):
++            compose_native(adapter,target,pages,inputs,seed)
++        adapter._save_compatible.assert_not_called()
++        assert seed.read_bytes()==b'original'
++        return
+     compose_native(adapter,target,pages,inputs,seed)
+     assert [layer.Name for layer in doc.Pages[0].Layers]==[SLOT+'1','Arte']
+     assert [layer.Name for layer in doc.Pages[1].Layers]==['Arte anterior',SLOT+'2']
+@@ -971,3 +981,181 @@
+     with pytest.raises(AuthError,match='outro mapa'):
+         service.open_document({'models':[]},group,{'model':7},{})
+     assert not path.exists()
++
++
++def corel_com_marcadores(cdr, names, markers):
++    from ponte_imposition.corel_adapter import CorelAdapter, SLOT
++
++    class Pages(list):
++        Count = property(len)
++
++    def page(name, ids):
++        p = Mock(Name=name, SizeWidth=100, SizeHeight=30, Layers=[])
++        def create(label):
++            layer = Mock(Name=label, Master=False, IsSpecialLayer=False,
++                         Printable=False, Editable=False, Shapes=Mock(Count=0))
++            layer.Delete.side_effect = lambda:p.Layers.remove(layer)
++            p.Layers.append(layer)
++            return layer
++        p.CreateLayer.side_effect = create
++        art = create('Arte')
++        art.Printable = art.Editable = art.Visible = True
++        art.Shapes.Count = 3
++        for number in ids:
++            create(SLOT+str(number))
++        return p
++
++    def document():
++        return Mock(Unit=3, Pages=Pages(page(name, ids) for name, ids in zip(names, markers)))
++    adapter = CorelAdapter.__new__(CorelAdapter)
++    original, copy = document(), document()
++    adapter._document = Mock(side_effect=lambda path,open_missing=True:
++                             (original if path==cdr else copy) if open_missing else None)
++    def save(doc, target):
++        assert doc is copy and target!=cdr and target.read_bytes()==cdr.read_bytes()
++        target.write_bytes(b'copia identificada')
++    adapter._save_compatible = Mock(side_effect=save)
++    return adapter, original, copy
++
++
++@pytest.mark.parametrize('markers', [([], []), ([1], []), ([1,1], [2])])
++def test_recupera_marcadores_da_copia_ao_reabrir(tmp_path, monkeypatch, markers):
++    from ponte_imposition.corel_adapter import SLOT
++    station,service,previous,_=avulso_duplex(tmp_path,monkeypatch)
++    data=dict(order=123,model=8,editor='coreldraw',document_scope_v2=True)
++    group=service.storage.group
++    def execute(action,args,token):
++        if action=='prepare':
++            assert args['documento']=='modelo-8' and args['_modelos_abertos']==[8]
++            service.refresh_print_boxes(group,{'models':[]})
++            return {'message':'validado'}
++        return dict(service.open_document({'models':[]},group,args,{}),documento='modelo-8')
++    service.execute.side_effect=execute
++    paths=[]
++    def interrupted(method,*args):
++        if method=='compose_native':
++            paths.append(args[0])
++            args[0].write_bytes(b'rascunho editado')
++        if method=='check_page_map':
++            raise AuthError('interrompido')
++        if method=='is_open':return False
++    service.adapter.call.side_effect=interrupted
++    with pytest.raises(AuthError,match='interrompido'):
++        station.execute('open',data,'x'*40)
++    source,=paths
++    manifest=source.parent/'documento.json'
++    initial=manifest.read_bytes()
++    names=[p['name'] for p in json.loads(initial)['pages']]
++    adapter,old,copy=corel_com_marcadores(source,names,markers)
++    art=[p.Layers[0] for p in copy.Pages]
++    def call(method,*args):
++        if method=='check_page_map':return adapter._check_page_map(*args)
++        if method=='is_open':return False
++        if method=='references':
++            assert args[0]!=source and manifest.read_bytes()==initial
++            assert len(args[1])==2 and args[2]==[]
++        if method=='open':
++            assert args[0].read_bytes()==b'copia identificada'
++            return {'message':'aberto'}
++    service.adapter.call.side_effect=call
++    result=station.execute('open',data,'x'*40)
++    assert 'identificações' in result['message']
++    saved=json.loads(manifest.read_bytes())
++    assert saved['file']!=source.name and not saved.get('references_pending')
++    assert saved['native_copies']==json.loads(initial)['native_copies']
++    assert source.read_bytes()==b'rascunho editado' and previous.read_bytes()==b'local'
++    assert any(p.read_bytes()==initial for p in source.parent.glob('antes-mapa-*.json'))
++    assert old.Close.call_count==1
++    adapter._save_compatible.assert_called_once()
++    for i,p in enumerate(copy.Pages):
++        assert (p.Name,p.SizeWidth,p.SizeHeight)==(names[i],100,30)
++        assert p.Layers[0] is art[i] and not art[i].method_calls
++        assert [l.Name for l in p.Layers]==['Arte',SLOT+str(i+1)]
++        assert not p.Layers[1].Printable and not p.Layers[1].Editable
++    assert station.service.selected['123:8']['editor']=='coreldraw'
++    assert station.execute('prepare',data,'x'*40)['message']=='validado'
++    copy.Pages[1].Layers.pop()
++    with pytest.raises(AuthError,match='associação'):
++        station.execute('prepare',data,'x'*40)
++    adapter._save_compatible.assert_called_once()
++    service.storage.archive.download_copy.assert_called_once()
++    service.storage.archive.stage.assert_not_called()
++
++
++@pytest.mark.parametrize('problem', [
++    'invertida','tamanho','quantidade','ambigua','conflito','mestre','arte','aberto','perda_ao_salvar',
++])
++def test_recuperacao_de_marcadores_bloqueia_divergencias(tmp_path, problem):
++    source,target=tmp_path/'antes.cdr',tmp_path/'mapa.cdr'
++    source.write_bytes(b'original')
++    names=['Cordão - Frente','Cordão - Verso']
++    if problem=='ambigua':names[1]=names[0]
++    pages=[dict(id=i,name=name,largura_pt=100,altura_pt=30) for i,name in enumerate(names,1)]
++    markers=[[],[2]]
++    if problem=='conflito':markers=[[],[1]]
++    adapter,old,copy=corel_com_marcadores(source,names,markers)
++    if problem=='aberto':adapter._document.side_effect=lambda *a:old
++    if problem=='perda_ao_salvar':
++        adapter._save_compatible.side_effect=lambda doc,path:doc.Pages[0].Layers.pop()
++    for doc in (old,copy):
++        if problem=='invertida':doc.Pages.reverse()
++        if problem=='tamanho':doc.Pages[1].SizeWidth+=1
++        if problem=='quantidade':doc.Pages.pop()
++        if problem=='mestre':doc.Pages[1].Layers[1].Master=True
++        if problem=='arte':doc.Pages[1].Layers[1].Shapes.Count=1
++    with pytest.raises(AuthError):
++        adapter._check_page_map(source,pages,target)
++    if problem=='aberto':old.Close.assert_not_called()
++    else:old.Close.assert_called_once()
++    if problem!='perda_ao_salvar':
++        adapter._save_compatible.assert_not_called()
++        assert not target.exists()
++    assert source.read_bytes()==b'original'
++
++
++@pytest.mark.parametrize('problem',['mapa','cdr','aberto','referencias','perda'])
++def test_recuperacao_de_marcadores_nao_troca_mapa_em_falha(tmp_path,monkeypatch,problem):
++    station,service,_,_=avulso_duplex(tmp_path,monkeypatch)
++    files=[]
++    def corel(method,*args):
++        if method=='compose_native':
++            files.append(args[0])
++            args[0].write_bytes(b'local')
++        if method=='check_page_map' and len(args)==3:
++            source,pages,target=args
++            manifest=source.with_name('documento.json')
++            files.extend([manifest,manifest.read_bytes()])
++            target.write_bytes(b'corrigido')
++            return True
++        if method=='references':
++            if problem=='referencias':raise AuthError('falha')
++            if problem=='mapa':files[1].write_bytes(b'concorrente')
++            if problem=='cdr':files[0].write_bytes(b'editado')
++        if method=='is_open':return problem=='aberto' and len(files)==3
++        if method=='check_page_map' and len(args)==2 and problem=='perda':raise AuthError('falha')
++    service.adapter.call.side_effect=corel
++    with pytest.raises(AuthError,match='mudou|falha'):
++        station.execute('open',dict(order=123,model=8,editor='coreldraw'),'x'*40)
++    source,manifest,before=files
++    assert manifest.read_bytes()==(b'concorrente' if problem=='mapa' else before)
++    assert source.read_bytes()==(b'editado' if problem=='cdr' else b'local')
++    assert not station.service.selected
++    service.storage.archive.stage.assert_not_called()
++
++
++def test_marcadores_cordao_conservam_dimensoes_e_ordem(tmp_path):
++    source,target=tmp_path/'antes.cdr',tmp_path/'novo.cdr'
++    source.write_bytes(b'arte')
++    names=['Cordão - Frente','Cordão - Verso']
++    adapter,old,copy=corel_com_marcadores(source,names,[[],[]])
++    w,h=850*72/25.4,27*72/25.4
++    for doc in (old,copy):
++        for page in doc.Pages:
++            page.SizeWidth,page.SizeHeight=w,h
++    pages=[dict(id=i,name=name,largura_pt=w,altura_pt=h) for i,name in enumerate(names,1)]
++    assert adapter._check_page_map(source,pages,target)
++    assert [(p.Name,p.SizeWidth,p.SizeHeight) for p in copy.Pages]==[(n,w,h) for n in names]
++    assert source.read_bytes()==b'arte'
++    assert adapter._check_page_map(target,pages,tmp_path/'outra.cdr') is None
++    assert not (tmp_path/'outra.cdr').exists()
++    adapter._save_compatible.assert_called_once()
