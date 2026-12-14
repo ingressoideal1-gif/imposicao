@@ -6642,3 +6642,102 @@ tr.linha-da-janela:hover { opacity: 1 !important; }
  .ve-dialogo-acoes .btn-primary{flex:1}
  #ve-rota-busca-form{flex-wrap:wrap}#ve-rota-busca-form button{width:100%}
 }
+
+/* Entregas — operação, consulta e histórico. O módulo ativa o layout quando disponível. */
+#view-entregas.ve-novo{padding:14px 18px 12px 70px!important}
+#view-entregas.ve-novo .ve-painel{padding:0;color:var(--text);max-width:1820px}
+.ve-novo .ve-painel>:is(h2,p:not(#ve-mensagem),.ve-visao-geral,.ve-mapa-layout),
+.ve-novo .ve-rotas-painel,.ve-novo .ve-lista-cabecalho,.ve-novo #ve-filtros+p,.ve-novo #ve-mensagem:empty{display:none}
+.ve-novo #ve-cabecalho,.ve-novo #ve-localizar,.ve-novo .ve-abas,.ve-novo .ve-titulo,.ve-novo .ve-item,.ve-novo .ve-parada,
+.ve-novo #ve-cartoes,.ve-novo .ve-rodape{display:flex;align-items:center;gap:8px}
+#view-entregas #ve-cabecalho h2{margin:0 8px 0 0;font-size:23px}
+#ve-cabecalho{flex-wrap:wrap;margin-bottom:14px}
+#ve-cabecalho .ve-gestao-acoes{margin:0;gap:6px}
+#ve-cabecalho .btn,#ve-operacao .btn{padding:8px 11px;font-size:12px;white-space:nowrap;min-height:34px}
+#ve-cabecalho #ve-entregadores{order:3;background:#182539;color:#c6d3e6;border:1px solid var(--border)}
+#ve-localizar{margin-left:auto}
+#ve-localizar input,#ve-filtro-fila,.ve-novo #ve-filtros :is(select,input){background:#111c30;border:1px solid #34445c;border-radius:8px;color:#e2e8f0;padding:8px;font-size:13px}
+#ve-localizar input{width:clamp(134px,13vw,260px)}
+#ve-filtro-fila{max-width:110px;padding:6px}
+.ve-novo .ve-abas{border:1px solid var(--border);border-radius:10px;padding:3px;background:#0d1626;gap:2px}
+.ve-novo :where(.ve-abas button,.ve-texto,.ve-motorista,.ve-mover,.ve-numero,.ve-mais){font:inherit;color:inherit;border:none;background:none;cursor:pointer;padding:0}
+.ve-novo .ve-abas button{border-radius:7px;font-size:12px;font-weight:600;color:#afbed4;padding:9px}
+.ve-novo .ve-abas button[aria-pressed=true],.ve-novo .ve-abas button:hover{background:#243954;color:#f2f7ff}
+#view-entregas.ve-novo #ve-mensagem{color:#bddaff;font-size:13px;margin:8px 0}
+#ve-operacao{display:grid;grid-template-columns:minmax(266px,26%) minmax(0,1fr) minmax(310px,31%);grid-template-rows:auto minmax(0,1fr);
+    grid-template-areas:"fila rotas rotas" "fila mapa roteiro";gap:12px;height:calc(100dvh - 84px);min-height:540px}
+#ve-operacao :is(.ve-box,.ve-mapa-card){display:flex;flex-direction:column;border:1px solid var(--border);border-radius:14px;overflow:hidden;min-width:0;min-height:0;background:#121c2c}
+.ve-novo .ve-fila{grid-area:fila}
+#ve-operacao button:focus-visible{outline:2px solid #9bcaff;outline-offset:-2px}
+#ve-operacao :is(.ve-mover,.ve-mais):enabled:hover{background:#2a4f7f}
+.ve-novo #ve-revisao .ve-dialogo-conteudo{overflow-wrap:anywhere}
+#ve-cartoes .ve-vazio{margin:0}
+#ve-operacao .ve-barra{height:4px;width:100%;grid-column:1/-1;accent-color:#46daba}
+#ve-operacao .ve-barra::-webkit-progress-bar{background:#2c405e;border-radius:4px}
+#ve-operacao .ve-barra::-webkit-progress-value{background:#46daba;border-radius:4px}
+.ve-novo #ve-todas:disabled{display:none}
+#ve-operacao .ve-legenda{display:flex;flex-wrap:wrap;gap:4px 12px;padding:6px 12px 0;font-size:11px;color:#bed0e4}
+#ve-operacao .ve-legenda span::before{content:"";display:inline-block;margin-right:6px;width:9px;height:9px;border-radius:50%;background:var(--cor)}
+.ve-novo #ve-revisao .ve-local select{margin-top:8px}
+#ve-cartoes{grid-area:rotas;align-items:stretch;overflow:auto;scrollbar-width:thin}
+#ve-itinerario{grid-area:roteiro}
+#ve-operacao .ve-mapa-card{grid-area:mapa}
+#ve-operacao .ve-mapa-cabecalho{flex-wrap:wrap;padding:12px;gap:6px}
+#ve-operacao .ve-mapa-cabecalho div{flex:1;min-width:145px}
+#ve-operacao #ve-mapa{height:auto;min-height:0;flex:1}
+#ve-operacao #ve-mapa-status{font-size:11px;padding:10px 12px;margin:0;line-height:1.5;color:#acbcd3}
+#ve-operacao #ve-mapa-pendencias{max-height:25%;overflow:auto;padding:8px 12px;margin:0;font-size:12px;color:#ffcb84}
+.ve-novo .ve-pin-ativo{outline:5px solid #60a5fa99;box-shadow:0 0 12px #18243e}
+#ve-cartoes .ve-motorista{display:grid;grid-template-columns:1fr auto;text-align:left;align-items:center;flex:1 0 225px;gap:6px;padding:12px 14px;background:#121c2c;border-radius:12px;border:1px solid var(--border);border-left:5px solid var(--rota);font-size:14px;overflow-wrap:anywhere}
+#ve-cartoes .ve-motorista[aria-pressed=true]{border-color:var(--rota);background:color-mix(in srgb,var(--rota) 16%,#142035)}
+#ve-cartoes small{grid-column:1/-1}
+#ve-cartoes span{font-size:11px;color:#a8cdff;background:#213553;border-radius:6px;padding:4px 7px}
+#ve-cartoes .ve-ativa{color:#54e3bd;background:#133b34}
+#ve-operacao .ve-titulo{justify-content:space-between;padding:14px}
+#ve-operacao h3{font-size:15px;margin:0}
+#ve-operacao small,#ve-revisao small,#ve-previsoes small{display:block;color:#a9bad3;font-size:12px;line-height:1.45;margin:2px 0 0;overflow-wrap:anywhere}
+#ve-grupos{background:none;border:0;padding:0 8px;justify-content:space-between;border-radius:0}
+#ve-grupos button{border-radius:0;padding:9px 4px;border-bottom:2px solid transparent;white-space:nowrap}
+#ve-grupos button[aria-pressed=true]{border-color:#64a9ff;background:none;color:#80baff}
+#ve-grupos span{margin-left:4px;background:#26364e;padding:1px 4px;border-radius:5px;font-size:11px}
+#ve-grupos button:last-child span{color:#ffce85}
+.ve-novo .ve-scroll{flex:1;overflow:auto;min-height:0;scrollbar-width:thin;scrollbar-color:#344867 transparent;border-top:1px solid var(--border)}
+.ve-novo :is(.ve-parada,.ve-item){padding:13px 12px;border-bottom:1px solid var(--border);gap:6px}
+.ve-novo .ve-av{background:#2a223b;box-shadow:inset 3px 0 #bf8bf9}
+.ve-novo .ve-texto{font-size:13px;flex:1;min-width:0;text-align:left;overflow-wrap:anywhere}
+.ve-novo .ve-texto strong,.ve-novo .ve-local strong{display:block;margin-top:3px}
+.ve-novo .ve-item .ve-texto small:last-of-type:not(.ve-hora,.ve-conflito){display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.ve-novo :is(.ve-mais,.ve-numero,.ve-mover){height:29px;min-width:28px;font-size:18px;border-radius:8px;background:#203653;color:#a8ceff}
+.ve-novo .ve-numero{border-radius:50%;background:var(--rota);color:white;font-weight:bold;font-size:13px;margin-right:4px}
+.ve-novo .ve-mover{background:none;min-width:22px}
+.ve-novo :is(.ve-mover,.ve-mais):disabled{opacity:.3;cursor:default}
+.ve-novo :is(.ve-parada,.ve-item,.ve-motorista):hover,.ve-novo .ve-selecionado{background:#1d3250}
+.ve-novo .ve-selecionado{box-shadow:inset 3px 0 #77acff}
+.ve-novo .ve-rodape,.ve-novo .ve-vazio{flex-wrap:wrap;padding:12px;font-size:12px;color:#b2c1d6;line-height:1.5}
+.ve-novo .ve-rodape{border-top:1px solid var(--border)}
+.ve-novo .ve-rodape :is(small,.btn-primary){width:100%}
+.ve-novo .ve-rodape .btn-ghost{flex:1}
+#view-entregas.ve-novo :is(#ve-deslocamento,#ve-detalhe){background:#131f33;color:#e4edf9;margin:auto;padding:22px;border-radius:14px;border:1px solid #3b4d68;line-height:1.55}
+.ve-novo #ve-deslocamento p,.ve-novo #ve-revisao p,.ve-novo #ve-revisao ol{margin:12px 0;font-size:13px;line-height:1.5}
+.ve-novo #ve-revisao ol{padding-left:20px}
+.ve-novo .ve-local{padding:12px 0;border-bottom:1px solid var(--border);overflow-wrap:anywhere}
+.ve-novo .ve-local .btn,.ve-novo #ve-deslocamento .btn{margin:9px 6px 0 0}
+#view-entregas.ve-novo small.ve-hora{color:#ffce85}
+#view-entregas.ve-novo small.ve-conflito{color:#ffa29a;font-weight:700}
+#view-entregas.ve-novo small.ve-ok{color:#54e3bd}
+@media(max-width:1150px){
+ #view-entregas.ve-novo{padding:12px 10px 12px 58px!important}
+ #ve-operacao{gap:8px;height:calc(100dvh - 146px);grid-template-columns:262px minmax(0,1fr) 285px}
+ #ve-cabecalho .ve-gestao-acoes{width:100%}
+}
+@media(max-width:980px){
+ #ve-operacao{height:auto;grid-template-areas:"fila fila" "rotas rotas" "mapa roteiro";grid-template-columns:minmax(0,1fr) minmax(300px,1fr);grid-template-rows:auto auto minmax(500px,65dvh)}
+ #ve-fila-itens{max-height:260px;flex:auto}
+}
+@media(max-width:710px){
+ #view-entregas.ve-novo{padding:62px 9px 12px!important}
+ #ve-operacao{grid-template-areas:"fila" "rotas" "roteiro" "mapa";grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto auto 450px}
+ #ve-cabecalho #ve-localizar,#ve-cabecalho .ve-gestao-acoes{width:100%;margin:0}
+ #ve-localizar input{flex:1}
+ #ve-itinerario .ve-scroll{max-height:400px;flex:auto}
+}

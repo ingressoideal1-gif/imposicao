@@ -157,7 +157,8 @@
             $('ve-busca').value = `AV-${r.numero}`; $('ve-status').value = 'disponivel';
             if (window.EntregasModalidade) window.EntregasModalidade.atual = 'todas';
             document.querySelectorAll('[data-ve-modalidade]').forEach(b => b.setAttribute('aria-pressed',String(b.dataset.veModalidade === 'todas')));
-            await window.EntregasPainel?.abrir();
+            if (window.EntregasOperacao) await window.EntregasOperacao.novaAvulsa(r.id);
+            else await window.EntregasPainel?.abrir();
             $('ve-mensagem').textContent = `${operacaoNome} AV-${r.numero} adicionada. Selecione o entregador para incluí-la em uma rota.`;
         } catch (e) { if (turno === geracao) msg(e.message); }
         finally { salvando = false; $('ve-avulsa-salvar').disabled = false; }

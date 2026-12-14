@@ -1,0 +1,152 @@
+// Fixture local. Nenhum carregamento externo ou acesso ao ERP.
+const fs = require('node:fs'), path = require('node:path'), assert = require('node:assert/strict');
+const puppeteer = require('puppeteer');
+const fonte = nome => fs.readFileSync(path.join(__dirname,'../frontend',nome),'utf8');
+(async () => {
+    const browser = await puppeteer.launch({headless:true});
+    try {
+        const p = await browser.newPage(), erros = [];
+        p.on('pageerror',e => erros.push(e.message));
+        p.setDefaultTimeout(5000);
+        await p.setRequestInterception(true);
+        p.on('request',r => r.abort());
+        await p.setViewport({width:1366,height:768});
+        const html = fonte('index.html').match(/<section id="view-entregas"[\s\S]*?<\/section>/)[0];
+        await p.setContent('<button hidden id="nav-entregas"></button><main class="main-content">'+html+'</main>');
+        await p.addStyleTag({content:fonte('style.css').replace(/^@import.*$/gm,'')});
+        await p.evaluate(() => {
+            window.showView = id => document.getElementById(id).classList.add('active');
+            Object.defineProperty(window,'crypto',{value:{randomUUID:()=> 'nova-rota'}});
+            window.perm = {consultar:true,editar:true};
+            window.calls = []; window.pins = []; window.lines = [];
+            const motorista = ['Lucas','Bia'];
+            const item = (n,numero,cliente,driver,modalidade='motoboy') => ({
+                chave:'p'+n,pedido:numero,cliente,empresa:'A',modalidade,status_erp:'EXPEDICAO',
+                entregador_id:driver,entregador:motorista[driver-1],rota_id:driver?'r'+driver:null,
+                endereco:'Rua Teste, '+n,endereco_completo:true
+            });
+            const av = {avulsa:true,tipo:'coleta',solicitante_login:'arte.demo',agendada_em:'2030-01-18T17:45:00Z'};
+            window.itens=[
+                {...item(1,'AV-12','Loja Teste'),...av},item(2,8107,'Espaço Aurora'),item(3,8108,'Festival Sul',null,'aereo'),
+                {...item(4,8110,'Galeria do Lago'),endereco_completo:false,endereco:''},
+                {...item(5,8111,'Teatro da Praça'),status_erp:'EM PRODUCAO'},
+                item(90,8101,'Casa de Cultura',1),item(15,8102,'Grupo',1,'veppo'),
+                {...item(16,8103,'Teatro',1,'veppo'),endereco:'Rua Teste, 15'},
+                {...item(42,'AV-13','Fornecedor',1),...av},
+                {...item(50,8106,'Teatro das Flores',2),status_erp:'EM TRANSITO',prevista_em:'2030-01-18T18:00:00Z'}
+            ];
+            window.rotas = [1,2].map(usuario=>({usuario,id:'r'+usuario,iniciada_em:usuario===2?'2030-01-18T16:00:00Z':null,
+                paradas:itens.filter(p=>p.entregador_id===usuario).map(({chave,pedido,entregador,modalidade,endereco,prevista_em,avulsa})=>({
+                    chave,pedido,entregador,modalidade,endereco,prevista_em,avulsa,entregue:false
+                }))}));
+            window.vibeClient = {
+                auth:{getSession:async()=>({data:{session:{}}})},
+                rpc:async(n,a)=>{
+                    calls.push([n,a]);
+                    if (n==='ve_entregas_permissoes') return {data:perm};
+                    if (n==='ve_admin_contexto') return {data:{editar:perm.editar,entregadores:[1,2].map(usuario=>({usuario:String(usuario),ativo:true,nome:motorista[usuario-1],empresas:['A']}))}};
+                    if (n==='ve_admin_rotas') return {data:structuredClone(rotas)};
+                    if (n==='ve_admin_mapa_modalidades') return {data:itens.map(({agendada_em,tipo,solicitante_login,...p})=>p)};
+                    if (n==='ve_admin_mapa_config') return {data:{}};
+                    if (n==='ve_admin_pedidos_rota_modalidades') return {data:[]};
+                    if (n==='ve_acompanhar_modalidades_agendadas') return {data:structuredClone(itens)};
+                    if (n==='ve_admin_atribuir_rota') return {error:{message:'Conflito de atribuição'}};
+                    if (n==='ve_admin_salvar_rota') return {error:{message:'Rota alterada'}};
+                    throw Error('RPC inesperada '+n);
+                },
+                functions:{invoke:async(n,{body})=>{
+                    calls.push([n,body]);
+                    return {data:{confirmado:true,previsoes:Object.fromEntries(itens.map(p=>[p.chave,'2030-01-18T18:00:00Z']))}};
+                }}
+            };
+            class Bounds { extend(){} isEmpty(){return false;} }
+            class MapMock {constructor(el){el.textContent='Mapa simulado';} fitBounds(){}}
+            class Marker {constructor(o){Object.assign(this,o);pins.push(this);} addListener(_,fn){this.click=fn;}}
+            class Line {constructor(o){Object.assign(this,o);lines.push(this);} setMap(m){this.map=m;}}
+            class Geocoder {async geocode({address}){const x=address.startsWith('Rua Teste')?Number(address.split(', ')[1]):0;
+                return {results:[{geometry:{location_type:'ROOFTOP',location:{toJSON:()=>({lat:-30-x/1000,lng:-51})}}}]};}}
+            class Info {close(){}}
+            const Route={computeRoutes:async r=>({routes:[{path:[r.origin,r.destination]}]})};
+            window.google={maps:{LatLngBounds:Bounds,importLibrary:async()=>({Map:MapMock,AdvancedMarkerElement:Marker,Polyline:Line,Geocoder,InfoWindow:Info,Route})}};
+        });
+        for (const nome of ['entregas-mapa.js','entregas-avulsas.js']) await p.addScriptTag({content:fonte(nome)});
+        const js=fonte('script.js');
+        await p.addScriptTag({content:js.slice(js.indexOf('// INICIO PAINEL ENTREGAS'),js.indexOf('// FIM GESTAO ENTREGAS'))});
+        await p.evaluate(async()=>{await EntregasAcesso.atualizar();showView('view-entregas');});
+        const texto = sel=>p.$eval(sel,e=>e.textContent);
+        const contar = sel=>p.$$eval(sel,els=>els.length);
+        const clicar = sel=>p.click(sel);
+        const esperar = sel=>p.waitForSelector(sel,{visible:true});
+        await esperar('.ve-parada');
+        await p.waitForFunction(()=>lines.length===2);
+        assert.deepEqual(erros,[]);
+        assert.equal(await contar('.ve-item'),3);
+        assert.match(await texto('#ve-grupos'),/Prontos3Produção1Conferir1/);
+        assert.match(await texto('.ve-av'),/AV-12.*Coleta.*arte.demo.*14:45/);
+        assert.equal(await contar('.ve-parada'),3);
+        assert.match(await texto('.ve-parada:nth-child(2)'),/8102.*8103/);
+        assert.deepEqual(await p.evaluate(()=>lines.map(l=>!!l.map)),[true,false]);
+        assert.equal(await p.evaluate(()=>pins.find(m=>m.title.includes('8102')).content.textContent),'2');
+        await clicar('#ve-todas');
+        assert.deepEqual(await p.evaluate(()=>lines.map(l=>!!l.map)),[true,true]);
+        await clicar('#ve-grupos button:nth-child(2)');
+        assert.equal(await contar('.ve-mais'),0);
+        await clicar('#ve-grupos button:nth-child(3)');
+        assert.match(await texto('#ve-fila-itens'),/8110/);
+        await p.type('#ve-localizar input','AV-12'); await p.keyboard.press('Enter');
+        await esperar('.ve-av.ve-selecionado');
+        await clicar('.ve-av .ve-mais'); await clicar('#ve-voltar');
+        assert.equal(await p.evaluate(()=>calls.some(([n])=>n==='ve_admin_atribuir_rota')),false);
+        await clicar('.ve-av .ve-mais'); await clicar('#ve-aplicar');
+        assert.match(await texto('#ve-mensagem'),/Conflito/);
+        await clicar('.ve-parada:first-child .ve-mover:last-child');
+        assert.match(await texto('#ve-revisao li'),/8102.*8103/);
+        await clicar('#ve-voltar');
+        await clicar('#ve-itinerario .ve-rodape .btn-ghost:nth-of-type(2)');
+        assert.match(await texto('#ve-revisao'),/linha reta/);
+        await clicar('#ve-aplicar');
+        await esperar('#ve-rota-editor[open]');
+        assert.match(await texto('#ve-rota-sequencia li'),/8102/);
+        assert.equal(await p.evaluate(()=>calls.some(([n])=>n==='ve_admin_salvar_rota')),false);
+        await clicar('#ve-rota-salvar');
+        assert.match(await texto('#ve-rota-msg'),/Rota alterada/);
+        assert.deepEqual(await p.evaluate(()=>calls.find(([n])=>n==='ve_admin_salvar_rota')[1].p_ordem),['p15','p16','p42','p90']);
+        await clicar('[data-ve-fechar="ve-rota-editor"]');
+        await clicar('#ve-itinerario .btn-primary');
+        await esperar('#ve-previsoes .ve-conflito');
+        assert.match(await texto('#ve-previsoes'),/Previsão após o agendamento/);
+        assert.equal(await p.evaluate(()=>calls.some(([,a])=>a?.acao==='iniciar')),false);
+        await clicar('[data-ve-fechar="ve-deslocamento"]');
+        await clicar('.ve-motorista:nth-child(2)');
+        assert.equal(await contar('.ve-mover'),0);
+        assert.equal(await contar('.ve-mais:enabled'),0);
+        await clicar('[data-area="historico"]');
+        assert.equal(await p.$eval('#ve-status',e=>e.value),'concluida');
+        assert.equal(await p.$eval('#ve-operacao',e=>e.checkVisibility()),false);
+        await clicar('[data-area="consulta"]');
+        assert.equal(await p.$eval('#ve-de',e=>e.checkVisibility()),false);
+        await clicar('[data-area="operacao"]'); await esperar('.ve-parada');
+        // O recorte da tabela não limita a fila e uma AV recém-criada é revelada.
+        await p.evaluate(()=>EntregasOperacao.novaAvulsa('p1'));
+        await esperar('.ve-av.ve-selecionado');
+        await p.evaluate(()=>EntregasOperacao.abrirRota(2));
+        assert.match(await texto('.ve-motorista[aria-pressed=true]'),/Bia/);
+        await p.evaluate(()=>EntregasOperacao.abrirRota(1));
+        await esperar('.ve-mover');
+        await p.evaluate(()=>{rotas[0].id='outra-sessao';return EntregasPainel.abrir();});
+        assert.match(await texto('#ve-mensagem'),/fila mudou/);
+        assert.equal(await contar('.ve-mais,.ve-mover'),0);
+        await p.evaluate(()=>{rotas[0].id='r1';});
+        await p.evaluate(async()=>{perm.editar=false;await EntregasAcesso.atualizar();showView('view-entregas');});
+        await esperar('.ve-parada');
+        assert.equal(await contar('.ve-mais,.ve-mover'),0);
+        for (const width of [390,1024,1366]) {
+            await p.setViewport({width,height:768});
+            assert.ok(await p.$eval('.main-content',e=>e.scrollWidth<=e.clientWidth),'Largura '+width);
+        }
+        await p.evaluate(async()=>{perm.consultar=false;await EntregasAcesso.atualizar();});
+        assert.equal(await contar('.ve-parada,.ve-motorista,.ve-item'),0);
+        assert.deepEqual(erros,[]);
+        console.log('PASS: fila, mapa, rotas mistas, AV, conflitos, otimização revisável, histórico e permissões.');
+    } finally {await browser.close();}
+})().catch(e=>{console.error(e);process.exitCode=1;});

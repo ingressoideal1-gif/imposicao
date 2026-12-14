@@ -16,7 +16,7 @@
     <meta name="description"
         content="Ideal Imposition — Sistema profissional de imposição gráfica com dados variáveis (VDP): numeração, QR Code, código de barras.">
     <link rel="stylesheet" href="/vendor/quill-2.0.3/quill.core.css">
-    <link rel="stylesheet" href="/style.css?v=20261201">
+    <link rel="stylesheet" href="/style.css?v=20261205">
     <link rel="stylesheet" href="/producao-por-cor.css?v=948">
     <link rel="stylesheet" href="/pedido-colunas.css?v=982">
     <script src="pdf-lib.min.js?v=948"></script>
@@ -4512,6 +4512,18 @@
             <!-- fim view-adm -->
             <section id="view-entregas" class="view-section">
                 <div class="ve-painel">
+                    <div id="ve-cabecalho" hidden>
+                      <h2>Entregas</h2>
+                      <nav aria-label="Área de entregas" class="ve-abas">
+                        <button data-area="operacao" aria-pressed="true">Operação</button>
+                        <button data-area="consulta">Pedidos</button>
+                        <button data-area="historico">Histórico</button>
+                      </nav>
+                      <form id="ve-localizar" role="search">
+                        <input type="search" maxlength="30" aria-label="Localizar OS ou AV" placeholder="Buscar OS ou AV">
+                        <button class="btn btn-ghost">Buscar</button>
+                      </form>
+                    </div>
                     <nav class="ve-modalidades" aria-label="Modalidade de entrega">
                       <button type="button" class="btn btn-secondary" data-ve-modalidade="todas" aria-pressed="true">Todas</button>
                       <button type="button" class="btn btn-secondary" data-ve-modalidade="motoboy" aria-pressed="false">Motoboy</button>
@@ -4520,7 +4532,7 @@
                     </nav>
                     <p id="ve-modalidade-info">Expedição do dia + Prontos para Expedir. Rotas em deslocamento permanecem visíveis.</p>
                     <h2>Entregas</h2><p>Planeje as saídas da Ideal e acompanhe cada entrega em um só lugar.</p>
-                    <div class="ve-gestao-acoes"><button type="button" class="btn btn-primary" id="ve-adicionar-entrega" hidden>Adicionar entrega</button><button type="button" class="btn btn-primary" id="ve-entregadores">Entregadores e acessos</button><button type="button" class="btn btn-ghost" id="ve-nova-rota">Criar rota</button></div>
+                    <div class="ve-gestao-acoes"><button type="button" class="btn btn-primary" id="ve-adicionar-entrega" hidden>＋ Entrega ou coleta</button><button type="button" class="btn btn-primary" id="ve-entregadores" hidden>Entregadores e acessos</button><button type="button" class="btn btn-ghost" id="ve-nova-rota" hidden>Criar rota</button></div>
                     <dialog id="ve-cadastros" class="ve-dialogo" aria-labelledby="ve-cadastros-titulo"><header class="ve-dialogo-topo"><span class="ve-dialogo-etiqueta">EQUIPE DE ENTREGA</span><h3 id="ve-cadastros-titulo">Entregadores e acessos</h3><p>O login do PWA é o e-mail. Senhas não são exibidas; informe uma nova para redefinir.</p></header><div class="ve-dialogo-conteudo"><button type="button" id="ve-novo-entregador" class="btn btn-primary">Novo entregador</button><div id="ve-cadastros-lista"></div></div><footer class="ve-dialogo-rodape"><p id="ve-cadastros-msg" role="status"></p><div class="ve-dialogo-acoes"><button type="button" data-ve-fechar="ve-cadastros" class="btn btn-ghost">Fechar</button></div></footer></dialog>
                     <dialog id="ve-cadastro" class="ve-dialogo" aria-labelledby="ve-cadastro-titulo"><form id="ve-cadastro-form" autocomplete="off"><header class="ve-dialogo-topo"><span class="ve-dialogo-etiqueta">ACESSO AO PWA</span><h3 id="ve-cadastro-titulo">Novo entregador</h3><p>Cadastre os dados de acesso do entregador.</p></header><div class="ve-dialogo-conteudo">
                       <label>Nome<input id="ve-nome" required minlength="2" maxlength="120"></label>
@@ -4531,7 +4543,7 @@
                     </form></dialog>
                     <dialog id="ve-rota-editor" class="ve-dialogo" aria-labelledby="ve-rota-titulo"><header class="ve-dialogo-topo"><span class="ve-dialogo-etiqueta">PLANEJAMENTO</span><h3 id="ve-rota-titulo">Criar rota</h3><p>Organize a sequência manualmente. Pedidos selecionados serão atribuídos ao entregador; removê-los da rota não desfaz a retirada.</p></header><div class="ve-dialogo-conteudo">
                       <label>Entregador<select id="ve-rota-entregador"></select></label>
-                      <div class="ve-dialogo-bloco" aria-label="Pedidos disponíveis"><h4>Adicionar pedidos</h4><form id="ve-rota-busca-form"><label>Buscar pedido<input id="ve-rota-busca" inputmode="numeric" maxlength="30"></label><button class="btn btn-ghost">Buscar</button></form>
+                      <div class="ve-dialogo-bloco" aria-label="Pedidos disponíveis"><h4>Adicionar pedidos</h4><form id="ve-rota-busca-form"><label>Buscar pedido<input id="ve-rota-busca" placeholder="OS ou AV" maxlength="30"></label><button class="btn btn-ghost">Buscar</button></form>
                       <div id="ve-rota-disponiveis"></div><button type="button" id="ve-rota-mais" class="btn btn-ghost" hidden>Carregar mais pedidos</button></div>
                       <div class="ve-dialogo-bloco"><h4>Ordem das paradas</h4><ol id="ve-rota-sequencia"></ol><label class="ve-check"><input id="ve-rota-retorno-adm" type="checkbox"> Retornar à gráfica</label></div></div>
                       <footer class="ve-dialogo-rodape"><p id="ve-rota-msg" role="alert"></p><div class="ve-dialogo-acoes"><button type="button" id="ve-rota-salvar" class="btn btn-primary">Salvar rota</button><button type="button" data-ve-fechar="ve-rota-editor" class="btn btn-ghost">Cancelar</button></div></footer>
@@ -4548,6 +4560,29 @@
                       <article><span>Prontas para expedir</span><strong id="ve-sem-entregador">—</strong></article>
                       <article><span>Rotas no mapa</span><strong id="ve-total-rotas">—</strong></article>
                     </div>
+                    <div id="ve-operacao" hidden>
+                      <aside class="ve-box ve-fila">
+                        <div class="ve-titulo"><h3>Sem entregador</h3>
+                          <select id="ve-filtro-fila" aria-label="Modalidade da fila">
+                            <option value="todas">Todas</option><option value="motoboy">Motoboy</option>
+                            <option value="veppo">Veppo</option><option value="aereo">Aéreo</option><option value="avulsa">Avulsas</option>
+                          </select>
+                        </div>
+                        <div id="ve-grupos" class="ve-abas" aria-label="Situação dos pedidos"></div>
+                        <div id="ve-fila-itens" class="ve-scroll"></div>
+                        <p class="ve-rodape" id="ve-fila-info"></p>
+                      </aside>
+                      <div id="ve-cartoes" aria-label="Rotas por entregador"></div>
+                      <aside id="ve-itinerario" class="ve-box" aria-label="Sequência da rota"></aside>
+                    </div>
+                    <dialog id="ve-revisao" class="ve-dialogo" aria-labelledby="ve-revisao-titulo">
+                      <header class="ve-dialogo-topo"><h3 id="ve-revisao-titulo"></h3></header>
+                      <div class="ve-dialogo-conteudo" id="ve-revisao-corpo"></div>
+                      <footer class="ve-dialogo-rodape"><div class="ve-dialogo-acoes">
+                        <button class="btn btn-ghost" id="ve-voltar">Voltar</button>
+                        <button class="btn btn-primary" id="ve-aplicar">Revisar no editor</button>
+                      </div></footer>
+                    </dialog>
                     <div class="ve-mapa-layout">
                       <div class="ve-mapa-card">
                         <div class="ve-mapa-cabecalho"><div><h3>Mapa das entregas</h3><p>Saída: Ideal · Rua Felizardo de Farias, 81 · Porto Alegre</p></div><button type="button" class="btn btn-ghost" id="ve-mapa-atualizar">Atualizar mapa</button></div>
@@ -4556,6 +4591,7 @@
                       </div>
                       <aside class="ve-mapa-lateral"><h3>Entregadores e rotas</h3><p>Clique para destacar no mapa.</p><div id="ve-mapa-legenda"></div><details id="ve-mapa-pendencias" hidden><summary id="ve-mapa-pendencias-titulo">Endereços para conferir</summary><ul id="ve-mapa-erros"></ul></details></aside>
                     </div>
+                    <div id="ve-consultas">
                     <div class="ve-lista-cabecalho"><h3>Pedidos e comprovantes</h3><p>Use os filtros abaixo para consultar o histórico e atribuir entregadores.</p></div>
                     <form id="ve-filtros" class="ve-filtros">
                         <label>Pedido ou avulsa<input id="ve-busca" placeholder="Ex.: 12345 ou AV-12" maxlength="30"></label>
@@ -4569,6 +4605,7 @@
                     <div class="ve-rotas-painel" aria-labelledby="ve-rotas-titulo"><h2 id="ve-rotas-titulo">Rotas e previsões de entrega</h2><button class="btn btn-ghost" type="button" id="ve-rotas-atualizar">Atualizar rotas</button><p id="ve-rotas-mensagem" role="status"></p><div id="ve-rotas-lista"></div></div>
                     <div class="ve-tabela"><table><thead><tr><th>Pedido / cliente</th><th>Forma de envio</th><th>Entregador</th><th>Atribuído em</th><th>Situação</th><th>Previsão de entrega</th><th>Entrega / repasse confirmado em / recebedor</th><th>Comprovante</th></tr></thead><tbody id="ve-linhas"></tbody></table></div>
                     <div class="ve-paginacao"><button class="btn btn-ghost" id="ve-anterior" disabled>Anterior</button><span id="ve-pagina"></span><button class="btn btn-ghost" id="ve-proxima" disabled>Próxima</button></div>
+                    </div>
                     <dialog id="ve-detalhe" aria-labelledby="ve-detalhe-titulo">
                         <h3 id="ve-detalhe-titulo">Detalhes da entrega</h3>
                         <p id="ve-detalhe-texto"></p>
@@ -4709,9 +4746,9 @@
     <script src="/briefing-editor.js?v=948"></script>
     <script src="navegacao-painel.js?v=20261165"></script>
     <script src="origem-aprovacao.js?v=967"></script>
-    <script src="/entregas-mapa.js?v=1093"></script>
-    <script src="/entregas-avulsas.js?v=20261200"></script>
-    <script src="script.js?v=20261204"></script>
+    <script src="/entregas-mapa.js?v=20261205"></script>
+    <script src="/entregas-avulsas.js?v=20261205"></script>
+    <script src="script.js?v=20261205"></script>
     <script src="acesso-estacao.js?v=1400"></script>
     <script src="dashboard-arte.js?v=20261058"></script>
     <script src="qr-evento-envio.js?v=948"></script>
