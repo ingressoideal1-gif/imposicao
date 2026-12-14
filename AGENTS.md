@@ -8,6 +8,8 @@ Dentro das instruções do projeto, respeitando as regras da ferramenta, a prior
 
 Uma autorização explícita permanece válida para a ação e o escopo informados. Não peça novamente por escolhas rotineiras de implementação. Confirme quando houver mudança material de alvo, ambiente ou impacto. Informação ausente bloqueia somente a ação que depende dela; continue a inspeção e o trabalho independente autorizado.
 
+Antes de iniciar um desenvolvimento ou diagnóstico, consulte o [índice da documentação](docs/README.md). Siga a tarefa ou o módulo afetado, leia as regras aplicáveis e confira a data e a situação dos registros. Confirme no código ou no ambiente autorizado o que está em uso.
+
 ## 2. Arquitetura verificada
 
 | Área | Fontes e responsabilidades |
@@ -82,6 +84,7 @@ Comandos a partir da raiz, salvo indicação. Confira ambiente e efeitos antes d
 | Sintaxe de todo o frontend | `.\venv\Scripts\python.exe -m pytest -n 0 tests/test_o_javascript_do_frontend_compila.py` |
 | Sintaxe de um JS | `node --check frontend/script.js` |
 | Edge Functions | Em `supabase/functions/`: `deno test --allow-env --allow-read --quiet`; a suíte Python também as chama em `tests/test_as_funcoes_passam_no_deno.py`. |
+| Índice, links e caminhos documentais | `node tests/documentacao_harness.js` na cópia isolada |
 | Revisão de whitespace | `git diff --check` |
 | Build Windows | `.\build_agent.ps1` usa PyInstaller; `.\compilar_instalador.ps1` usa Inno Setup; `.\compilar_msi.ps1` usa WiX. |
 
@@ -94,6 +97,12 @@ Para mudança funcional, teste o caminho principal e um erro/limite relevante; e
 Não oculte erros nem repita verificações sem motivo. Informe falhas preexistentes com evidência, validações não executadas e suas limitações. Um teste SMTP simulado não comprova entrega real.
 
 ## 8. Entrega
+
+### Encerramento documental de cada desenvolvimento
+
+- Revise o guia do módulo e atualize a orientação afetada na mesma entrega. Siga o [modelo de encerramento](docs/21-Desenvolvimento/README.md#modelo-de-encerramento) para registrar a decisão, a evidência, os limites, a recuperação e as pendências. Diferencie a alteração local, a integração, a publicação e o aceite.
+- Preserve o histórico e os caminhos consumidos pelas ferramentas. Ligue páginas e anexos novos a partir de um guia acessível pelo índice.
+- Confira o conteúdo e o resultado da validação automática na Entrega Segura. No encerramento, indique os documentos atualizados. Se a revisão confirmar que a orientação permanece válida, registre o motivo no relatório da entrega.
 
 ### NewProd de producao e Piloto
 

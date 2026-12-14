@@ -65,6 +65,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $script:Raiz = Split-Path -Parent $MyInvocation.MyCommand.Path
 $script:IntegracaoConcluida = $false
+$script:TesteDocumentacao = 'tests/documentacao_harness.js'
 $script:EfeitoRemotoIniciado = $false
 $script:BranchEnviada = $false
 $script:Tempos = [Collections.Generic.List[object]]::new()
@@ -437,13 +438,14 @@ function Invoke-Validacao {
         $testesExecutados += "node --check $js"
     }
 
-    $automaticos = @($arquivos | Where-Object { $_ -match '^tests/.+_harness\.js$' -or $_ -match '^tests/.+\.Tests\.ps1$' })
+    $automaticos = @($script:TesteDocumentacao) + @($arquivos | Where-Object { $_ -match '^tests/.+_harness\.js$' -or $_ -match '^tests/.+\.Tests\.ps1$' })
     if ($arquivos -contains 'entrega-segura.ps1' -or $arquivos -contains 'ferramentas/EntregaSegura.psm1') {
         if (Test-Path -LiteralPath (Join-Path $script:Raiz 'tests\EntregaSegura.Tests.ps1')) {
             $automaticos += 'tests/EntregaSegura.Tests.ps1'
         }
     }
-    foreach ($testeAtual in @($automaticos + $Teste | Sort-Object -Unique)) {
+    $testes = ($automaticos + $Teste) | ForEach-Object { $_.Replace('\', '/') -replace '^\./', '' } | Sort-Object -Unique
+    foreach ($testeAtual in $testes) {
         $testesExecutados += Invoke-TesteDeclarado $testeAtual
     }
 
@@ -465,8 +467,7 @@ function Invoke-Validacao {
     Write-Host '  Arquivos:'
     $arquivos | ForEach-Object { Write-Host "    $_" }
     Write-Host '  Testes:'
-    if ($testesExecutados.Count -eq 0) { Write-Host '    revisao documental/diff; nenhum executor adicional' }
-    else { $testesExecutados | ForEach-Object { Write-Host "    $_" } }
+    $testesExecutados | ForEach-Object { Write-Host "    $_" }
 
     return [pscustomobject]@{
         Branch = $branch
@@ -1051,6 +1052,7 @@ function Invoke-Retomar {
     }
     $registro = [IO.File]::ReadAllText($caminho) | ConvertFrom-Json
     Assert-SnapshotFrontend $registro
+    Invoke-TesteDeclarado $script:TesteDocumentacao | ForEach-Object { Write-Host "    $_" }
     Write-Host "  Retomada do commit $head, base $($registro.Base), versao v$($registro.Versao)."
     if ($registro.Pr) { Write-Host "  PR #$($registro.Pr); prova publica registrada: $([bool]$registro.VerificadoUtc)" }
     if ($Simular) {

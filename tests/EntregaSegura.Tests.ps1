@@ -348,6 +348,8 @@ Describe 'Ensaio em repositorio temporario' {
         Copy-Item (Join-Path $fonte 'ferramentas\EntregaSeguraGitHub.psm1') (Join-Path $principal 'ferramentas')
         Copy-Item (Join-Path $fonte 'ferramentas\Publicacao.psm1') (Join-Path $principal 'ferramentas')
         Set-Content (Join-Path $principal 'frontend\placeholder.txt') 'painel'
+        New-Item -ItemType Directory -Path (Join-Path $principal 'tests') | Out-Null
+        Set-Content -LiteralPath (Join-Path $principal 'tests/documentacao_harness.js') -Encoding Ascii -Value 'console.log("DOCS_AUTO");'
         Set-Content (Join-Path $principal 'README.md') 'base'
         & git -C $principal add .
         & git -C $principal commit -m 'base' | Out-Null
@@ -378,6 +380,7 @@ Describe 'Ensaio em repositorio temporario' {
         if ($LASTEXITCODE -ne 0) { Write-Host ($simulacao -join "`n") }
         $LASTEXITCODE | Should -Be 0
         ($simulacao -join "`n") | Should -Match 'ESTADO: VALIDADA'
+        ($simulacao -join "`n") | Should -Match 'DOCS_AUTO'
         (& git -C $principal rev-parse origin/main) | Should -Be $antes
         (& git -C $isolada status --porcelain) | Should -Match 'docs.md'
 
@@ -404,6 +407,7 @@ Describe 'Ensaio em repositorio temporario' {
             -Mensagem 'Simula frontend' -Simular -Detalhar 2>&1)
         if ($LASTEXITCODE -ne 0) { Write-Host ($frontendSimulado -join "`n") }
         $LASTEXITCODE | Should -Be 0
+        ($frontendSimulado -join [Environment]::NewLine) | Should -Match 'DOCS_AUTO'
         ($frontendSimulado -join "`n") | Should -Match 'Cache planejado em v11'
         [Convert]::ToBase64String([IO.File]::ReadAllBytes($pagina)) | Should -Be $paginaAntes
         (& git -C $remoto rev-parse main) | Should -Be $mainAntes
@@ -453,12 +457,13 @@ Describe 'Atualizacao da base e commit local da entrega' {
             New-Item -ItemType Directory -Path $Area, $hooks | Out-Null
             Invoke-GitEnsaio $Area @('init', '--bare', $remoto) | Out-Null
             Invoke-GitEnsaio $Area @('init', '-b', 'main', $principal) | Out-Null
-            foreach ($pasta in @('frontend', 'ferramentas', 'docs')) {
+            foreach ($pasta in @('frontend', 'ferramentas', 'docs', 'tests')) {
                 New-Item -ItemType Directory -Path (Join-Path $principal $pasta) | Out-Null
             }
             foreach ($arquivo in @('entrega-segura.ps1', 'ferramentas/EntregaSegura.psm1', 'ferramentas/EntregaSeguraGitHub.psm1', 'ferramentas/Publicacao.psm1')) {
                 Copy-Item -LiteralPath (Join-Path $Fonte $arquivo) -Destination (Join-Path $principal $arquivo)
             }
+            Set-Content -LiteralPath (Join-Path $principal 'tests/documentacao_harness.js') -Encoding Ascii -Value 'console.log("DOCS_AUTO"); if (require("node:fs").existsSync("docs/sem-indice.md")) process.exit(1);'
             Set-Content -LiteralPath (Join-Path $principal '.gitignore') -Value '/docs/colisao.md'
             Set-Content -LiteralPath (Join-Path $principal 'frontend/index.html') -Value '<main>base</main><script src="script.js?v=10"></script>'
             Set-Content -LiteralPath (Join-Path $principal 'frontend/script.js') -Value 'console.log("base");'
@@ -507,6 +512,20 @@ Describe 'Atualizacao da base e commit local da entrega' {
 
     BeforeEach {
         $ensaio = New-EntregaEnsaio (Split-Path -Parent $PSScriptRoot) (Join-Path $TestDrive ([Guid]::NewGuid().ToString('N')))
+    }
+
+    It 'valida a documentacao uma vez mesmo com o teste declarado e bloqueia erros antes do commit' {
+        Set-Content -LiteralPath (Join-Path $ensaio.Isolada 'docs/alterar.md') -Value 'revisao'
+        $ok = Invoke-AcaoEnsaio $ensaio.Isolada 'verificar -Escopo Documentacao -Teste .\tests\documentacao_harness.js'
+        $ok.Codigo | Should -Be 0
+        ([regex]::Matches($ok.Texto, 'DOCS_AUTO')).Count | Should -Be 1
+
+        Set-Content -LiteralPath (Join-Path $ensaio.Isolada 'docs/sem-indice.md') -Value 'sem indice'
+        $erro = Invoke-AcaoEnsaio $ensaio.Isolada "commitar -Escopo Documentacao -Mensagem 'Teste' -Arquivos @('docs/alterar.md','docs/sem-indice.md') -Sim"
+        $erro.Codigo | Should -Not -Be 0
+        $erro.Texto | Should -Match 'Teste Node falhou: tests/documentacao_harness.js'
+        (Invoke-GitEnsaio $ensaio.Isolada @('rev-parse', 'HEAD')) | Should -Be $ensaio.Base
+        (Invoke-GitEnsaio $ensaio.Isolada @('diff', '--cached', '--name-only')) | Should -BeNullOrEmpty
     }
 
     It 'simula e aplica o avanco direto somente na worktree isolada' {
