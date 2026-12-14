@@ -1,5 +1,7 @@
 # Painel do Acabamento
 
+> **Referência funcional** · [Guia de acabamento](10-Acabamento/README.md) · [Índice](README.md)
+
 > Menu criado em 20/08/2026, a pedido do usuário, para o setor que recebe o
 > material **depois** da imposição e da impressão.
 
@@ -1575,7 +1577,9 @@ Um defeito aqui não pode derrubar a tela que a gráfica usa todo dia.
 
 ## Ordem de publicação
 
-O SQL vem **primeiro**, sempre. `imposition_user_permissions` tem uma coluna por
+> **Roteiro da implantação original.** Consulte [Publicação](PUBLICAR.md) para uma nova entrega. Confirme o estado do banco e a autorização antes de qualquer migração. O script antigo de publicação web está desativado.
+
+Na implantação inicial, o SQL precisava vir primeiro. `imposition_user_permissions` tem uma coluna por
 permissão, e mandar uma coluna que não existe faz o PostgREST recusar a gravação
 inteira com 400 — publicar o painel antes de rodar o SQL quebraria a tela de
 Usuários por completo e trancaria quem entra pela primeira vez.
@@ -1588,7 +1592,7 @@ Usuários por completo e trancaria quem entra pela primeira vez.
    `sql/volumes_por_registro.sql` — este último tem de terminar com
    `volumes_fora_da_conta = 0`, que é a prova de que o peso dos volumes antigos
    desceu para os registros sem mudar nenhuma soma.
-2. `.\publicar.ps1 "mensagem"` — publica o site e a Edge Function `painel`.
+2. O antigo fluxo de publicação do site incluía a Edge Function `painel`. Hoje, confira as entregas da função e do site separadamente.
 3. `.\publicar_agente.ps1 <versão nova>` — o agente vai junto, sempre: é ele que
    leva o `acabamento.js` novo para as estações, pela lista `PAINEL_ARQUIVOS`
    embutida no executável instalado.

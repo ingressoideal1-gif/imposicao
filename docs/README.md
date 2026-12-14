@@ -1,11 +1,93 @@
-# Ideal Imposition — Documentação detalhada do projeto
+# Documentação do Ideal Imposition
+
+[Projeto](../README.md) · [Arquitetura](ARQUITETURA.md) · [Entrega segura](ENTREGA_SEGURA.md) · [Recuperação](BACKUP_RESTAURACAO.md)
+
+## Por onde começar
+
+| Tarefa | Caminho recomendado |
+|---|---|
+| Investigar um pedido em alteração | [Lista de Arte](05-Lista-de-Arte/README.md) → [Ponte e arquivos nativos](09-Ponte-Corel-TraceDraw/README.md) → [Portal](06-Portal-do-Cliente/README.md) |
+| Conferir um PDF ou uma impressão | [Regras](04-Regras-de-Negocio/README.md) → [Produção](07-Producao/README.md) → [Estação](08-NewProd/README.md) |
+| Validar um ingresso | [QR Ideal](12-QR-Ideal/README.md) → [Ideal Control](13-Ideal-Control/README.md) |
+| Retomar uma entrega | [Últimas decisões](24-Historico/continuidade.md) → [Publicação](19-Publicacao/README.md) → [Evidências](25-Evidencias/README.md) |
+| Alterar o projeto | [Desenvolvimento](21-Desenvolvimento/README.md) → [Responsabilidades de banco](03-Banco-de-Dados/README.md) → [Segurança](18-Seguranca/README.md) |
+
+## Como interpretar os registros
+
+- **Vigente** indica o procedimento recomendado na base revisada. Para saber o que está em execução, confira o ambiente.
+- **Referência** descreve um contrato ou mecanismo. Confira a versão aplicável ao caso.
+- **Implementado** indica que há registro de implementação. O relato informa até onde o fluxo foi validado.
+- **Plano histórico**, **diagnóstico**, **histórico** e **anexo** preservam decisões, análises e evidências de uma época. Um plano pode ter sido substituído ou concluído.
+- **Pendente** identifica uma conferência ainda sem resultado registrado. **Descontinuado** identifica um procedimento que saiu de uso.
+
+## Guias por assunto
+
+Os guias organizam o acervo sem mudar os endereços usados por scripts, testes e registros anteriores. A revisão de 14/12/2026 tomou como base o commit `1e2f4b73`. Os registros mantêm suas datas originais.
+
+### Fundamentos
+
+| Guia | Para que serve |
+|---|---|
+| 01 · [Visão geral](01-Visao-Geral/README.md) | Seguir o pedido do Vibe à expedição |
+| 02 · [Arquitetura](02-Arquitetura/README.md) | Localizar a camada responsável por uma falha |
+| 03 · [Banco de dados](03-Banco-de-Dados/README.md) | Distinguir os dados do Vibe dos dados de produção |
+| 04 · [Regras de negócio](04-Regras-de-Negocio/README.md) | Conferir quantidades, blocos e faces |
+
+### Do pedido à entrega
+
+| Guia | Para que serve |
+|---|---|
+| 05 · [Lista de Arte](05-Lista-de-Arte/README.md) | Entender o cartão, as correções e as prévias |
+| 06 · [Portal do Cliente](06-Portal-do-Cliente/README.md) | Conferir arte, nota, entrega e frete |
+| 07 · [Produção e impressão](07-Producao/README.md) | Conferir montagem, geração e envio |
+| 08 · [NewProd](08-NewProd/README.md) | Identificar o executável, a porta e a versão efetiva |
+| 09 · [Ponte, CorelDRAW e TraceDraw](09-Ponte-Corel-TraceDraw/README.md) | Abrir o documento correto e conferir a publicação |
+| 10 · [Acabamento](10-Acabamento/README.md) | Separar a fila, a pesagem e a expedição |
+| 11 · [Entregas e coletas](11-Entregas/README.md) | Identificar uma OS, uma avulsa e sua rota |
+
+### Produtos e integrações
+
+| Guia | Para que serve |
+|---|---|
+| 12 · [QR Ideal](12-QR-Ideal/README.md) | Conferir tipo, contrato e reimpressão |
+| 13 · [Ideal Control e portaria](13-Ideal-Control/README.md) | Distinguir acesso, emissão e leitura |
+| 14 · [Mapas de teatro](14-Mapas-de-Teatro/README.md) | Comparar lugares, revisão e PDF |
+| 15 · [IdGen](15-IdGen/README.md) | Identificar o projeto e o vínculo com o pedido |
+| 16 · [ChatGuru e atendimento](16-ChatGuru/README.md) | Conferir o comprador e evitar envio duplicado |
+| 17 · [Integração com o Vibe](17-Integracao-Vibe/README.md) | Localizar o responsável pela decisão comercial |
+
+### Operação e manutenção
+
+| Guia | Para que serve |
+|---|---|
+| 18 · [Segurança e acessos](18-Seguranca/README.md) | Verificar identidade, autorização e isolamento |
+| 19 · [Publicação e recuperação](19-Publicacao/README.md) | Escolher o escopo e comprovar a entrega |
+| 20 · [Backup e recuperação](20-Backup-e-Recuperacao/README.md) | Confirmar o que pode ser restaurado |
+| 21 · [Desenvolvimento e manutenção](21-Desenvolvimento/README.md) | Preparar uma alteração e validar a documentação |
+
+### Decisões e histórico
+
+| Guia | Para que serve |
+|---|---|
+| 22 · [Planejamentos e decisões](22-Planejamentos/README.md) | Distinguir uma proposta de uma entrega |
+| 23 · [Diagnósticos](23-Diagnosticos/README.md) | Investigar uma ocorrência sem alterar o pedido |
+| 24 · [Histórico e encerramentos](24-Historico/README.md) | Reconstruir a sequência de uma mudança |
+| 25 · [Evidências e anexos](25-Evidencias/README.md) | Conferir o alcance de uma validação |
+
+## Manual técnico de junho de 2026
+
+O manual original permanece nesta página para manter os links antigos. Veja também a [documentação técnica histórica](DOCUMENTACAO.md).
+
+<details>
+<summary>Consultar a arquitetura e os procedimentos da época</summary>
+
+## Ideal Imposition — Documentação detalhada do projeto
 
 > [!IMPORTANT]
-> A visão arquitetural oficial está em [ARQUITETURA.md](ARQUITETURA.md).
-> Este arquivo preserva detalhes técnicos úteis, mas algumas seções ainda serão
-> revisadas contra o código atual e a configuração efetivamente publicada.
-> Não use afirmações históricas sobre Firebase, Render, RLS, portas ou versões
-> como prova do estado de produção.
+> O [README do projeto](../README.md) é o ponto de partida. Consulte a
+> [arquitetura](ARQUITETURA.md) e o [guia de publicação](PUBLICAR.md) para os
+> procedimentos atuais. Este arquivo reúne detalhes técnicos e registros
+> históricos sobre infraestrutura, portas e versões.
 
 
 > Sistema profissional de imposição gráfica com dados variáveis (VDP) para produção de ingressos, pulseiras e credenciais.
@@ -44,6 +126,11 @@ O **Ideal Imposition** é um sistema de imposição gráfica que automatiza o pr
 ---
 
 ## Arquitetura
+
+> **Histórico.** Para o painel atual na Cloudflare Pages e o NewProd oficial na porta 9001, consulte [Arquitetura](ARQUITETURA.md).
+
+O diagrama registra o perfil anterior da hospedagem e da estação. Consulte
+[ARQUITETURA.md](ARQUITETURA.md) para a configuração atual.
 
 ```
 ┌──────────────────────────────────────────────────────────────────┐
@@ -173,7 +260,7 @@ imposicao/
 ## Motor local — API FastAPI
 
 **Arquivo:** `app.py` (526 linhas)
-**Modo instalado:** o NewProd carrega `app.py` em `127.0.0.1:9000`.
+**Perfil legado:** o NewProd carregava `app.py` em `127.0.0.1:9000`.
 **Framework:** FastAPI com Uvicorn
 **Segurança de origem:** configuração centralizada em `security_config.py`.
 
@@ -462,6 +549,13 @@ colidam no Storage sem sujar o nome que o operador lê.
 
 ## Deploy e Infraestrutura
 
+> **Descontinuado.** Os endereços e procedimentos abaixo pertencem ao ambiente antigo. Consulte [Publicação](PUBLICAR.md).
+
+> **Registro histórico do fluxo Vercel e do NewProd na porta 9000.** Para uma
+> entrega atual, siga o [guia de publicação e recuperação](PUBLICAR.md).
+> Consulte a [transição do NewProd oficial](transicao-newprod-piloto-oficial.md)
+> para o instalador da estação.
+
 | Componente | Serviço | URL |
 |------------|---------|-----|
 | Frontend | Vercel | (deploy automático via git push) |
@@ -471,10 +565,10 @@ colidam no Storage sem sujar o nome que o operador lê.
 | Repositório | GitHub | https://github.com/ingressoideal1-gif/imposicao |
 
 ### Deploy automático
-- **Push para `main`** → a Vercel detecta e publica o site
-- **Edge Functions** → sobem no `.\publicar.ps1`, antes do push
-- **Agente** → sai à parte, por `.\publicar_agente.ps1 <versão>`, e por regra do
-  projeto sai na mesma leva
+
+- Naquele fluxo, o push para `main` disparava a publicação na Vercel.
+- As Edge Functions eram publicadas pelo script `publicar.ps1` antes do push.
+- O agente tinha seu próprio instalador e era publicado na mesma entrega.
 
 ---
 
@@ -499,31 +593,26 @@ Documentação completa em `docs/integracao_vibecode.md`.
 
 ## Guia de Desenvolvimento Local
 
+O [guia de desenvolvimento no README](../README.md#desenvolvimento) indica
+como começar na cópia de desenvolvimento e executar verificações locais.
+
 ### Pré-requisitos
-- Python 3.10+
-- Git
+
+Use Git e PowerShell para a revisão inicial. O Node.js permite conferir a
+sintaxe do JavaScript.
 
 ### Instalação
 
-```bash
-git clone https://github.com/ingressoideal1-gif/imposicao.git
-cd imposicao
-python -m venv venv
-venv\Scripts\activate
-pip install -r requirements.txt
-```
+A preparação inicial usa a cópia local do código e dispensa as credenciais
+ou configurações da estação.
 
 ### Executar
 
-```bash
-# Script automático (API + Agente de Impressão)
-iniciar_servidores.bat
-
-# Ou manualmente
-python app.py
-# Acesse: http://localhost:8080/app/index.html
-```
+Comece pelas verificações do guia de desenvolvimento. A inicialização de
+serviços depende do ambiente e dos acessos autorizados.
 
 ---
 
 *Documentação gerada em 12/06/2026 — Ideal Imposition v1.0*
+
+</details>

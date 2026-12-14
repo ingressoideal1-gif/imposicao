@@ -1,5 +1,8 @@
 # Regras de Banco de Dados — Ideal Imposition + Vibecode
 
+> **Referência de responsabilidades** · [Guia do módulo](03-Banco-de-Dados/README.md) · [Índice](README.md)
+> Confira as exceções por tabela e a [revisão do parceiro](../sql/revisao_vibe/README.md). Uma decisão anterior descreve o escopo daquela integração. Cada nova alteração compartilhada exige autorização específica.
+
 > **Data da decisão**: 2026-06-13
 > **Aprovado por**: Junior (proprietário)
 > **Status**: ✅ ATIVO — Consultar SEMPRE antes de modificar tabelas
@@ -321,4 +324,3 @@ GROUP BY grantee ORDER BY grantee;
 
 > [!IMPORTANT]
 > Toda e qualquer alteração de schema deve vir primeiro como plano técnico e DDL para aprovação formal antes da execução física.
-

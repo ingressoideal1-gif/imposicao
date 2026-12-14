@@ -1,11 +1,14 @@
 # QR Ideal — o código que vai ao papel
 
+> **Histórico da emissão de oito caracteres** · [Guia do módulo](12-QR-Ideal/README.md) · [Índice](README.md)
+> **Novos contratos usam QR12.** Veja a [mudança do padrão](qr12-padrao-e-pedido-24191-20261026.md). O algoritmo e o ambiente descritos abaixo pertencem à geração anterior.
+
 O `QR` que existe na numeração desde sempre codifica `prefixo + número + sufixo`,
 quer dizer, o número sequencial do ingresso. Ele é **adivinhável**: quem recebe o
 ingresso 1234 sabe que existe o 1235 e imprime. Serve para consulta; não serve
 para portão.
 
-O **QR Ideal** é o elemento novo. Ele carrega um código de 8 caracteres tirado de
+Na primeira geração, o **QR Ideal** carregava um código de 8 caracteres tirado de
 uma lista de 3 milhões que só existe nas estações da gráfica. Não há nada para
 digitar: o código vem do pedido, do modelo e do número do ingresso.
 
@@ -13,11 +16,7 @@ Este documento cobre o código **no papel**. O caminho dele até a portaria — 
 agente publica a faixa na nuvem, como o cliente cadastra o evento, o que o banco
 guarda — está em [docs/controle_acesso.md](controle_acesso.md).
 
-> **Antes de qualquer coisa, um aviso operacional que vale mais que o resto desta
-> página:** desde 15/08/2026 o QR Ideal **só sai se o painel for aberto por
-> `http://localhost:9000`**. A seção [Onde imprimir](#onde-imprimir) explica por
-> quê. Pela página publicada na Vercel, o navegador não deixa mais o painel falar
-> com a estação, e o trabalho vai para a nuvem — onde o pool não existe.
+> Abra o painel pelo NewProd oficial na estação, em `http://localhost:9001`. A seção [Onde imprimir](#onde-imprimir) registra o motivo da escolha local.
 
 ## As duas chaves e o item
 
@@ -116,8 +115,7 @@ etapas do build param** se ele faltar ou se o tamanho não for exatamente
 <a name="onde-imprimir"></a>
 ## Onde imprimir
 
-**Abra o painel por `http://localhost:9000`.** Não é preferência: desde 15/08/2026
-é o único caminho que funciona.
+Use o [NewProd oficial](08-NewProd/README.md) em `http://localhost:9001`. A porta `http://localhost:9000` era do agente original. O relato abaixo documenta a ocorrência de agosto de 2026.
 
 O **Chrome 151** passou a recusar que uma página `https://` da internet converse
 com um servidor da própria máquina:
@@ -296,6 +294,11 @@ sequencial gravaria um hash que **não corresponde ao que foi impresso**. Ficam
 
 ## Publicação
 
+Use [Publicação e recuperação](PUBLICAR.md) para o site e [NewProd](08-NewProd/README.md) para a estação. O script web da época foi bloqueado.
+
+<details>
+<summary>Fluxo descontinuado de agosto de 2026</summary>
+
 Mexer no `engine.py`, no `app.py` ou no `frontend/` obriga a publicar o agente na
 mesma leva do site, com número de versão **novo** — republicar um número existente
 é ignorado em silêncio pelas estações.
@@ -314,3 +317,5 @@ atualiza da nuvem a cada 30 minutos) e é o que uma instalação nova recebe de 
 
 E as estações precisam receber o `qr_ideal_pool.bin` pelo instalador antes de
 qualquer trabalho com QR Ideal.
+
+</details>

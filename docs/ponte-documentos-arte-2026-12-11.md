@@ -1,5 +1,8 @@
 # Arquivos de arte após mudanças de modelos
 
+> **Implementado em 11/12/2026** · [Guia do módulo](09-Ponte-Corel-TraceDraw/README.md) · [Índice](README.md)
+> O [encerramento da entrega](09-Ponte-Corel-TraceDraw/entrega-2026-12-11.md) registra a ativação geral. As etapas de implantação abaixo descrevem a sequência original. Confira os limites do aceite antes de retomar.
+
 Implementação local para o painel, o banco, as funções de armazenamento e a candidata 1.10.40 da Ponte Imposition.
 
 ## Uso na Lista de Arte
@@ -35,6 +38,8 @@ A base do painel é o commit `f3b963d7d065`. A fonte do serviço `ponte-drive` f
 
 ## Publicação e aceite na estação
 
+> **Roteiro histórico do piloto.** Não reaplique a migração ou a ativação com base nesta lista.
+
 1. Aplicar a migração em janela autorizada. A tabela `imposition_tracedraw_ativacao` começa vazia. Um pedido inativo continua com o documento legado. Consultar o resolvedor com `p_reservar=false` permite examinar o vínculo efetivo.
 2. Publicar `ponte-drive` e `painel`, empacotar a candidata e distribuir o frontend e a Ponte. Conferir a capacidade `documentos-arte-v2` no serviço central e no `/health` da estação. A versão candidata no código ainda exige empacotamento, instalação e conferência na estação.
 3. Habilitar **somente 25363** na tabela de ativação para o primeiro aceite. A chave `0` habilita a regra global, e uma regra específica do pedido prevalece. A pausa impede tanto a adoção de novos grupos quanto a abertura de novos avulsos em grupos adotados. Os documentos já reservados continuam disponíveis, inclusive antes do primeiro backup.
@@ -48,4 +53,4 @@ Os testes do painel cobrem os dois CHOPPs, colagens em faces distintas, conferê
 
 A verificação de sintaxe do frontend passou. Na suíte de arte de impressão, um teste de cache continua exigindo a mesma versão em todas as tags JavaScript. O commit-base já contém 38 versões distintas em `index.html` e 26 em `producao.html`.
 
-O aceite físico do pedido, a aplicação do SQL, a distribuição e a ativação do piloto dependem da liberação operacional.
+Na data da preparação, o aceite, a aplicação do SQL, a distribuição e a ativação do piloto ainda dependiam de liberação. O encerramento acima registra o resultado posterior.

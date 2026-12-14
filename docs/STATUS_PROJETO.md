@@ -1,6 +1,6 @@
 # Status do Projeto — Ideal Imposition
 
-**Registro histórico de 31 de agosto de 2026.**
+> **Histórico de 31/08/2026** · [Guia do módulo](24-Historico/README.md) · [Índice](README.md)
 
 As versões, decisões e instruções abaixo registram o contexto daquela data.
 Para retomar o trabalho, consulte o [README do projeto](../README.md).

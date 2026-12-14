@@ -1,7 +1,9 @@
 # Documentação Técnica Geral - Módulo de Produção (Ideal Imposition)
 
+> **Histórico do módulo** · [Guia do módulo](07-Producao/README.md) · [Índice](README.md)
+
 > [!NOTE]
-> Esta documentação reflete o estado atual do sistema **Ideal Imposition** que foi construído até o momento, operando com stack baseada em Frontend Vanilla (HTML/CSS/JS), Backend Python (FastAPI) e Banco de Dados Supabase compartilhado (Schema `producao_*`). A integração final com um ERP Next.js será mapeada como passo futuro.
+> Este registro descreve a primeira implementação do módulo de produção, operando com stack baseada em Frontend Vanilla (HTML/CSS/JS), Backend Python (FastAPI) e Banco de Dados Supabase compartilhado (Schema `producao_*`). A integração com o ERP ainda estava em planejamento. Consulte o [guia do Vibe](17-Integracao-Vibe/README.md) para a integração posterior.
 
 ## 1. Visão Geral do Módulo
 - **Objetivo do módulo**: Gerenciar fluxos de PCP e impressão, permitindo o cadastro de formatos, criação de regras de numeração (VDP - Variável de Dados Pessoais) e configuração de saídas para imposição gráfica.

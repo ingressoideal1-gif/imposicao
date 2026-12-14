@@ -1,5 +1,7 @@
 # Publicação e recuperação operacional
 
+> **Vigente** · [Guia do módulo](19-Publicacao/README.md) · [Índice](README.md)
+
 A hospedagem operacional é **Cloudflare Pages**, no domínio
 https://imposition.ai-ideal.com.br. A entrega deve confirmar também a origem
 Pages configurada. Vercel é uma referência histórica; `publicar.ps1` e
@@ -7,6 +9,8 @@ Pages configurada. Vercel é uma referência histórica; `publicar.ps1` e
 no ambiente errado. O código legado permanece para consulta.
 
 ## Preparar e verificar
+
+Para documentação, consulte a [verificação local](21-Desenvolvimento/README.md). O exemplo de publicação desta página é para o frontend. Use [Entrega Segura](ENTREGA_SEGURA.md) para escolher a ação e o escopo de cada entrega.
 
 Crie uma worktree a partir de `origin/main` para preservar o trabalho na pasta
 operacional.

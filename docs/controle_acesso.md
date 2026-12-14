@@ -1,5 +1,8 @@
 # Controle de acesso — do papel até a portaria
 
+> **Referência histórica da portaria** · [Guia do módulo](13-Ideal-Control/README.md) · [Índice](README.md)
+> O painel local oficial usa a porta 9001. Para a preparação atual, veja [QR12](12-QR-Ideal/README.md) e [criação do evento](ideal-control-criar-emissao-20261115.md).
+
 O QR Ideal ([docs/qr_ideal.md](qr_ideal.md)) põe no ingresso um código que ninguém
 adivinha. Este documento é a outra metade: como esse código chega à nuvem, como o cliente
 cadastra o evento dele, e o que protege cada passo.
@@ -108,8 +111,7 @@ recusaria tudo com 401 antes de o nosso código rodar.
 
 **O servidor Python da nuvem saiu do ar em 17/08/2026** — a Fase 3, concluída depois que
 as onze estações migraram. Não existe volta atrás por troca de endereço: o que era dele
-está nas Edge Functions, e o `app.py` ficou sendo só o motor da estação da gráfica, em
-`http://localhost:9000`.
+está nas Edge Functions. O `app.py` é o motor da estação, em `http://localhost:9001` no perfil oficial e `http://localhost:9000` no legado.
 
 Durante a transição cada corte foi guardado por um teste de paridade que batia nos **dois**
 endereços com a mesma credencial e comparava. Eles saíram junto com o servidor (commit
@@ -151,8 +153,7 @@ A publicação só acontece onde a imposição acontece: **no agente**. Se o nav
 trabalho para a nuvem, não há agente com faixa a publicar — e, no caso do QR Ideal, nem
 pool.
 
-Desde 15/08/2026 o Chrome bloqueia a página da Vercel de falar com a estação, então o painel
-tem de ser aberto por **`http://localhost:9000`**. O porquê, a mensagem exata do navegador,
+Em agosto de 2026 o navegador bloqueou a comunicação direta do site antigo com a estação. Abra o painel local pelo NewProd oficial. O porquê, a mensagem exata do navegador,
 por que a solução não pode ser permissão concedida site a site, e a segunda proteção — o
 `/api/status` declarando `onde` para a nuvem não se passar pela estação — estão em
 [qr_ideal.md → Onde imprimir](qr_ideal.md#onde-imprimir).

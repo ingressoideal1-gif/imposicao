@@ -10,15 +10,19 @@ Sistema de produção gráfica para montagem, imposição e impressão de ingres
 
 ## Onde começar
 
+**[Abrir a documentação por módulo e por tarefa](docs/README.md)** · [Regras críticas](docs/04-Regras-de-Negocio/README.md) · [Diagnóstico](docs/23-Diagnosticos/README.md) · [Histórico](docs/24-Historico/README.md)
+
+O índice distingue os guias de uso dos registros de cada entrega. Para investigar um pedido, comece pelo módulo e confira o identificador do modelo antes de consultar os casos anteriores.
+
 | Tarefa | Referência |
 |---|---|
 | Entender os componentes e fluxos | [Arquitetura](docs/ARQUITETURA.md) |
-| Revisar alterações locais | [Desenvolvimento](#desenvolvimento) e [instruções do projeto](AGENTS.md) |
+| Preparar a cópia de trabalho e rodar testes locais | [Desenvolvimento](#desenvolvimento) e [instruções do projeto](AGENTS.md) |
 | Preparar uma entrega ou reverter uma publicação | [Publicação e recuperação](docs/PUBLICAR.md) e [entrega segura](docs/ENTREGA_SEGURA.md) |
 | Diagnosticar o NewProd | [Transição para o produto oficial](docs/transicao-newprod-piloto-oficial.md) e [conferência operacional](docs/CONFERENCIA_OPERACIONAL.md) |
-| Distribuir e conferir a Ponte | [Distribuição e validação da Ponte](docs/ponte-download-drive-20261029.md) |
+| Distribuir e conferir a Ponte | [Distribuição e validação da Ponte](docs/09-Ponte-Corel-TraceDraw/README.md) |
 | Fazer backup ou restaurar | [Backup e restauração](docs/BACKUP_RESTAURACAO.md) |
-| Consultar mudanças anteriores | [Status histórico](docs/STATUS_PROJETO.md) e [changelog](CHANGELOG.md) |
+| Consultar mudanças anteriores | [Status histórico](docs/STATUS_PROJETO.md), [changelog](CHANGELOG.md) e [manual técnico histórico](docs/README.md#manual-técnico-de-junho-de-2026) |
 
 ## Arquitetura em uma frase
 
@@ -73,22 +77,66 @@ Registre a data, a evidência de cada etapa verificada e os testes que ficaram p
 
 ## Desenvolvimento
 
-Para revisar apenas as alterações locais, sem consultar os ambientes:
+### Confirmar a pasta e a base
+
+Use um clone de desenvolvimento fora de pastas sincronizadas. Para criar uma
+nova cópia, execute na pasta que vai conter o clone.
 
 ```powershell
-git status --short
-git diff --stat
+git clone https://github.com/ingressoideal1-gif/imposicao.git ideal-imposition-dev
+Set-Location -LiteralPath .\ideal-imposition-dev
+```
+
+Os comandos abaixo mostram a raiz, o estado da branch e a diferença para a
+referência local de `origin/main`.
+
+```powershell
+git rev-parse --show-toplevel
+git status --short --branch
+git rev-list --left-right --count HEAD...origin/main
+```
+
+A comparação usa a última referência gravada localmente. O primeiro número
+conta os commits exclusivos do checkout atual e o segundo conta os de `origin/main`.
+
+Preserve o trabalho que já existe na pasta principal. Para uma nova entrega, o
+comando de preparação consulta o GitHub e cria uma worktree irmã baseada em
+`origin/main`. Continue na pasta que ele informar.
+
+```powershell
+.\entrega-segura.ps1 preparar -Nome revisar-painel
+```
+
+### Validar a mudança localmente
+
+Comece pela sintaxe e pelo diff. Os comandos abaixo funcionam com Git e Node
+instalados, a partir da raiz da worktree.
+
+```powershell
+node --check frontend/script.js
+node tests/documentacao_harness.js
 git diff --check
 ```
 
-Antes de publicar, execute a conferência operacional:
+A CI usa Windows, Python 3.14, Node 22 e `requirements-windows.lock`. Se a criação do ambiente e a instalação de dependências tiverem sido autorizadas, execute na pasta principal do clone.
 
 ```powershell
-.\ferramentas\conferir.ps1
+py -3.14 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-windows.lock
 ```
 
-`conferir.ps1` não publica nem cria commits, mas também não é uma verificação
-exclusivamente local: consulta o Supabase real, verifica estações, chama RPCs e
-executa testes Pester. Use-o quando esses acessos operacionais forem apropriados.
+Na worktree, execute os testes a partir da raiz e use o caminho absoluto do
+`python.exe` se o ambiente virtual estiver em outra pasta.
 
-Consulte [docs/PUBLICAR.md](docs/PUBLICAR.md) para o fluxo oficial de publicação.
+```powershell
+.\.venv\Scripts\python.exe -m pytest -n 0 tests/test_o_javascript_do_frontend_compila.py
+```
+
+Para os testes que dependem de pacotes Node, a CI prepara as dependências com
+`npm ci --ignore-scripts`. Os harnesses de navegador podem usar Chrome ou Edge
+instalado por meio de `PUPPETEER_EXECUTABLE_PATH`.
+
+Use os testes sintéticos do fluxo alterado antes de iniciar serviços da aplicação.
+A [conferência operacional](docs/CONFERENCIA_OPERACIONAL.md) usa
+`ferramentas/conferir.ps1` para consultar o ambiente real, estações e RPCs. A
+validação e a publicação por escopo estão no [guia de entrega segura](docs/ENTREGA_SEGURA.md).

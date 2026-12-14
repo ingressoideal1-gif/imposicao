@@ -1,5 +1,8 @@
 # Ideal Imposition — Documentação Técnica Completa
 
+> **Histórico de junho de 2026** · [Índice atual](README.md) · [Arquitetura](ARQUITETURA.md) · [Publicação](PUBLICAR.md)
+> Os roteiros antigos descrevem o ambiente da época. O perfil oficial usa a porta 9001 e o painel web é servido pela Cloudflare Pages.
+
 > Sistema profissional de imposição gráfica com dados variáveis (VDP) para gráficas.  
 > Versão da documentação: **Junho 2026**
 
@@ -19,16 +22,12 @@
 > - As rotas listadas na seção 6 valem para esse motor local, não para uma API
 >   pública.
 >
-> **Enquanto a revisão não vem**, use como fonte de verdade:
-> [`STATUS_PROJETO.md`](STATUS_PROJETO.md) (onde o projeto está),
-> [`REGRAS_BANCO.md`](REGRAS_BANCO.md) (o banco),
-> [`lista_de_arte.md`](lista_de_arte.md) e
-> [`fluxo_aprovacao_arte.md`](fluxo_aprovacao_arte.md) (as telas de arte),
-> [`tela_do_pedido.md`](tela_do_pedido.md) (a tela onde se manda imprimir),
-> [`painel_do_acabamento.md`](painel_do_acabamento.md) (o Acabamento),
-> [`PUBLICAR.md`](PUBLICAR.md), [`ENTREGA_SEGURA.md`](ENTREGA_SEGURA.md) e
-> [`../GUIA_AGENTE.md`](../GUIA_AGENTE.md) (publicação atual, próximo fluxo e
-> agente).
+> Comece pelo [README do projeto](../README.md). Consulte a [arquitetura](ARQUITETURA.md),
+> o [guia de publicação](PUBLICAR.md), o [fluxo de entrega segura](ENTREGA_SEGURA.md)
+> e a [transição do NewProd oficial](transicao-newprod-piloto-oficial.md).
+> Para os fluxos por área, consulte as [regras de banco](REGRAS_BANCO.md), a
+> [Lista de Arte](lista_de_arte.md), a [aprovação de arte](fluxo_aprovacao_arte.md),
+> a [tela do pedido](tela_do_pedido.md) e o [painel de acabamento](painel_do_acabamento.md).
 >
 > O que continua verdadeiro aqui: a descrição do **motor de imposição**
 > (`engine.py`), dos **elementos VDP**, dos **esquemas de imposição**, do **modo
@@ -51,7 +50,7 @@
 11. [Regra de Centralização de Artes](#11-regra-de-centralização-de-artes)
 12. [Autenticação Firebase](#12-autenticação-firebase)
 13. [Serviço de Impressão Local](#13-serviço-de-impressão-local)
-14. [Deploy (Vercel / Supabase)](#14-deploy-vercel--render--supabase)
+14. [Deploy (Vercel / Supabase)](#14-deploy-vercel--supabase)
 
 ---
 
@@ -98,11 +97,9 @@ ideal-imposition/
     └── PUBLICAR.md                 # Documento único de publicação (substituiu DEPLOY.md)
 ```
 
-> **Aviso de validade.** Fora da seção 14, este documento descreve o estado do projeto em
-> junho de 2026 e envelheceu em pontos importantes: o banco é o **Supabase**, não o
-> Firestore; o frontend é servido pela **Vercel**, não pelo Firebase Hosting; e o
-> `app.py` local escuta a **porta 9000**, não a 8080. Em caso de divergência, valem
-> [PUBLICAR.md](PUBLICAR.md) e o código.
+> **Referência histórica.** O diagrama abaixo registra a arquitetura de junho de 2026.
+> Use a [arquitetura do projeto](ARQUITETURA.md) para identificar a hospedagem,
+> o banco de dados e o perfil oficial da estação.
 
 ### Fluxo de dados
 
@@ -122,6 +119,10 @@ Browser (script.js)
 
 ## 3. Como Rodar o Projeto
 
+> **Roteiro histórico de junho de 2026.** Para preparar a cópia de desenvolvimento
+> e fazer as verificações iniciais, siga o [README do projeto](../README.md#desenvolvimento).
+> A inicialização de serviços indicada neste roteiro depende do ambiente e dos acessos autorizados.
+
 ### Pré-requisitos
 - Python 3.10+
 - Node.js não é necessário (pure HTML/CSS/JS)
@@ -139,14 +140,14 @@ venv\Scripts\pip install -r requirements.txt
 ### Iniciar o servidor
 
 ```powershell
-# Opção 1: Script automático (recomendado no Windows)
+# Inicialização por script no ambiente daquela época
 .\iniciar_servidores.bat
 
-# Opção 2: Manual
+# Inicialização manual naquele ambiente
 venv\Scripts\python.exe app.py
 ```
 
-O servidor sobe na porta **8080**. Acesse: **http://localhost:8080**
+O endereço informado no roteiro original era `http://localhost:8080`.
 
 O frontend detecta automaticamente se o servidor local está disponível e o usa. Não há alternativa na nuvem: imposição e impressão acontecem **só** na estação da gráfica, por decisão de 16/08/2026 (tempo e segurança). Sem estação, o trabalho para e o operador lê o motivo.
 
@@ -772,18 +773,19 @@ Servidor HTTP mínimo (porta 9000) que expõe o mesmo endpoint `/api/print/submi
 
 ## 14. Deploy (Vercel / Supabase)
 
-> **Como publicar, como voltar e o que fazer quando dá errado: [PUBLICAR.md](PUBLICAR.md).**
-> Aquele é o documento único de publicação. Esta seção descreve só onde cada peça roda.
+> **Registro histórico do fluxo Vercel.** Para publicar ou reverter uma entrega,
+> siga o [guia de publicação e recuperação](PUBLICAR.md). A
+> [arquitetura do projeto](ARQUITETURA.md) descreve onde os componentes atuais rodam.
 
 ### Frontend (Vercel)
 
 - Projeto `ideal-imposition`, servido em `ideal-imposition.vercel.app`.
-- Publicado por `.\publicar.ps1 "mensagem"`, na raiz do repositório.
+- O antigo `publicar.ps1` está bloqueado. O procedimento vigente está em [PUBLICAR.md](PUBLICAR.md).
 
 ### Backend na nuvem (Edge Functions)
 
 - Vivem em `supabase/functions/`, em Deno/TypeScript, no projeto `vwbtitjlpelrcnsytzqw`.
-- Sobem no `.\publicar.ps1`, **antes** do push: a função tem de chegar antes da tela
+- No fluxo antigo, subiam pelo `publicar.ps1` antes do push, pois a função tem de chegar antes da tela
   que aponta para ela.
 - Até 16/08/2026 este papel era de uma cópia do `app.py` hospedada num serviço na
   nuvem. Ela foi desligada em 17/08/2026, e o `app.py` ficou sendo só o motor da
@@ -809,13 +811,12 @@ Servidor HTTP mínimo (porta 9000) que expõe o mesmo endpoint `/api/print/submi
 
 ### Conferir se está tudo em ordem
 
-```powershell
-.\ferramentas\conferir.ps1
-```
+Siga o [guia de conferência operacional](CONFERENCIA_OPERACIONAL.md) para as
+verificações que consultam os ambientes.
 
 ### Detecção de ambiente no frontend
 
-O `runImposition()` detecta automaticamente onde processar:
+O pseudocódigo abaixo documenta a detecção antiga. Para o perfil oficial, veja [NewProd](08-NewProd/README.md).
 
 ```javascript
 // 1. Servidor local FastAPI (porta 8080) — máxima velocidade

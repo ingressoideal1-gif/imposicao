@@ -1,5 +1,7 @@
 # `entrega-segura.ps1` — fluxo seguro de preparação e publicação
 
+> **Vigente** · [Guia do módulo](19-Publicacao/README.md) · [Índice](README.md)
+
 O fluxo de entrega web usa Cloudflare Pages. Cada entrega exige suas próprias
 validações e comprovação pública.
 
@@ -96,7 +98,7 @@ pode continuar com seu trabalho local. A execução bem-sucedida informa
 ## 3. Verificar antes de publicar
 
 Execute dentro da worktree. A validação usa a referência local de `origin/main`.
-Use `atualizar` para consultar a origem.
+Use `atualizar` para consultar a origem. Para revisar somente a documentação, use `.\entrega-segura.ps1 verificar -Escopo Documentacao -Teste tests/documentacao_harness.js`. O [guia de desenvolvimento](21-Desenvolvimento/README.md) explica a cobertura.
 
 ```powershell
 .\entrega-segura.ps1 verificar -Escopo Frontend
@@ -370,6 +372,8 @@ Para conferir ou concluir o alinhamento separadamente, na worktree da entrega:
 ```
 
 `-Simular` impede o avanço direto, inclusive quando há `-BackupPrincipal`.
+A pasta principal é a que contém o diretório Git comum da worktree. Confirme a raiz protegida no manifesto, os caminhos ignorados e a cobertura das alterações locais. Um ensaio de outro clone não comprova essa cobertura.
+
 O comando consulta o remoto antes de comparar. Código de saída 2 significa
 sincronia pendente, sem desfazer uma publicação já comprovada. O alinhamento
 Git não instala NewProd, não executa SQL e não valida impressão física.

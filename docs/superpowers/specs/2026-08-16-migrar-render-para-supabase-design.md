@@ -69,7 +69,7 @@ agente: não é o mesmo código, não responde `/api/status`, não tem o formato
 
 ### 3. Os segredos passam a morar em um lugar só
 
-O [render.yaml](../../../render.yaml) declara três variáveis que existem apenas por causa
+O [render.yaml](https://github.com/ingressoideal1-gif/imposicao/blob/b3df147324ea2517cf38cb822622dffeba5d21d2/render.yaml) declara três variáveis que existem apenas por causa
 do Render: `SUPABASE_SERVICE_KEY`, `ACESSO_AGENTE_SEGREDO` e `QR_PEDIDO_SEGREDO`. Elas
 somem do inventário de segredos junto com o serviço.
 
@@ -226,7 +226,7 @@ sem rede. O que some é a cópia deles na nuvem.
    junto das seis que já faz.
 3. Sai o rewrite `/api/*` do [vercel.json](../../../vercel.json) e do
    [frontend/vercel.json](../../../frontend/vercel.json).
-4. Sai o [render.yaml](../../../render.yaml), saem as três variáveis do painel do Render,
+4. Sai o [render.yaml](https://github.com/ingressoideal1-gif/imposicao/blob/b3df147324ea2517cf38cb822622dffeba5d21d2/render.yaml), saem as três variáveis do painel do Render,
    sai o `imposicao.onrender.com` do `security_config.ALLOWED_ORIGINS`.
 5. Desliga o serviço no Render.
 

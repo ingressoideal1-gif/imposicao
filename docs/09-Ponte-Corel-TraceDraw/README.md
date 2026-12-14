@@ -1,0 +1,55 @@
+# Ponte, CorelDRAW e TraceDraw
+
+[Índice geral](../README.md) · Guia de consulta · Revisão de 14/12/2026
+
+## Abrir o documento correto e conferir a publicação
+
+O grupo inicial mantém o documento conjunto. Cada modelo acrescentado recebe um documento próprio no fluxo por modelo. O vínculo segue o ID. Uma retirada preserva o histórico e exclui as faces retiradas da próxima publicação. Confira a capacidade `documentos-arte-v2` na estação e no serviço.
+
+Compare as revisões antes e depois de Atualizar. Verifique o recibo de cada face e o backup do nativo. A abertura no TraceDraw e a abertura no CorelDRAW são aceites distintos. Veja o [resultado da entrega e os testes pendentes](entrega-2026-12-11.md).
+
+## Onde conferir
+
+Para o instalador, confira o canal e a versão oferecidos no painel. O registro de distribuição pelo Drive descreve a entrega de outubro.
+
+- [ponte-documentos-arte-2026-12-11.md](../ponte-documentos-arte-2026-12-11.md)
+- [ponte-download-drive-20261029.md](../ponte-download-drive-20261029.md)
+- [tracedraw-integracao.js](../../frontend/tracedraw-integracao.js)
+- [tracedraw_documentos_arte_20261211.sql](../../sql/tracedraw_documentos_arte_20261211.sql)
+
+## Acervo por data
+
+A data vem do nome do arquivo. O traço indica que o nome não informa a data completa.
+
+| Data | Uso | Documento |
+|---|---|---|
+| 2026-12-11 | Implementado | [Arquivos de arte após mudanças de modelos](../ponte-documentos-arte-2026-12-11.md) |
+| 2026-11-17 | Histórico | [Ponte 1.10.10 — observações e CDR no Drive](../ponte-1110-observacoes-cdr25-20261117.md) |
+| 2026-11-17 | Histórico | [Ponte 1.10.11 — proteção das referencias de numeração e cor](../ponte-1111-referencias-20261117.md) |
+| 2026-11-17 | Histórico | [Ponte 1.10.12 — somente alterações por modelo no Corel](../ponte-1112-observacoes-20261117.md) |
+| 2026-11-05 | Histórico | [Ponte 1.10.6 — limpeza pendente com arte reposta](../ponte-1106-limpezas-pendentes-20261105.md) |
+| 2026-11-05 | Histórico | [Ponte 1.10.7 — limpeza de documentos com modelos adicionados](../ponte-1107-mapa-limpeza-20261105.md) |
+| 2026-11-04 | Histórico | [Ponte 1.10.4 — tolerancia de recorte e memoria do backup](../ponte-1104-memoria-recorte-20261104.md) |
+| 2026-11-04 | Histórico | [Ponte 1.10.5 — abertura do pedido 24707](../ponte-1105-nomes-24707-20261104.md) |
+| 2026-11-04 | Histórico | [Correção da conferência de PDF Corel — 04/11/2026](../ponte-recorte-1103-20261104.md) |
+| 2026-11-03 | Histórico | [Correção local da ponte — margens da cor — 03/11/2026](../corel-margens-24596-20261103.md) |
+| 2026-11-03 | Histórico | [Inclusao de modelos no CDR salvo — 03/11/2026](../corel-modelos-novos-24617-20261103.md) |
+| 2026-11-01 | Histórico | [Anexos do Pedido → CorelDRAW — candidata Ponte 1.10.0](../corel-anexos-20261101.md) |
+| 2026-10-31 | Histórico | [Abertura automática e troca de PDF — 31/10/2026](../abertura-origem-20261031.md) |
+| 2026-10-31 | Histórico | [CorelDRAW — fontes na importação de PDF — entrega 1.9.1](../corel-fontes-pdf-191-20261031.md) |
+| 2026-10-31 | Histórico | [Entrega CorelDRAW / Ponte 1.9.0 — 31/10/2026](../entrega-corel-190-20261031.md) |
+| 2026-10-31 | Histórico | [Exclusão da arte e CDR — correção local](../exclusao-arte-cdr-20261031.md) |
+| 2026-10-31 | Histórico | [Biblioteca interna de fontes CorelDRAW — 31/10/2026](../fontes-corel-20261031.md) |
+| 2026-10-31 | Histórico | [Destaque das anotações de alteração](../observacoes-alteracao-20261031.md) |
+| 2026-10-30 | Histórico | [Cor de referência no CorelDRAW](../coreldraw-camada-cor-20261030.md) |
+| 2026-10-30 | Histórico | [CorelDRAW em produção — 30/10/2026](../coreldraw-producao-20261030.md) |
+| 2026-10-30 | Histórico | [Gabaritos por produto — entrega 1.8.0](../gabaritos-corel-20261030.md) |
+| 2026-10-30 | Histórico | [Ponte 1.7.3 — dimensões de páginas importadas](../ponte-coreldraw-173-20261030.md) |
+| 2026-10-30 | Histórico | [Ponte 1.7.4 — salvamento compatível entre estacoes](../ponte-coreldraw-174-20261030.md) |
+| 2026-10-30 | Histórico | [Entrega consolidada — Ponte 1.7.5](../ponte-coreldraw-175-20261030.md) |
+| 2026-10-30 | Histórico | [Ponte 1.7.8 — consulta das observações](../ponte-observacoes-178-20261030.md) |
+| 2026-10-30 | Histórico | [Ponte 1.7.9 — posicao e destaque das observações](../ponte-observacoes-179-20261030.md) |
+| 2026-10-29 | Histórico | [Ponte 1.6.6 - atualização direta autorizada](../ponte-direta-166-20261029.md) |
+| 2026-10-29 | Histórico | [Distribuição da Ponte pelo Google Drive](../ponte-download-drive-20261029.md) |
+| 2026-10-29 | Histórico | [Ponte 1.6.8 — exportação sem reconversao corretiva](../ponte-exportacao-nativa-168-20261029.md) |
+| 2026-10-29 | Histórico | [TraceDraw para designers — entrega da interface](../tracedraw-designers-publico-20261029.md) |
