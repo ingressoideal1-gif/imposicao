@@ -49905,6 +49905,7 @@ window.carregarFundoAtual = carregarFundoAtual;
 // FIM ADM FRETES
 
 // INICIO PAINEL ENTREGAS
+window.EntregasMapa?.iniciarOperacao?.();
 window.EntregasModalidade = { atual: 'todas' };
 window.EntregasAcesso = { consultar:false, editar:false, geracao:0,
     async atualizar(){
@@ -49941,7 +49942,7 @@ window.EntregasAcesso = { consultar:false, editar:false, geracao:0,
         el('ve-excluir-avulsa-pergunta').textContent = '';
         el('ve-excluir-avulsa-status').textContent = '';
     }
-    function limparDados() { window.EntregasMapa?.limpar(); window.EntregasGestao?.limpar(); window.EntregasAvulsas?.limpar(); geracao++; el('ve-rotas-lista').replaceChildren(); el('ve-rotas-mensagem').textContent=''; el('ve-linhas').replaceChildren(); limparFoto(); el('ve-detalhe').close(); el('ve-detalhe-texto').textContent = ''; el('ve-historico').replaceChildren(); el('ve-detalhe-titulo').textContent = 'Detalhes da entrega'; }
+    function limparDados() { window.EntregasOperacao?.limpar(); window.EntregasMapa?.limpar(); window.EntregasGestao?.limpar(); window.EntregasAvulsas?.limpar(); geracao++; el('ve-rotas-lista').replaceChildren(); el('ve-rotas-mensagem').textContent=''; el('ve-linhas').replaceChildren(); limparFoto(); el('ve-detalhe').close(); el('ve-detalhe-texto').textContent = ''; el('ve-historico').replaceChildren(); el('ve-detalhe-titulo').textContent = 'Detalhes da entrega'; }
     function atualizarAcesso() {
         if (!el('nav-entregas')) return;
         el('nav-entregas').style.display = permitido() ? '' : 'none';
@@ -50078,7 +50079,9 @@ window.EntregasAcesso = { consultar:false, editar:false, geracao:0,
         el('ve-linhas').replaceChildren(); el('ve-pagina').textContent = ''; el('ve-anterior').disabled = true; el('ve-proxima').disabled = true;
         el('ve-mensagem').textContent = 'Consultando entregas…';
         try {
-            const de = el('ve-de').value, ate = el('ve-ate').value;
+            const hoje = new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo'}).format(new Date());
+            const de = el('ve-de').disabled ? hoje : el('ve-de').value;
+            const ate = el('ve-ate').disabled ? hoje : el('ve-ate').value;
             if (!de || !ate || de > ate) throw new Error('Confira o intervalo de datas.');
             let rows;
             if (demonstracao) {
@@ -50095,7 +50098,9 @@ window.EntregasAcesso = { consultar:false, editar:false, geracao:0,
             }
             const contextoLinhas = !demonstracao && rows.some(r=>r.chave) ? await window.EntregasGestao?.contextoLinhas() : null;
             if (turno !== geracao || !permitido()) return;
-            desenhar(rows, contextoLinhas); el('ve-rotas-atualizar').click(); el('ve-mensagem').textContent = demonstracao ? 'DEMONSTRAÇÃO · dados fictícios, sem acesso ao ERP.' : `${Math.min(rows.length,50)} registro(s) nesta página. Atualize para acompanhar novas entregas.`;
+            desenhar(rows, contextoLinhas);
+            if (!window.EntregasOperacao) el('ve-rotas-atualizar').click();
+            el('ve-mensagem').textContent = demonstracao ? 'DEMONSTRAÇÃO · dados fictícios, sem acesso ao ERP.' : `${Math.min(rows.length,50)} registro(s) nesta página. Atualize para acompanhar novas entregas.`;
         } catch (e) { if (turno === geracao) el('ve-mensagem').textContent = e.message; }
         finally { if (turno === geracao) ocupado = false; }
     }
@@ -50104,7 +50109,7 @@ window.EntregasAcesso = { consultar:false, editar:false, geracao:0,
         const hoje = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
         el('ve-de').value = hoje; el('ve-ate').value = hoje;
         el('ve-filtros').onsubmit = e => { e.preventDefault(); demonstracao = false; carregar(0); };
-        el('ve-demo').onclick = () => { demonstracao = true; window.EntregasMapa?.limpar(); carregar(0); };
+        el('ve-demo').onclick = () => { demonstracao = true; window.EntregasOperacao?.limpar(); window.EntregasMapa?.limpar(); carregar(0); };
         el('ve-rotas-atualizar').onclick = async () => {
             if(!permitido())return; const turno=geracao;
             el('ve-rotas-mensagem').textContent='Consultando rotas…';
@@ -50134,7 +50139,7 @@ window.EntregasAcesso = { consultar:false, editar:false, geracao:0,
             el('ve-modalidade-info').textContent=['todas','motoboy'].includes(b.dataset.veModalidade)?'Expedição do dia + Prontos para Expedir. Rotas em deslocamento permanecem visíveis.':
                 (b.dataset.veModalidade==='veppo'?'Veppo · CEP 90035-040, nº 70.':'Aéreo · CEP 92020-400, nº 45.')+' Inclua cada pedido na rota desejada, junto com Motoboy. No repasse, o ERP permanece Em trânsito.';
             geracao++;ocupado=false;el('ve-linhas').replaceChildren();el('ve-busca').value='';
-            window.EntregasGestao?.limpar();carregar(0);window.EntregasMapa?.atualizar();
+            window.EntregasGestao?.limpar();carregar(0);if(!window.EntregasOperacao)window.EntregasMapa?.atualizar();
         });
         el('ve-status').onchange = () => carregar(0);
         el('ve-anterior').onclick = () => { if(!ocupado) carregar(Math.max(0,pagina-1)); };
@@ -50143,11 +50148,21 @@ window.EntregasAcesso = { consultar:false, editar:false, geracao:0,
         el('ve-detalhe').addEventListener('close', () => { limparFoto(); limparExclusaoAvulsa(); });
         cliente()?.auth?.onAuthStateChange?.(evento => { if(evento === 'SIGNED_OUT') { window.EntregasAcesso.geracao++;window.EntregasAcesso.consultar=false;window.EntregasAcesso.editar=false;atualizarAcesso(); limparDados(); el('ve-mensagem').textContent = 'Sessão encerrada. Entre novamente para consultar.'; } });
         const anterior = window.showView;
-        window.showView = function(id) { if (id === 'view-entregas' && !permitido()) { atualizarAcesso(); return; } if(anterior) anterior.apply(this,arguments); if(id === 'view-entregas') { demonstracao = false; carregar(0); window.EntregasMapa?.atualizar(); el('ve-rotas-atualizar').click(); } };
+        window.showView = function(id) { if (id === 'view-entregas' && !permitido()) { atualizarAcesso(); return; } if(anterior) anterior.apply(this,arguments); if(id === 'view-entregas') { demonstracao = false; window.EntregasPainel.abrir(); } };
         atualizarAcesso();
     }
     window.EntregasAcesso.atualizar();
-    window.EntregasPainel = { abrir: () => { window.EntregasMapa?.atualizar(); return carregar(0); }, recarregar: () => { window.EntregasMapa?.atualizar(); return carregar(pagina); }, atualizarAcesso };
+    function abrir(p = 0) {
+        demonstracao = false;
+        if (window.EntregasOperacao) {
+            if (window.EntregasOperacao.ativa()) {
+                geracao++; ocupado = false;
+                return window.EntregasOperacao.atualizar();
+            }
+        } else window.EntregasMapa?.atualizar();
+        return carregar(p);
+    }
+    window.EntregasPainel = { abrir: () => abrir(), recarregar: () => abrir(pagina), atualizarAcesso };
     if(document.readyState === 'loading') document.addEventListener('DOMContentLoaded',iniciar); else iniciar();
 })();
 // FIM PAINEL ENTREGAS
@@ -50205,8 +50220,6 @@ window.EntregasAcesso = { consultar:false, editar:false, geracao:0,
                 if(retirar) el('ve-status').value='disponivel';
                 await window.EntregasPainel?.recarregar();
                 if (turno !== geracao || !permitido()) return;
-                el('ve-rotas-atualizar').click();
-
                 aviso(retirar ? `Pedido ${row.pedido} sem entregador e disponível para nova atribuição. Rota atualizada.` : `Pedido ${row.pedido} atribuído. Rota atualizada; use Alterar rota para ajustar a ordem.`);
             } catch(e) {
                 select.value = anterior || '';
@@ -50221,8 +50234,15 @@ window.EntregasAcesso = { consultar:false, editar:false, geracao:0,
     function editarCadastro(d=null){if(!contexto?.editar)return;geracao++;cadastro=d;operacao=crypto.randomUUID();el('ve-cadastro-titulo').textContent=d?'Editar entregador':'Novo entregador';el('ve-nome').value=d?.nome||'';el('ve-email').value=d?.email||'';el('ve-email').readOnly=!!d;el('ve-senha').value='';el('ve-senha').required=!d;el('ve-ativo').checked=d?.ativo??true;el('ve-ativo').disabled=!d;el('ve-senha-ajuda').textContent=d?'Deixe a senha vazia para manter a atual.':'Mínimo de 12 caracteres. Entregue a senha diretamente ao entregador.';el('ve-cadastro-msg').textContent='';el('ve-cadastro').showModal();}
     async function listarCadastros(){if(!permitido())return;geracao++;el('ve-cadastros-msg').textContent='Consultando…';el('ve-cadastros-lista').replaceChildren();if(!el('ve-cadastros').open)el('ve-cadastros').showModal();const turno=geracao;try{if(!await carregarContexto())return;el('ve-novo-entregador').disabled=!contexto.editar;for(const d of contexto.entregadores){const box=document.createElement('article');box.append(texto('strong',d.nome),texto('p',d.email+' · '+(d.ativo?'Ativo':'Inativo')));const b=botao('Editar / nova senha',()=>editarCadastro(d));b.disabled=!contexto.editar;box.append(b);el('ve-cadastros-lista').append(box);}el('ve-cadastros-msg').textContent=contexto.entregadores.length?'':'Nenhum entregador cadastrado.';}catch(e){if(turno===geracao)el('ve-cadastros-msg').textContent=e.message;}}
     function desenharSequencia(){el('ve-rota-sequencia').replaceChildren();sequencia.forEach((p,i)=>{const li=texto('li',`Pedido ${p.pedido} · ${p.entregue?(p.tipo_conclusao==='repasse'?'Repassado à transportadora':'Entregue'):p.cliente||'Pendente'} `);for(const [label,delta] of [['↑',-1],['↓',1]]){const b=botao(label,()=>{const j=i+delta;if(j<0||j>=sequencia.length)return;[sequencia[i],sequencia[j]]=[sequencia[j],sequencia[i]];rotaId=crypto.randomUUID();desenharSequencia();});b.setAttribute('aria-label',label==='↑'?'Mover pedido para cima':'Mover pedido para baixo');b.disabled=i+delta<0||i+delta>=sequencia.length;li.append(b);}const remover=botao('Remover',()=>{sequencia.splice(i,1);rotaId=crypto.randomUUID();desenharSequencia();});remover.disabled=!!p.entregue;li.append(remover);el('ve-rota-sequencia').append(li);});}
-    async function buscarPedidos(mais=false){const usuario=el('ve-rota-entregador').value;if(!usuario)return;const turno=geracao,q=++consulta;if(!mais){offset=0;el('ve-rota-disponiveis').replaceChildren();}el('ve-rota-msg').textContent='Consultando pedidos…';try{const rows=await rpc('ve_admin_pedidos_rota_modalidades',{p_modalidade:'todas',p_usuario:usuario,p_busca:el('ve-rota-busca').value.trim(),p_offset:offset});if(turno!==geracao||q!==consulta)return;for(const p of rows.slice(0,50)){const b=botao(`Adicionar #${p.pedido} · ${p.modalidade || 'motoboy'} · ${p.cliente}`,()=>{if(sequencia.some(x=>x.chave===p.chave))return;if(sequencia.length>=20){el('ve-rota-msg').textContent='Limite de 20 paradas.';return;}sequencia.push(p);rotaId=crypto.randomUUID();desenharSequencia();});el('ve-rota-disponiveis').append(b);}el('ve-rota-mais').hidden=rows.length<=50;offset+=50;el('ve-rota-msg').textContent=rows.length?'Selecione os pedidos e confira a ordem.':'Nenhum pedido disponível para este entregador.';}catch(e){if(turno===geracao&&q===consulta)el('ve-rota-msg').textContent=e.message;}}
-    async function abrirRota(id=null){if(!permitido())return;const turno=++geracao;try{if(!await carregarContexto())return;if(!contexto.editar)throw new Error('Seu perfil ADM não permite editar.');const rotas=await rpc('ve_admin_rotas');if(turno!==geracao)return;const r=id?rotas.find(x=>x.id===id):null;if(id&&!r)throw new Error('Rota alterada. Atualize a lista.');if(r?.iniciada_em)throw new Error('Rota em deslocamento não pode ser alterada.');el('ve-rota-entregador').replaceChildren();for(const d of contexto.entregadores.filter(x=>x.ativo)){const o=texto('option',d.nome);o.value=d.usuario;el('ve-rota-entregador').append(o);}if(r)el('ve-rota-entregador').value=r.usuario;el('ve-rota-entregador').disabled=!!r;rotaAnterior=r?.id||null;rotaId=crypto.randomUUID();sequencia=r?(r.paradas||[]).map(p=>({...p})):[];el('ve-rota-retorno-adm').checked=r?.retorno??false;el('ve-rota-busca').value='';el('ve-rota-titulo').textContent=r?'Alterar rota':'Criar rota';el('ve-rota-disponiveis').replaceChildren();el('ve-rota-msg').textContent='';desenharSequencia();el('ve-rota-editor').showModal();if(!el('ve-rota-entregador').value){el('ve-rota-msg').textContent='Cadastre um entregador ativo primeiro.';return;}await buscarPedidos();}catch(e){if(turno===geracao)el('ve-mensagem').textContent=e.message;}}
+    async function buscarPedidos(mais=false){const usuario=el('ve-rota-entregador').value;if(!usuario)return;const turno=geracao,q=++consulta;if(!mais){offset=0;el('ve-rota-disponiveis').replaceChildren();}el('ve-rota-msg').textContent='Consultando pedidos…';try{const rows=await rpc('ve_admin_pedidos_rota_modalidades',{p_modalidade:'todas',p_usuario:usuario,p_busca:el('ve-rota-busca').value.trim(),p_offset:offset});if(turno!==geracao||q!==consulta)return;for(const p of rows.slice(0,50)){const b=botao(`Adicionar #${p.pedido} · ${p.modalidade || 'motoboy'} · ${p.cliente}`,()=>{if(sequencia.some(x=>x.chave===p.chave))return;if(sequencia.length>=20){el('ve-rota-msg').textContent='Limite de 20 itens por rota.';return;}sequencia.push(p);rotaId=crypto.randomUUID();desenharSequencia();});el('ve-rota-disponiveis').append(b);}el('ve-rota-mais').hidden=rows.length<=50;offset+=50;el('ve-rota-msg').textContent=rows.length?'Selecione os pedidos e confira a ordem.':'Nenhum pedido disponível para este entregador.';}catch(e){if(turno===geracao&&q===consulta)el('ve-rota-msg').textContent=e.message;}}
+    async function abrirRota(id=null, proposta=null){if(!permitido())return;const turno=++geracao;try{if(!await carregarContexto())return;if(!contexto.editar)throw new Error('Seu perfil ADM não permite editar.');const rotas=await rpc('ve_admin_rotas');if(turno!==geracao)return;const r=id?rotas.find(x=>x.id===id):null;if(id&&!r)throw new Error('Rota alterada. Atualize a lista.');if(r?.iniciada_em)throw new Error('Rota em deslocamento não pode ser alterada.');el('ve-rota-entregador').replaceChildren();for(const d of contexto.entregadores.filter(x=>x.ativo)){const o=texto('option',d.nome);o.value=d.usuario;el('ve-rota-entregador').append(o);}if(r)el('ve-rota-entregador').value=r.usuario;el('ve-rota-entregador').disabled=!!r;rotaAnterior=r?.id||null;rotaId=crypto.randomUUID();sequencia=r?(r.paradas||[]).map(p=>({...p})):[];
+            if (proposta) {
+                const porId = new Map(sequencia.map(p => [p.chave, p]));
+                if (proposta.length !== sequencia.length || new Set(proposta).size !== sequencia.length ||
+                    proposta.some(chave => !porId.has(chave))) throw new Error('Itens alterados. Atualize a rota.');
+                sequencia = proposta.map(chave => porId.get(chave));
+            }
+            el('ve-rota-retorno-adm').checked=r?.retorno??false;el('ve-rota-busca').value='';el('ve-rota-titulo').textContent=r?'Alterar rota':'Criar rota';el('ve-rota-disponiveis').replaceChildren();el('ve-rota-msg').textContent='';desenharSequencia();el('ve-rota-editor').showModal();if(!el('ve-rota-entregador').value){el('ve-rota-msg').textContent='Cadastre um entregador ativo primeiro.';return;}await buscarPedidos();}catch(e){if(turno===geracao)el('ve-mensagem').textContent=e.message;}}
     let rotaDeslocamento = null;
     let paradasPrevisao = [], previsaoPronta = false, calculandoPrevisao = null;
     async function pedirPrevisoes(acao) {
@@ -50235,6 +50255,10 @@ window.EntregasAcesso = { consultar:false, editar:false, geracao:0,
         el('ve-previsoes').replaceChildren();
         for(const p of paradasPrevisao){
             const valor=previsoes[p.chave];if(!valor || !Number.isFinite(Date.parse(valor)))throw new Error('Previsão incompleta. Recalcule a rota.');
+            if (window.EntregasOperacao) {
+                window.EntregasOperacao.previsao(p, valor);
+                continue;
+            }
             el('ve-previsoes').append(texto('p',`Pedido ${p.pedido} · chegada prevista: ${new Date(valor).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'})}`));
         }
     }
@@ -50255,6 +50279,7 @@ window.EntregasAcesso = { consultar:false, editar:false, geracao:0,
             const rotas=await rpc('ve_admin_rotas');if(turno!==geracao)return;
             const r=rotas.find(x=>x.id===id);if(!r||r.iniciada_em)throw new Error('Rota alterada ou já em deslocamento. Atualize a consulta.');
             paradasPrevisao=r.paradas.filter(p=>!p.entregue);if(!paradasPrevisao.length)throw new Error('Não há pedidos pendentes nesta rota.');
+            window.EntregasOperacao?.resumoSaida(r);
             rotaDeslocamento=id;previsaoPronta=false;el('ve-deslocamento').showModal();await atualizarPrevisoes();
         }catch(e){if(turno===geracao)el('ve-mensagem').textContent=e.message;}
     }
@@ -50280,12 +50305,15 @@ window.EntregasAcesso = { consultar:false, editar:false, geracao:0,
                 el('ve-deslocamento').close();
                 await window.EntregasPainel?.recarregar();
                 if(turno!==geracao || !permitido()) return;
-                el('ve-rotas-atualizar').click(); el('ve-mensagem').textContent='Deslocamento confirmado. Previsões de entrega registradas.';
+                el('ve-mensagem').textContent='Deslocamento confirmado. Previsões de entrega registradas.';
             } catch(err) {if(turno===geracao)el('ve-deslocamento-msg').textContent=err.message;}
             finally {salvando=false;el('ve-deslocamento-salvar').disabled=false;}
         };
         el('ve-rota-entregador').onchange=()=>{sequencia=[];rotaAnterior=null;rotaId=crypto.randomUUID();desenharSequencia();buscarPedidos();};el('ve-rota-busca-form').onsubmit=e=>{e.preventDefault();buscarPedidos();};el('ve-rota-mais').onclick=()=>buscarPedidos(true);el('ve-rota-retorno-adm').onchange=()=>{rotaId=crypto.randomUUID();};
-        el('ve-rota-salvar').onclick=async()=>{if(salvando||!permitido())return;if(!sequencia.length){el('ve-rota-msg').textContent='Selecione ao menos um pedido.';return;}const turno=geracao;salvando=true;el('ve-rota-salvar').disabled=true;try{const r=await rpc('ve_admin_salvar_rota',{p_id:rotaId,p_usuario:el('ve-rota-entregador').value,p_ordem:sequencia.map(p=>p.chave),p_anterior:rotaAnterior,p_retorno:el('ve-rota-retorno-adm').checked});if(r.confirmado!==true)throw new Error('Rota não confirmada.');if(turno!==geracao)return;el('ve-rota-editor').close();await window.EntregasPainel?.abrir();el('ve-rotas-atualizar').click();}catch(e){if(turno===geracao)el('ve-rota-msg').textContent=e.message;}finally{salvando=false;el('ve-rota-salvar').disabled=false;}};
+        el('ve-rota-salvar').onclick=async()=>{if(salvando||!permitido())return;if(!sequencia.length){el('ve-rota-msg').textContent='Selecione ao menos um pedido.';return;}const turno=geracao;salvando=true;el('ve-rota-salvar').disabled=true;try{const r=await rpc('ve_admin_salvar_rota',{p_id:rotaId,p_usuario:el('ve-rota-entregador').value,p_ordem:sequencia.map(p=>p.chave),p_anterior:rotaAnterior,p_retorno:el('ve-rota-retorno-adm').checked});if(r.confirmado!==true)throw new Error('Rota não confirmada.');if(turno!==geracao)return;el('ve-rota-editor').close();
+            if (window.EntregasOperacao) await window.EntregasOperacao.abrirRota(el('ve-rota-entregador').value);
+            else await window.EntregasPainel?.abrir();
+        }catch(e){if(turno===geracao)el('ve-rota-msg').textContent=e.message;}finally{salvando=false;el('ve-rota-salvar').disabled=false;}};
         cliente()?.auth?.onAuthStateChange?.(e=>{if(e==='SIGNED_OUT')limpar();});
     }
     window.EntregasGestao={limpar,editarRota:abrirRota,iniciarDeslocamento,seletor,contextoLinhas:()=>rpc('ve_admin_contexto')};if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',iniciar);else iniciar();
