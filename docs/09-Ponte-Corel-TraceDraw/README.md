@@ -8,6 +8,20 @@ O grupo inicial mantém o documento conjunto. Cada modelo acrescentado recebe um
 
 Compare as revisões antes e depois de Atualizar. Verifique o recibo de cada face e o backup do nativo. A abertura no TraceDraw e a abertura no CorelDRAW são aceites distintos. Veja o [resultado da entrega e os testes pendentes](entrega-2026-12-11.md).
 
+## Reutilização de numeração do cliente · 14/12/2026
+
+**Candidata local 1.10.41.** O pedido 26701 mostrou que a Lista de Arte pode exibir o nome de uma numeração criada para outro modelo do mesmo cliente enquanto o ID ainda está vazio. A Ponte mantém a prioridade do ID salvo no modelo ou no produto de origem. Um ID informado que não existe no catálogo continua bloqueando a abertura.
+
+Na falta de ID, a Ponte permite reutilizar a numeração personalizada de outro modelo quando há uma única correspondência pelo nome normalizado, com modo de impressão e formato compatíveis e cor confirmada. O cliente comercial da proposta (`id_cliente`) deve coincidir com `Cli_Num` da numeração. Coincidência apenas com o cliente de faturamento não basta. Se o nome ainda for o ID do modelo de origem (`os_item_id`), a numeração continua reservada àquele modelo, conforme `numeracaoEhCompartilhadaDoCliente` no [painel](../../frontend/script.js).
+
+A regra vale na abertura pelo CorelDRAW e pelo TraceDraw. A consulta usa a proposta já autorizada e descarta `Cli_Num` antes de armazenar o catálogo local. A Ponte não grava vínculos no pedido nem altera a planilha. Uma nova abertura de pedido anterior também usa essa regra.
+
+O [patch](../../ferramentas/ponte-1.10.41/ponte-1.10.41.patch) e o [manifesto de hashes](../../ferramentas/ponte-1.10.41/fontes.json) partem da [fonte 1.10.40](../ponte-documentos-arte-2026-12-11.md), com o painel na base `8ef02a99`. Para recuperar a fonte anterior, aplicar o patch em sentido inverso em cópia isolada e conferir os hashes de base em UTF-8 com finais de linha LF.
+
+**Validação local.** O cenário sintético reproduziu o bloqueio na base. Na candidata passaram 330 testes, com um aviso de depreciação do cliente de testes. Dez comparações da regra de compartilhamento coincidiram com o painel. A aplicação e a reversão do patch reproduziram os quatro arquivos esperados. Para repetir a suíte, incluir `frontend/script.js` da base do painel e criar a pasta Documentos no perfil temporário. A conversão usou arquivos sintéticos e a automação do CorelDRAW foi simulada.
+
+**Pendente.** Integrar, empacotar e distribuir a versão. Após confirmar a versão ativa na estação, abrir um pedido com essa condição em cada editor e conferir frente, verso, cor e referência de numeração antes de salvar.
+
 ## Origem dos PDFs do Vibe · 14/12/2026
 
 Na abertura pelo CorelDRAW, a Ponte confere primeiro a revisão publicada e o mapa de origens do CDR. Se esses registros não identificarem a origem, a [função ponte-drive](../../supabase/functions/ponte-drive/copy.mjs) reconhece os PDFs enviados pela Lista de Arte e os gerados pelo Criador de Arte. Para dispensar o aviso de colagem, pedido, modelo e face do arquivo precisam coincidir com o destino.

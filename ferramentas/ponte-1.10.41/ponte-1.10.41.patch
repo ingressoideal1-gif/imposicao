@@ -1,0 +1,224 @@
+diff --git a/laboratorio/tracedraw/pedidos_leitura.py b/laboratorio/tracedraw/pedidos_leitura.py
+--- a/laboratorio/tracedraw/pedidos_leitura.py
++++ b/laboratorio/tracedraw/pedidos_leitura.py
+@@ -53,7 +53,7 @@
+             raise AuthError('Entre com sua conta Vibe para consultar os pedidos.')
+         return {'apikey': self.public_key, 'Authorization': 'Bearer ' + self.token}
+
+-    def list_orders(self, offset=0, number=None):
++    def _order_rows(self, offset=0, number=None):
+         if type(offset) is not int or offset < 0 or offset > 1000000:
+             raise AuthError('Pagina invalida.')
+         body = {'tipo': 'lista', 'offset': offset, 'limite': 100}
+@@ -66,9 +66,13 @@
+                                       headers=self.headers(), json=body)
+         if response.status_code != 200 or not isinstance(response.json(), list):
+             raise AuthError('Consulta nao autorizada ou indisponivel. Nenhum pedido alterado.')
++        return response.json()
++
++    def list_orders(self, offset=0, number=None):
++        rows = self._order_rows(offset, number)
+         # Expor apenas os campos necessarios para localizar um pedido.
+         return {'orders': [{k: row.get(k) for k in ('id_int', 'cliente', 'status_interno')}
+-                           for row in response.json()], 'offset': offset}
++                           for row in rows], 'offset': offset}
+
+     def models(self, number):
+         # Confirma permissao ao pedido na API existente antes da leitura de modelos.
+@@ -106,15 +110,27 @@
+
+     @etapa('consulta_pedido_catalogos')
+     def snapshot(self, number):
+-        if not self.list_orders(number=number)['orders']:
+-            raise AuthError('Pedido nao autorizado.')
+-        with self.lock:
+-            return {
++        with self.lock:
++            orders = self._order_rows(number=number)
++            if len(orders) != 1 or str(orders[0].get('id_int')) != str(number):
++                raise AuthError('Pedido nao autorizado ou ambiguo.')
++            customer = str(orders[0].get('id_cliente'))
++            snapshot = {
+                 'models': self._rows('pedidos_modelos', {'select': '*', 'id_int': 'eq.' + str(number), 'order': 'ordem.asc.nullslast,id.asc'}),
+                 'products': self._rows('produtos_proposta', {'select': 'id,id_int,id_produto,nome_produto,amostra_cor_id,amostra_num_id', 'id_int': 'eq.' + str(number)}),
+-                'numbers': self._rows('producao_numeracoes', {'select': 'id,name,tipo,print_mode,is_custom,os_item_id,formato_id,formato_ids,elements'}),
++                'numbers': self._rows('producao_numeracoes', {'select': 'id,name,tipo,print_mode,is_custom,os_item_id,formato_id,formato_ids,elements,Cli_Num'}),
+                 'colors': self._rows('producao_cores', {'select': 'id,empresa_id,name,formato_id,width_mm,height_mm'}),
+             }
++        # Guardar somente a correspondência comercial deste pedido. Cli_Num
++        # não deve expor outros clientes nem alterar assinaturas anteriores.
++        matching = []
++        valid_customer = re.fullmatch(r'[1-9][0-9]*', customer)
++        for row in snapshot['numbers']:
++            owner = row.pop('Cli_Num', None)
++            if valid_customer and row.get('is_custom') is True and str(owner) == customer:
++                matching.append(str(row['id']))
++        snapshot['customer_numbers'] = {str(number): matching}
++        return snapshot
+
+     def sample_material(self, snapshot, group, *, preview=False):
+         import json
+diff --git a/laboratorio/tracedraw/resolver_modelos.js b/laboratorio/tracedraw/resolver_modelos.js
+--- a/laboratorio/tracedraw/resolver_modelos.js
++++ b/laboratorio/tracedraw/resolver_modelos.js
+@@ -24,13 +24,20 @@
+     && c.formato_id != null && formatos.includes(String(c.formato_id)));
+ }
+
+-function numeracaoSemVinculo(modelo, corId, cor, cores, numeracoes) {
++function numeracaoSemVinculo(modelo, corId, cor, cores, numeracoes, doCliente) {
+   const nome = normalizarNome(modelo.gabarito_operacional);
+   if (!nome) return null;
+   const candidatas = numeracoes.filter(num => normalizarNome(num.name) === nome);
+   if (candidatas.length !== 1) return null;
+   const [num] = candidatas;
+-  if (!num.id || ((num.is_custom || num.os_item_id != null) && String(num.os_item_id) !== String(modelo.id))) return null;
++  if (!num.id) return null;
++  const exclusiva = num.is_custom || num.os_item_id != null;
++  const mesmoModelo = String(num.os_item_id) === String(modelo.id);
++  // Regra de numeracaoEhCompartilhadaDoCliente no painel. O nome automático
++  // igual ao ID de origem ainda reserva a numeração àquele modelo.
++  const compartilhada = num.is_custom === true && Array.isArray(doCliente) && doCliente.includes(String(num.id))
++    && (!num.os_item_id || String(num.name).trim() !== String(num.os_item_id).trim());
++  if (exclusiva && !mesmoModelo && !compartilhada) return null;
+   if (VersoDoModelo.doModo(num.print_mode) !== VersoDoModelo.normalizar(modelo.verso_tipo)) return null;
+   if (corId) {
+     return cor?.formato_id && formatosDaNumeracao(num).includes(String(cor.formato_id))
+@@ -64,7 +71,8 @@
+         return {...identity, error: 'Vínculo de produto não confirmado.'};
+       let color = data.colors.find(c => String(c.id) === String(corId));
+       if (!historical && !numId) {
+-        const vinculo = numeracaoSemVinculo(m, corId, color, data.colors, data.numbers);
++        const vinculo = numeracaoSemVinculo(m, corId, color, data.colors, data.numbers,
++          data.customer_numbers?.[String(m.id_int)]);
+         if (vinculo) {
+           numId = vinculo.numId;
+           color = vinculo.color;
+diff --git a/laboratorio/tracedraw/test_resolver_cor_formato.py b/laboratorio/tracedraw/test_resolver_cor_formato.py
+--- a/laboratorio/tracedraw/test_resolver_cor_formato.py
++++ b/laboratorio/tracedraw/test_resolver_cor_formato.py
+@@ -1,7 +1,11 @@
+ from copy import deepcopy
++import json
++import httpx
+ import pytest
+-from .importacao_pedido import select_group
++from .documentos_arte import DocumentoArte
++from .importacao_pedido import select_group, signature
+ from .oauth_local import AuthError
++from .pedidos_leitura import PedidosLeitura
+
+ def snapshot():
+     return {'models':[{'id':7,'id_int':123,'id_produto_proposta_origem':10,
+@@ -32,10 +36,8 @@
+
+
+ def test_modelo_sem_escolha_herda_ids_do_item_exato_da_proposta(monkeypatch):
+-    from .pedidos_leitura import PedidosLeitura
+-
+     source = PedidosLeitura(None, 'sintetica')
+-    monkeypatch.setattr(source, 'list_orders', lambda number: {'orders': [{'id_int': number}]})
++    monkeypatch.setattr(source, '_order_rows', lambda number: [{'id_int': number}])
+     origem = {'id': 10, 'id_int': 123, 'id_produto': 101,
+               'amostra_cor_id': 'certa', 'amostra_num_id': 'num'}
+     data = snapshot()
+@@ -62,3 +64,87 @@
+     current['models'][0]['amostra_num_id'] = 'fora-do-catalogo'
+     with pytest.raises(AuthError, match='O ID de numeração vinculado não foi encontrado no catálogo'):
+         select_group(current, 7)
++
++
++def pedido_com_exclusiva(cliente=42, titular='42', *, pedidos=None):
++    data = snapshot()
++    data['models'][0].update(amostra_num_id=None, verso_tipo='FRENTE E VERSO', quantidade=1100)
++    data['numbers'][0].update(is_custom=True, os_item_id='6', print_mode='duplex', Cli_Num=titular)
++    propostas = [{'id_int': 123, 'id_cliente': cliente, 'id_faturado': 99}] if pedidos is None else pedidos
++
++    def responder(request):
++        if request.url.path.endswith('/propostas/consultar'):
++            assert json.loads(request.content)['numeros'] == [123]
++            return httpx.Response(200, json=propostas)
++        assert request.method == 'GET'
++        tabela = request.url.path.split('/')[-1]
++        rows = data[{'pedidos_modelos': 'models', 'produtos_proposta': 'products',
++                     'producao_cores': 'colors', 'producao_numeracoes': 'numbers'}[tabela]]
++        campos = request.url.params['select']
++        if campos != '*':
++            rows = [{k: row.get(k) for k in campos.split(',')} for row in rows]
++        return httpx.Response(200, json=rows)
++
++    with httpx.Client(transport=httpx.MockTransport(responder)) as client:
++        source = PedidosLeitura(client, 'sintetica')
++        source.token = 'sintetico'
++        assert all('id_cliente' not in p for p in source.list_orders(number=123)['orders'])
++        return source.snapshot(123)
++
++
++def test_exclusiva_de_outro_modelo_do_cliente_comercial():
++    data = pedido_com_exclusiva()
++    before = deepcopy(data)
++    for doc in ('produto-101', 'modelo-7'):
++        row, = DocumentoArte(doc, (7,)).selecionar(data, 7)
++        assert (row['num_id'], row['cor_id'], row['modo'], row['quantidade']) == ('num', 'certa', 'duplex', 1100)
++    assert data == before
++    assert 'Cli_Num' not in data['numbers'][0]
++
++
++@pytest.mark.parametrize('cliente,titular', [(43, '42'), (42, '99'), (None, None), (0, '0'),
++                                            (42, None), (None, '42'), (' ', ' '), (True, True)])
++def test_exclusiva_de_outro_modelo_exige_cliente_comercial_confirmado(cliente, titular):
++    with pytest.raises(AuthError, match='Numeração sem ID vinculado'):
++        select_group(pedido_com_exclusiva(cliente, titular), 7)
++
++
++@pytest.mark.parametrize('falha', ['formato', 'modo', 'duplicada', 'pedido', 'privada'])
++def test_exclusiva_do_cliente_nao_dispensa_compatibilidade(falha):
++    data = pedido_com_exclusiva()
++    if falha == 'formato':
++        data['numbers'][0]['formato_ids'] = ['desconhecido']
++    elif falha == 'modo':
++        data['numbers'][0]['print_mode'] = 'front'
++    elif falha == 'duplicada':
++        data['numbers'].append({**data['numbers'][0], 'id': 'outra'})
++    elif falha == 'privada':
++        data['models'][0]['gabarito_operacional'] = '6'
++        data['numbers'][0]['name'] = ' 6 '
++    else:
++        data['models'][0]['id_int'] = 124
++    with pytest.raises(AuthError, match='Numeração sem ID vinculado'):
++        select_group(data, 7)
++
++
++def test_nome_numerico_distinto_da_origem_e_compartilhado():
++    data = pedido_com_exclusiva()
++    data['models'][0]['gabarito_operacional'] = '2026'
++    data['numbers'][0]['name'] = '2026'
++    assert select_group(data, 7)[0]['num_id'] == 'num'
++
++
++def test_titular_do_catalogo_nao_altera_assinatura_de_id_explicito():
++    data = pedido_com_exclusiva(cliente=43)
++    data['models'][0]['amostra_num_id'] = 'num'
++    data['models'][0]['gabarito_operacional'] = 'Texto legado'
++    old = {k: data[k] for k in ('numbers', 'products', 'models', 'colors')}
++    assert 'Cli_Num' not in old['numbers'][0]
++    assert select_group(data, 7)[0]['num_id'] == 'num'
++    assert signature(data, select_group(data, 7)) == signature(old, select_group(old, 7))
++
++
++@pytest.mark.parametrize('ids', [[], [124], [123, 123]])
++def test_pedido_ausente_divergente_ou_ambiguo_nao_libera_catalogo(ids):
++    with pytest.raises(AuthError, match='Pedido nao autorizado'):
++        pedido_com_exclusiva(pedidos=[{'id_int': i, 'id_cliente': 42} for i in ids])
+diff --git a/ponte_imposition/runtime.py b/ponte_imposition/runtime.py
+--- a/ponte_imposition/runtime.py
++++ b/ponte_imposition/runtime.py
+@@ -5,7 +5,7 @@
+ import sys
+ import threading
+
+-VERSION = '1.10.40'
++VERSION = '1.10.41'
+
+
+ def resource_root():
