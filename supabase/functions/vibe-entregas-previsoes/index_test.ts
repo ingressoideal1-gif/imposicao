@@ -29,3 +29,25 @@ Deno.test('Veppo ocupa uma parada e recebe uma previsao para todos os pedidos do
  const r=previsoes(agrupado,{routes:[{legs:[{duration:'600s'},{duration:'1200s'}]}]});
  check(r.a===r.b);check(r.c==='2026-10-19T12:35:00.000Z');
 });
+
+for(const modo of ['horario','incompleta','negada','retorno'])Deno.test('Otimizar sem gravar · '+modo,async()=>{
+ const paradas=[...ctx.paradas,{chave:'c',pedido:3,endereco:'Destino C',agendada_em:'2026-10-19T12:12:00Z'}];
+ let chamadas=0;
+ const fetcher:typeof fetch=async(input,init)=>{
+  if(String(input).endsWith('/user'))return Response.json({id});
+  if(String(input).endsWith('/ve_admin_otimizacao'))return Response.json({...ctx,paradas,retorno:modo==='retorno'},{status:modo==='negada'?403:200});
+  check(String(input).includes('googleapis'));chamadas++;
+  const b=JSON.parse(String(init?.body));
+  check(b.routingPreference==='TRAFFIC_AWARE');
+  const volta=modo==='retorno';
+  check((b.destination.address===ctx.origem)===volta);
+  const legs=Array.from({length:volta?4:3},()=>({duration:b.intermediates[0].address==='Destino C'?'660s':'600s'}));
+  return Response.json({routes:[{legs,optimizedIntermediateWaypointIndex:modo==='incompleta'?[0,0]:volta?[1,0,2]:[1,0]}]});
+ };
+ const resp=await atender(new Request('https://teste.invalid',{method:'POST',headers:{Authorization:'Bearer teste'},body:JSON.stringify({id,acao:'otimizar'})}),fetcher,n=>n==='VIBE_ROUTES_ENABLED'?'true':'teste');
+ check(chamadas===(modo==='negada'?0:3));
+ if(modo==='negada'||modo==='incompleta'){check(resp.status===(modo==='negada'?409:502));return;}
+ const r=await resp.json();
+ check(r.atual.atrasados===1&&r.melhor.atrasados===0&&r.melhor.ordem.join()==='c,a,b');
+ check(r.melhor.segundos===(modo==='retorno'?3540:2580));
+});
