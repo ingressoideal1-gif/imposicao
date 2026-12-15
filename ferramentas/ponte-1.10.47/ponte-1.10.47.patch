@@ -1,0 +1,679 @@
+diff --git a/laboratorio/tracedraw/atualizacao_por_modelo.py b/laboratorio/tracedraw/atualizacao_por_modelo.py
+--- a/laboratorio/tracedraw/atualizacao_por_modelo.py
++++ b/laboratorio/tracedraw/atualizacao_por_modelo.py
+@@ -87,6 +87,12 @@
+     return signatures
+
+
++def _arquivo_confirmado(url, bucket, digest, ext):
++    return (isinstance(url, str) and isinstance(digest, str) and re.fullmatch('[0-9a-f]{64}', digest)
++            and url.startswith(BASE+'/storage/v1/object/public/'+bucket+'/tracedraw/')
++            and url.endswith('-'+digest+ext))
++
++
+ class PlanoAtualizacao:
+     def __init__(self, source, snapshot, group, states, protected):
+         self.bases = {str(r['id']):r for r in snapshot['models']}
+@@ -101,6 +107,15 @@
+         # A proteção vem da consulta atual. O mapa salvo pode anteceder a aprovação.
+         # Documento.saidas mantém os índices de todas as páginas, inclusive as omitidas.
+         return tuple(replace(m, aprovado=m.id in self.protected) for m in models)
++
++    def mesmo_verso(self, model, url, content):
++        manifest = self.states[int(model)].get('manifesto') or {}
++        digest = ((manifest.get('hashes') or {}).get('back') or {}).get('pdf')
++        if (url != self.bases[model].get('verso_arte_url')
++                or not _arquivo_confirmado(url, 'artes', digest, '.pdf')):
++            return False
++        return (sha256(content).hexdigest() == digest
++                or hash_pdf(content) == (manifest.get('estrutura_pdf_v2') or {}).get('back'))
+
+     def conferir(self, model, pdfs):
+         if model in self.protected:
+@@ -120,12 +135,9 @@
+             linked_sample = base.get(prefix + 'amostra_arte_base64')
+             prior = previous.get(face, {})
+             raw_digest, sample_digest = prior.get('pdf'), prior.get('sample')
+-            def matches(url, bucket, digest, ext):
+-                return (isinstance(url, str) and isinstance(digest, str) and re.fullmatch('[0-9a-f]{64}', digest)
+-                        and url.startswith(BASE+'/storage/v1/object/public/'+bucket+'/tracedraw/')
+-                        and url.endswith('-'+digest+ext))
+-            bound = matches(linked_pdf, 'artes', raw_digest, '.pdf')
+-            valid_samples = valid_samples and bool(matches(linked_sample, 'amostras_renderizadas', sample_digest, '.png'))
++            bound = _arquivo_confirmado(linked_pdf, 'artes', raw_digest, '.pdf')
++            valid_samples = valid_samples and bool(_arquivo_confirmado(
++                linked_sample, 'amostras_renderizadas', sample_digest, '.png'))
+             equal = bound and (sha256(content).hexdigest() == raw_digest or hashes[face] == old_structure.get(face))
+             if equal:
+                 confirmed[face] = raw_digest
+diff --git a/laboratorio/tracedraw/catalogo.py b/laboratorio/tracedraw/catalogo.py
+--- a/laboratorio/tracedraw/catalogo.py
++++ b/laboratorio/tracedraw/catalogo.py
+@@ -165,10 +165,13 @@
+             if self.source_guard is None:
+                 raise AuthError('Revalidacao dos modelos oficiais indisponivel.')
+             guard = lambda: self.source_guard(record['source'])
++        baseline = (record.get('source') or {}).get('baseline_snapshot') or {}
++        sources = {str(r['id']):{'front':r.get('arte_url'), 'back':r.get('verso_arte_url')}
++                   for r in baseline.get('models', ())}
+         return EdicaoLocal(self.root / document_id, self.storage, self.converter, self.executable,
+                            seed=record['seed'], modelos=modelos, namespace=document_id, guard=guard, nomes=record.get('nomes'),
+                            allow_approved_lab=self.allow_approved_lab, local_seed_hash=record['sha256'] if record.get('local_seed') else None,
+-                           blank_models=record.get('blank_models', ()), blank_backs=record.get('blank_backs', ()))
++                           blank_models=record.get('blank_models', ()), sources=sources)
+
+     def action(self, model_key, action, revision=None):
+         editor = self.editor(model_key)
+diff --git a/laboratorio/tracedraw/edicao_local.py b/laboratorio/tracedraw/edicao_local.py
+--- a/laboratorio/tracedraw/edicao_local.py
++++ b/laboratorio/tracedraw/edicao_local.py
+@@ -18,7 +18,7 @@
+
+ class EdicaoLocal:
+     def __init__(self, root, storage, converter, executable, *, seed=SEED, modelos=None, namespace='edicao-teste', guard=None,
+-                 nomes=None, allow_approved_lab=False, local_seed_hash=None, blank_models=(), blank_backs=()):
++                 nomes=None, allow_approved_lab=False, local_seed_hash=None, blank_models=(), sources=None):
+         if not re.fullmatch(r'[a-z0-9_-]{1,24}', namespace):
+             raise AuthError('Identidade local de documento invalida.')
+         self.seed, self.namespace = seed, namespace
+@@ -27,7 +27,7 @@
+         self.allow_approved_lab = allow_approved_lab
+         self.local_seed_hash = local_seed_hash
+         self.blank_models = tuple(blank_models)
+-        self.blank_backs = set(blank_backs)
++        self.sources = sources or {}
+         self.modelos = tuple(modelos) if modelos is not None else (
+             Modelo('sintetica', 'teste', 'triband', 'aprovado', Modo.DUPLEX, aprovado=True),
+             Modelo('sintetica', 'teste', 'triband', 'pendente', Modo.DUPLEX))
+@@ -187,15 +187,11 @@
+                         and expected_models.issubset(data.get('model_artifacts', {}))):
+                     return {'message': 'Arquivo salvo sem novas alteracoes.', 'revision': data['revision']}
+                 candidate = preparar_candidato(self.file, mapa, self.converter, **options)
+-                if self.blank_models:
+-                    from ponte_imposition.corel_geometry import pdf_has_art
+-                    for model in self.blank_models:
+-                        if model in self.blank_backs and model in candidate['pdfs']:
+-                            back = candidate['pdfs'][model].get('verso')
+-                            if not back or not pdf_has_art(back):
+-                                raise AuthError(f'Modelo {model}: insira a arte de verso no TraceDraw antes de Atualizar.')
+-                        if model in candidate['pdfs'] and not any(pdf_has_art(pdf) for pdf in candidate['pdfs'][model].values()):
+-                            raise AuthError(f'O modelo {model} está sem arte. Insira a arte no TraceDraw e salve antes de Atualizar.')
++                pending_art = []
++                if self.blank_models or self.sources:
++                    from ponte_imposition.corel_native_copy import select_artwork
++                    pending_art = select_artwork(self.modelos, candidate['pdfs'], 'TraceDraw',
++                                                 self.blank_models, self.sources)
+                 if data.get('export_policy')==EXPORT_POLICY and candidate['sha256_nativo'] == data['sha256'] and (not self.allow_approved_lab or expected_models.issubset(data.get('model_artifacts',{}))):
+                     return {'message': 'Nenhuma alteracao salva no arquivo. Use Ctrl+S no TraceDraw antes de atualizar.',
+                             'revision': data['revision']}
+@@ -221,7 +217,7 @@
+                 data['pending'] = {'revision': revision, 'sha256': candidate['sha256_nativo'], 'parts': parts,
+                                    'export_policy':EXPORT_POLICY,
+                                    'experimental_approved': self.allow_approved_lab,
+-                                   'reference_manifest':reference}
++                                   'reference_manifest':reference, 'pending_art_models':pending_art}
+                 self.put(db, data)
+         # A preparacao ja foi persistida. Falha remota nao altera a revisao ativa.
+         with self.connect() as db:
+@@ -253,6 +249,7 @@
+                    'export_policy':pending.get('export_policy'),
+                    'native_operation': pending['parts'][0]['operation'], 'pending': None,
+                    'reference_manifest':pending.get('reference_manifest'),
++                   'pending_art_models':pending.get('pending_art_models', []),
+                    'experimental_approved':pending.get('experimental_approved',False),
+                    'receipts': receipts, 'contract': self.contract,
+                    'model_artifacts': {m.id: {part['face']: part['operation'] for part in pending['parts']
+diff --git a/laboratorio/tracedraw/producao_local.py b/laboratorio/tracedraw/producao_local.py
+--- a/laboratorio/tracedraw/producao_local.py
++++ b/laboratorio/tracedraw/producao_local.py
+@@ -511,7 +511,7 @@
+         with editor.connect() as db:state=editor.load(db)
+         drafts=[];unchanged=[]
+         for row in group:
+-            if plan and int(row['id']) not in plan.changed:
++            if row['id'] in state.get('pending_art_models', ()) or (plan and int(row['id']) not in plan.changed):
+                 unchanged.append(int(row['id']))
+                 continue
+             if row['id'] in protected:
+diff --git a/ponte_imposition/corel_native_copy.py b/ponte_imposition/corel_native_copy.py
+--- a/ponte_imposition/corel_native_copy.py
++++ b/ponte_imposition/corel_native_copy.py
+@@ -82,7 +82,7 @@
+     return next(iter(origins)) if len(origins) == 1 else None
+
+
+-def validate_provisional_art(model, pdfs, editor):
++def validate_provisional_art(model, pdfs, editor, *, allow_pending=False):
+     # Alguns modos guardam frente e verso no mesmo PDF intercalado.
+     page_faces = (['front' if index % 2 == 0 else 'back' for index in range(model.paginas)]
+                   if model.modo == Modo.ALTERNADO else faces(model))
+@@ -93,15 +93,51 @@
+                 if any(kind != 'ignore-text' and page.rect.intersects(fitz.Rect(bounds))
+                        for kind, bounds in page.get_bboxlog()):
+                     missing.discard(page_faces[index])
++    if allow_pending and missing == set(page_faces):
++        return False
++    if model.modo == Modo.DUPLEX and not model.multipaginas:
++        # A página continua no PDF para a composição da cor e da numeração.
++        missing.discard('back')
+     if missing:
+         labels = ' e '.join(label for face, label in (('front', 'frente'), ('back', 'verso'))
+                            if face in missing)
+-        orientation = (' Se a face usa somente cor ou numeração do gabarito, confira a prévia e '
+-                       'use Marcar Pronto na Lista de Arte.' if not model.multipaginas else '')
+-        reason = ('está com o verso em branco' if missing == {'back'} and not model.multipaginas
+-                  else 'foi acrescentado sem arte de origem')
+-        raise AuthError(f'O modelo {model.id} {reason}. '
+-                        f'Insira a arte de {labels} no {editor} antes de Atualizar.{orientation}')
++        raise AuthError(f'O modelo {model.id} foi acrescentado sem arte de origem. '
++                        f'Insira a arte de {labels} no {editor} antes de Atualizar.')
++    return True
++
++
++def select_artwork(models, parts, editor, provisional, sources, plan=None):
++    """Filtra apenas os PDFs. O documento nativo e os índices de página continuam completos."""
++    from .corel_geometry import pdf_has_art
++
++    pending = []
++    for model in models:
++        key = model.id
++        if key not in parts or (plan and model.aprovado):
++            continue
++        links = sources.get(key, {})
++        base = plan.bases.get(key, {}) if plan else {}
++        back = base.get('verso_arte_url') or links.get('back')
++        front = base.get('arte_url') or links.get('front')
++        simple = not model.multipaginas and model.modo in (Modo.FRENTE, Modo.DUPLEX)
++        unlinked = simple and not front and not back
++        if key in provisional or (unlinked and key in sources):
++            if not validate_provisional_art(model, parts[key], editor, allow_pending=unlinked):
++                pending.append(key)
++                continue
++        if simple and back and 'verso' in parts[key] and not pdf_has_art(parts[key]['verso']):
++            # Um verso sem desenho já publicado pode acompanhar uma nova edição da frente.
++            if not plan or not plan.mesmo_verso(key, back, parts[key]['verso']):
++                raise AuthError(f'O modelo {key} tem arte de verso vinculada. '
++                                f'Confira o verso no {editor} antes de Atualizar.')
++            if not pdf_has_art(parts[key]['arte']):
++                raise AuthError(f'O modelo {key} está sem arte. Confira a frente no {editor} antes de Atualizar.')
++    if pending and len(pending) == len(parts):
++        raise AuthError(f'O modelo {pending[0]} está sem arte de origem. '
++                        f'Insira a arte de frente no {editor} antes de Atualizar.')
++    for key in pending:
++        del parts[key]
++    return pending
+
+
+ def _confirmed_map(raw_models, pages):
+diff --git a/ponte_imposition/corel_service.py b/ponte_imposition/corel_service.py
+--- a/ponte_imposition/corel_service.py
++++ b/ponte_imposition/corel_service.py
+@@ -38,7 +38,7 @@
+ from .corel_pdf_fonts import selection as pdf_font_selection, as_curves, library_candidates
+ from .remote_drive import RemoteDrive
+ from .corel_native_copy import (
+-    document_path, inspect_copy, compose_copy, resize_copy, reconciliation_blanks, validate_provisional_art, inherited_model,
++    document_path, inspect_copy, compose_copy, resize_copy, reconciliation_blanks, select_artwork, inherited_model,
+     etapa_abertura, check_pending_copy, verify_marker_recovery,
+ )
+ from .deferred_archive import DeferredArchive
+@@ -261,15 +261,12 @@
+         for model,faces in document.saidas(include_approved=plan is None).items():
+             for face,indices in faces.items():
+                 parts[model][face]=crop_pdf(parts[model][face],[self.record['pages'][i].get('print_box') for i in indices])
+-        provisional = set(self.record.get('blank_models', ()))
+-        for model in models:
+-            if plan and model.aprovado:
+-                continue
+-            if model.id in provisional:
+-                validate_provisional_art(model, parts[model.id], 'CorelDRAW')
+-            if plan:
+-                plan.conferir(model.id, {'front' if face=='arte' else 'back':content
+-                                         for face,content in parts[model.id].items()})
++        pending = select_artwork(models, parts, 'CorelDRAW', self.record.get('blank_models', ()),
++                                 self.record.get('sources', {}), plan)
++        if plan:
++            for key, files in parts.items():
++                plan.conferir(key, {'front' if face=='arte' else 'back':content
++                                    for face,content in files.items()})
+         if plan and not plan.changed:
+             return
+         operation = 'corel-' + self.root.name + '-r' + str(number) + '-' + uuid4().hex
+@@ -294,12 +291,13 @@
+         self.record.pop('omitted_models', None)
+         if plan:
+             self.record['export_hashes'].update(plan.published_hashes)
+-            self.record['omitted_models'] = [m.id for m in models if m.aprovado]
++        if pending or plan:
++            self.record['omitted_models'] = pending + [m.id for m in models if plan and m.aprovado]
+         save_document_map(self.root / 'documento.json', self.record)
+         self.storage.upload_many(uploads)
+         state = {'revision':number, 'sha256':sha256(native).hexdigest(), 'native_operation':operation,
+                  'export_pages':export_pages(self.record['pages']),
+-                 'model_artifacts':artifacts, 'pages':[{k:p[k] for k in ('id','largura_pt','altura_pt')} for p in self.record['pages']]}
++                 'model_artifacts':artifacts, 'pending_art_models':pending, 'pages':[{k:p[k] for k in ('id','largura_pt','altura_pt')} for p in self.record['pages']]}
+         with self.connect() as db:
+             db.execute('INSERT OR REPLACE INTO state VALUES(1,?)',(json.dumps(state),))
+
+@@ -685,7 +683,7 @@
+                 backs = compose_copy(self,group,root,record,path,labels,plan['infos'],geometries=geometries)
+                 result = self.open_document(snapshot,group,{**data,'origin':'disk'},current)
+                 if backs:
+-                    result['message'] += ' Frente preservada. Insira a arte no verso em branco antes de Atualizar.'
++                    result['message'] += ' Frente preservada. O verso em branco pode usar apenas a cor e a numeração.'
+                 return result
+         etapa_abertura('conferir o documento local no CorelDRAW')
+         if origin is None and not removed_links and (not found or found[1]['models']==current_map) and self.adapter.call('is_open',path):
+@@ -779,7 +777,7 @@
+                          recovered=recovered['content'] if recovered else None, geometries=geometries)
+             result=self.open_document(snapshot,group,{**data,'origin':'disk'},current)
+             ids=', '.join(sorted(blank_models))
+-            result['message']+=f' Modelos sem origem confirmada ({ids}): confira e insira a arte nas páginas acrescentadas antes de Atualizar.'
++            result['message']+=f' Confira as páginas dos modelos sem origem confirmada ({ids}). Os que ficarem sem arte permanecerão pendentes.'
+             return result
+         if content is None and record and not compatible_map(record['models'], current_map):
+             reconcile_blanks = reconciliation_blanks(record, group)
+@@ -791,10 +789,10 @@
+             result = self.open_document(snapshot, group, {**data, 'origin':'disk'}, current)
+             result['message'] += ' Cópia preparada com os modelos atuais. Confira as páginas antes de Atualizar.'
+             if backs:
+-                result['message'] += ' Frente preservada. Insira a arte no verso em branco antes de Atualizar.'
++                result['message'] += ' Frente preservada. O verso em branco pode usar apenas a cor e a numeração.'
+             if reconcile_blanks:
+                 ids = ', '.join(sorted(reconcile_blanks))
+-                result['message'] += f' Insira a arte nas páginas dos novos modelos ({ids}) antes de Atualizar.'
++                result['message'] += f' Confira os novos modelos ({ids}). Os que ficarem sem arte permanecerão pendentes.'
+             return result
+         template = None
+         if data.get('gabarito') is True:
+@@ -1046,7 +1044,7 @@
+         if template_message:opened['message'] += ' ' + template_message
+         if data.get('origin') == 'pdf' and record.get('blank_models'):
+             ids = ', '.join(record['blank_models'])
+-            opened['message'] += f' Insira a arte nas páginas dos modelos sem PDF ({ids}) antes de Atualizar.'
++            opened['message'] += f' Confira os modelos sem PDF ({ids}). Os que ficarem sem arte permanecerão pendentes.'
+         opened['message'] += sync_message + inheritance_notice(group, record)
+         if recovery:
+             opened['message'] += ' Cópia de trabalho criada pelos PDFs vigentes. Confira as páginas antes de Atualizar.'
+diff --git a/ponte_imposition/runtime.py b/ponte_imposition/runtime.py
+--- a/ponte_imposition/runtime.py
++++ b/ponte_imposition/runtime.py
+@@ -6,7 +6,7 @@
+ import sys
+ import threading
+
+-VERSION = '1.10.46'
++VERSION = '1.10.47'
+
+
+ def resource_root():
+diff --git a/ponte_imposition/tracedraw_cdr.py b/ponte_imposition/tracedraw_cdr.py
+--- a/ponte_imposition/tracedraw_cdr.py
++++ b/ponte_imposition/tracedraw_cdr.py
+@@ -21,7 +21,7 @@
+ from laboratorio.tracedraw.oauth_local import AuthError
+ from .corel_color import load_colors, load_editing_geometries
+ from .corel_geometry import PT, expand_pdf, is_editing_size, on_page, page_placement
+-from .corel_native_copy import copy_adds_back, faces, inherited_model, mapped_pages, validate_provisional_art
++from .corel_native_copy import copy_adds_back, faces, inherited_model, mapped_pages, select_artwork
+ from .remote_drive import RemoteDrive
+
+
+@@ -817,9 +817,9 @@
+     if record.get('blank_models'):
+         pending = ', '.join(record['blank_models'])
+         if len(group) == 1 and group[0]['modo'] == 'duplex' and (group[0]['frente'] or record.get('inherited_model')):
+-            message += ' Confira a frente e insira a arte no verso antes de Atualizar.'
++            message += ' Confira a frente. O verso pode usar apenas a cor e a numeração.'
+         else:
+-            message += f' Confira e insira a arte nas páginas acrescentadas dos modelos {pending}.'
++            message += f' Confira os modelos {pending}. Os que ficarem sem arte permanecerão pendentes.'
+     provisional = set(record.get('blank_models', ()))
+     skipped = record.get('unsynced_faces', {})
+     confirmed_sources = {row[3]: {face: row[index] for face, index in (('front', 6), ('back', 7))
+@@ -861,21 +861,17 @@
+         models = plan.modelos_para_saida(models)
+     mapping = Documento(models,tuple(Pagina(p['id'],p['largura_pt'],p['altura_pt']) for p in expected))
+     separated = separar_pdf(pdf.read_bytes(),mapping,dimension_tolerance=.15,include_approved=plan is None)
+-    files = {}
+-    blank_models = set(record.get('blank_models', ()))
+-    model_by_id = {model.id: model for model in models}
+     for model, faces_out in mapping.saidas(include_approved=plan is None).items():
+-        files[model] = {}
+-        parts = {}
+         for face,indices in faces_out.items():
+             part = crop_pdf(separated[model][face],[expected[i].get('print_box') for i in indices])
+             report = inspect_pdf(part)
+             if not report['icc_expected'] or report['pdfx_declaration'] not in ('PDF/X-1a:2001','PDF/X-1a:2003'):
+                 raise AuthError('O PDF do TraceDraw não atende ao perfil de impressão do pedido.')
+-            parts[face] = part
+-            files[model]['front' if face=='arte' else 'back'] = data_url(part)
+-        if model in blank_models:
+-            validate_provisional_art(model_by_id[model], parts, 'TraceDraw')
++            separated[model][face] = part
++    sources = {row[3]:{'front':row[6], 'back':row[7]} for row in record.get('sources', ())}
++    select_artwork(models, separated, 'TraceDraw', record.get('blank_models', ()), sources, plan)
++    files = {key:{'front' if face=='arte' else 'back':data_url(part)
++                  for face,part in parts.items()} for key,parts in separated.items()}
+     if source.read_bytes()!=native:
+         raise AuthError('O arquivo mudou durante a exportação. Salve e clique em Atualizar novamente.')
+     return native, files
+@@ -911,10 +907,10 @@
+         plan = PlanoAtualizacao(service.source, snapshot, group, states, protected)
+     with tempfile.TemporaryDirectory() as folder:
+         native, files = export_saved(service.catalog.converter, output, record, models, Path(folder), plan)
+-    changed = ids
++    changed = [i for i in ids if str(i) in files]
+     if plan:
+         for row in group:
+-            if row['id'] in protected:
++            if row['id'] in protected or row['id'] not in files:
+                 files.pop(row['id'], None)
+                 continue
+             parts = {face:ProductionLocal.decode(url, 'application/pdf') for face,url in files[row['id']].items()}
+diff --git a/tests/test_corel_reconciliar_modelos.py b/tests/test_corel_reconciliar_modelos.py
+--- a/tests/test_corel_reconciliar_modelos.py
++++ b/tests/test_corel_reconciliar_modelos.py
+@@ -158,7 +158,7 @@
+     assert json.loads(manifest.read_bytes()) == old_record
+
+
+-def test_reconstruir_do_pdf_exige_arte_nas_paginas_sem_origem(tmp_path, monkeypatch):
++def test_reconstruir_do_pdf_recusa_apagar_verso_vinculado(tmp_path, monkeypatch):
+     service, group, snapshot, path, _ = grupo_alterado(tmp_path, monkeypatch, 'disk', acrescentar=True)
+     manifest = path.with_name('documento.json')
+     old_manifest = manifest.read_bytes()
+@@ -184,7 +184,7 @@
+     restored = drive_document_map(service.native_metadata(), contract(group[0]))
+     assert restored['blank_models'] == ['10']
+     editor = service.catalog.editor(path.parent.name)
+-    with pytest.raises(AuthError, match='modelo 10.*sem arte'):
++    with pytest.raises(AuthError, match='modelo 9.*verso vinculada'):
+         editor.update(0)
+     service.storage.upload_many.assert_not_called()
+
+@@ -306,9 +306,11 @@
+     output.write_bytes(b'frente e verso editados')
+     service.open_document({'models':[]}, group, {'model':int(model), 'origin':'disk'}, {})
+     assert len(built) == 1 and output.read_bytes() == b'frente e verso editados'
+-    with pytest.raises(AuthError, match='arte de verso'):
+-        service.catalog.editor(output.parent.name).update(0)
+-    service.storage.upload_many.assert_not_called()
++    service.catalog.editor(output.parent.name).update(0)
++    uploads, = service.storage.upload_many.call_args.args
++    assert [part[1] for part in uploads] == ['native', 'art_front', 'art_back']
++    with fitz.open(uploads[-1][2]) as pdf:
++        assert len(pdf) == 1 and not pdf[0].get_bboxlog()
+
+
+ @pytest.mark.parametrize('change', ['front', 'back', 'mode', 'paged', 'approved'])
+diff --git a/tests/test_documentos_arte_v2.py b/tests/test_documentos_arte_v2.py
+--- a/tests/test_documentos_arte_v2.py
++++ b/tests/test_documentos_arte_v2.py
+@@ -514,3 +514,139 @@
+         assert svc.repository.upload_verified.call_count==count
+     assert sent['confirmed'] and sent['models']==[1] and len(sent['receipts'])==1
+     assert (snapshot['models'][1],states[2])==saved_b
++
++
++@pytest.mark.parametrize('editor', ['tracedraw', 'coreldraw'])
++@pytest.mark.parametrize('linked', [False, True])
++def test_duplex_sete_modelos_so_a_primeira_frente(tmp_path, monkeypatch, editor, linked):
++    from laboratorio.tracedraw.importacao_pedido import contract
++    from laboratorio.tracedraw.test_previa import pdf
++    from ponte_imposition.corel_service import model_data
++    from ponte_imposition.corel_geometry import pdf_has_art
++    from ponte_imposition.corel_native_copy import document_path
++
++    ids = tuple(range(1, 8))
++    scope = DocumentoArte('produto-42', ids)
++    snapshot = pedido()
++    snapshot['numbers'][0]['print_mode'] = 'duplex'
++    snapshot['models'] = [dict(snapshot['models'][0], id=i, arte_url=None, status_arte='PENDENTE',
++                               verso_amostra_arte_base64='previa-do-gabarito.png') for i in ids]
++    if linked:
++        snapshot['models'][0]['verso_arte_url'] = 'arte-vigente.pdf'
++    group = scope.selecionar(snapshot, '1')
++    models = tuple(map(contract, group))
++    cls = CorelProduction if editor == 'coreldraw' else ProductionLocal
++    svc = cls.__new__(cls)
++    svc.root, svc.active_document, svc.lock = tmp_path, scope, RLock()
++    svc.storage, svc.source = Mock(), Mock()
++    svc.storage.group = group
++    svc.source._rows.return_value = [dict(id=5, width_mm=80, height_mm=30)]
++    svc.source.sample_material.side_effect = lambda _, rows: [
++        {'id':r['id'], 'num':{'id':6, 'print_mode':'duplex'}} for r in rows]
++    svc.source.snapshot.return_value = snapshot
++    svc.pending = tmp_path/'pendentes'
++    svc.pending.mkdir()
++    svc.importer = SimpleNamespace(direct_update=True, reconcile_models=False)
++    states = {i:{} for i in ids}
++    svc.state = lambda order, model:states[model]
++    svc.save_opening(23, {str(r['id']):svc.member_version(r, {}) for r in snapshot['models']})
++    with fitz.open(stream=pdf(pages=14), filetype='pdf') as doc:
++        for page in doc:
++            if page.number:
++                for ref in page.get_contents():
++                    doc.update_stream(ref, b'')
++        edited = doc.tobytes()
++        pages = [dict(id=p.number+1, largura_pt=p.rect.width, altura_pt=p.rect.height) for p in doc]
++    native = json.dumps({'format_version':2, 'pages':[
++        dict(id=p['id'], size={'width':80,'height':30}, layers=[]) for p in pages]}).encode()
++    receipt = dict(id=str(uuid4()), staged=True, storage='supabase-private',
++                   sha256=sha256(native).hexdigest(), size=len(native))
++    record = dict(pages=pages, blank_models=[str(i) for i in ids if not (linked and i == 1)])
++    if editor == 'coreldraw':
++        svc.adapter = Mock()
++        svc.catalog = CorelCatalog(tmp_path/'catalogo', svc.storage, svc.adapter)
++        folder = svc.catalog.root/('a'*24)
++        folder.mkdir()
++        record.update(models=model_data(models),
++                      sources={r['id']:{'front':None, 'back':r['verso']} for r in group})
++        link = folder/'documento.json'
++        link.write_text(json.dumps(record))
++        document_path(folder,record,'23').write_bytes(native)
++
++        def export(action, source, output, *args):
++            assert action == 'export'
++            output.write_bytes(edited)
++            return native
++
++        def upload(parts):
++            assert [kind for _,kind,_,_ in parts] == ['native','art_front','art_back']
++            for alias, kind, path, digest in parts:
++                contents[alias] = (path.read_bytes(), receipt if kind=='native' else {'sha256':digest})
++
++        contents = {}
++        svc.adapter.call.side_effect = export
++        svc.storage.upload_many.side_effect = upload
++        svc.storage.download.side_effect = lambda alias:contents[alias][0]
++        svc.storage.receipt.side_effect = lambda alias:contents[alias][1]
++        prepare = lambda:svc.prepare(23, 1, snapshot, group)
++    else:
++        svc.catalog = Mock()
++        record.update(key='a'*64, sources=tracedraw_cdr.group_source(group))
++        link = tracedraw_cdr.pointer(svc, group)
++        link.parent.mkdir(parents=True)
++        tracedraw_cdr.save_record(link, record)
++        saved = tmp_path/'editado.tdraw'
++        saved.write_bytes(native)
++        monkeypatch.setattr(tracedraw_cdr, 'load_editing_geometries', lambda *a:{str(i):{} for i in ids})
++        monkeypatch.setattr(tracedraw_cdr, 'on_page', lambda *a:None)
++        monkeypatch.setattr(tracedraw_cdr, 'locate_copy', lambda *a, **kw:(saved, record, False))
++        svc.catalog.converter.converter.side_effect = lambda src, dest:dest.write_bytes(edited)
++        svc.storage.archive.stage.return_value = receipt
++        prepare = lambda:tracedraw_cdr.prepare_saved(svc, snapshot, group)
++
++    if linked:
++        with pytest.raises(AuthError, match='verso vinculada'):
++            prepare()
++        svc.storage.upload_many.assert_not_called()
++        svc.storage.archive.stage.assert_not_called()
++        assert not list(svc.pending.glob('*.json'))
++        return
++    untouched = deepcopy(snapshot['models'][1:])
++    result = prepare()
++    assert result['document_models'] == list(ids)
++    assert result['unchanged_models'] == list(ids[1:])
++    draft, = result['drafts']
++    assert draft['model'] == 1 and draft['numbering_id'] == '6'
++    assert pdf_has_art(svc.decode(draft['files']['front'], 'application/pdf'))
++    assert not pdf_has_art(svc.decode(draft['files']['back'], 'application/pdf'))
++    svc.repository = Mock()
++    svc.repository.upload_verified.side_effect = lambda bucket,name,*_:BASE+'/storage/v1/object/public/'+bucket+'/'+name
++
++    def commit(order, expected, items, *, model, document):
++        assert [r['id'] for r in expected] == list(ids)
++        item, = items
++        assert item['p_modelo'] == 1 and set(item['p_manifesto']['hashes']) == {'front','back'}
++        files = item['p_arquivos']
++        assert files['verso_amostra_arte_base64'] and files['verso_arte_url']
++        snapshot['models'][0].update(files)
++        states[1].update(operation=item['p_operacao'], art_revision=1, modelo=1,
++                         pedido=23, manifesto=item['p_manifesto'])
++        return [dict(modelo=1, pedido=23, operacao=item['p_operacao'], arquivos=files)]
++
++    svc.repository.commit_document.side_effect = commit
++    sample = 'data:image/png;base64,'+b64encode(b'\x89PNG\r\n\x1a\nfixture').decode()
++    data = {'order':23, 'model':1, 'parts':[dict(model=1, numbering_id='6', operation=draft['operation'],
++                                                samples={'front':sample, 'back':sample})]}
++    sent = svc.commit_document(23, 1, data, snapshot, group)
++    assert sent['models'] == [1] and snapshot['models'][1:] == untouched
++    assert snapshot['models'][0]['amostra_cor_id'] == 5 and snapshot['models'][0]['amostra_num_id'] == 6
++    after = json.loads(link.read_bytes())
++    assert len(after['pages']) == 14 and after['blank_models'] == [str(i) for i in ids[1:]]
++    # Nova edição da frente com o mesmo verso comprovadamente vazio.
++    group = scope.selecionar(snapshot, '1')
++    svc.storage.group = group
++    record = after
++    with fitz.open(stream=edited, filetype='pdf') as doc:
++        doc[0].insert_text((15,45), 'Outra frente')
++        edited = doc.tobytes()
++    assert [d['model'] for d in prepare()['drafts']] == [1]
+diff --git a/tests/test_ponte_validacao_paginas.py b/tests/test_ponte_validacao_paginas.py
+--- a/tests/test_ponte_validacao_paginas.py
++++ b/tests/test_ponte_validacao_paginas.py
+@@ -6,7 +6,7 @@
+ from laboratorio.tracedraw.contratos import Modelo, Modo
+ from laboratorio.tracedraw.oauth_local import AuthError
+ from ponte_imposition.corel_adapter import CorelAdapter
+-from ponte_imposition.corel_native_copy import validate_provisional_art
++from ponte_imposition.corel_native_copy import select_artwork, validate_provisional_art
+
+
+ @pytest.mark.parametrize('markers', [
+@@ -36,14 +36,12 @@
+
+
+ @pytest.mark.parametrize('modo,multipaginas,folhas,sem_verso,com_verso', [
+-    (Modo.DUPLEX, False, 1, {'arte': (True,), 'verso': (False,)},
+-     {'arte': (True,), 'verso': (True,)}),
+     (Modo.VERSO_FIXO, True, 2, {'arte': (True, True), 'verso': (False,)},
+      {'arte': (True, True), 'verso': (True,)}),
+     (Modo.ALTERNADO, True, 2, {'arte': (True, False, True, False)},
+      {'arte': (True, True, True, True)}),
+ ])
+-def test_verso_obrigatorio_de_modelo_novo(modo, multipaginas, folhas, sem_verso, com_verso):
++def test_verso_obrigatorio_de_modelo_paginado(modo, multipaginas, folhas, sem_verso, com_verso):
+     model = Modelo('empresa', '1', '2', '3', modo, multipaginas=multipaginas, folhas=folhas)
+     with pytest.raises(AuthError, match='arte de verso') as error:
+         validate_provisional_art(model, {face: pdf_de_paginas(*pages) for face, pages in sem_verso.items()},
+@@ -53,9 +51,36 @@
+                              'TraceDraw')
+
+
++@pytest.mark.parametrize('editor', ['TraceDraw', 'CorelDRAW'])
++def test_duplex_simples_aceita_verso_sem_desenho_mas_exige_frente(editor):
++    model = Modelo('empresa', '1', '2', '3', Modo.DUPLEX)
++    pdfs = {'arte':pdf_de_paginas(True), 'verso':pdf_de_paginas(False)}
++    validate_provisional_art(model, pdfs, editor)
++    with pytest.raises(AuthError, match='arte de frente'):
++        validate_provisional_art(model, {'arte':pdfs['verso'], 'verso':pdfs['arte']}, editor)
++
++
+ @pytest.mark.parametrize('modo', [Modo.FRENTE, Modo.REPETIDO])
+ def test_modo_de_um_pdf_nao_exige_arte_de_verso_propria(modo):
+     model = Modelo('empresa', '1', '2', '3', modo, multipaginas=True)
+     validate_provisional_art(model, {'arte': pdf_de_paginas(True)}, 'CorelDRAW')
+     with pytest.raises(AuthError, match='arte de frente'):
+         validate_provisional_art(model, {'arte': pdf_de_paginas(False)}, 'TraceDraw')
++
++
++def test_pendente_entre_duas_frentes_nao_muda_os_pares():
++    models = [Modelo('empresa', '1', '2', i, Modo.DUPLEX) for i in ('3', '4', '5')]
++    empty, art = pdf_de_paginas(False), pdf_de_paginas(True)
++    parts = {m.id:{'arte':empty if m.id == '4' else art, 'verso':art if m.id == '5' else empty}
++             for m in models}
++    sources = {m.id:{'front':None, 'back':None} for m in models}
++    assert select_artwork(models, parts, 'CorelDRAW', list(sources), sources) == ['4']
++    assert list(parts) == ['3','5']
++    assert parts['3']['verso'] == empty and parts['5']['verso'] == art
++
++
++def test_duplex_sem_arte_nao_gera_lote_vazio():
++    model = Modelo('empresa', '1', '2', '3', Modo.DUPLEX)
++    parts = {'3':{'arte':pdf_de_paginas(False), 'verso':pdf_de_paginas(False)}}
++    with pytest.raises(AuthError, match='modelo 3.*sem arte'):
++        select_artwork([model], parts, 'TraceDraw', ['3'], {})
+diff --git a/tests/test_tracedraw_abrir_cdr.py b/tests/test_tracedraw_abrir_cdr.py
+--- a/tests/test_tracedraw_abrir_cdr.py
++++ b/tests/test_tracedraw_abrir_cdr.py
+@@ -594,9 +594,11 @@
+     service.state=Mock(return_value={})
+     service.put=Mock()
+     snapshot={'models':[{'id':7},{'id':9},{'id':8}]}
+-    with pytest.raises(AuthError,match='modelo 9.*antes de Atualizar'):
+-        bridge.prepare_saved(service,snapshot,group)
+-    service.storage.archive.stage.assert_not_called()
++    prepared = bridge.prepare_saved(service,snapshot,group)
++    assert [d['model'] for d in prepared['drafts']] == [7,8]
++    assert prepared['unchanged_models'] == [9]
++    service.storage.archive.stage.assert_called_once()
++    service.storage.archive.stage.reset_mock()
+     shape=deepcopy(pages[0]['layers'][0]['shapes'][0])
+     shape['id']=document['ids']['next']
+     document['ids']['next']+=1
+@@ -823,9 +825,10 @@
+     opened = bridge.open_cdr(service, current, snapshot, origin='pdf', selection_token=choice['selection_token'])
+     assert opened['document_models'] == [1008886,1008889] and original.read_bytes() == saved
+     assert launch.call_args.args[1] != original
+-    with pytest.raises(AuthError, match='modelo 1008889.*sem arte'):
+-        bridge.prepare_saved(service, snapshot, current)
+-    service.storage.archive.stage.assert_not_called()
++    prepared = bridge.prepare_saved(service, snapshot, current)
++    assert [d['model'] for d in prepared['drafts']] == [1008886]
++    assert prepared['unchanged_models'] == [1008889]
++    service.storage.archive.stage.assert_called_once()
+
+
+ def test_recibo_nativo_confirmado_do_mesmo_produto_aceita_novo_primeiro_modelo(tmp_path):
+@@ -958,9 +961,10 @@
+         snapshot = {'models':[{'id':7}]}
+         service.state = Mock(return_value={})
+         service.put = Mock()
+-        with pytest.raises(AuthError, match='arte de verso'):
+-            bridge.prepare_saved(service, snapshot, [row])
+-        service.storage.archive.stage.assert_not_called()
++        draft, = bridge.prepare_saved(service, snapshot, [row])['drafts']
++        assert set(draft['files']) == {'front', 'back'}
++        service.storage.archive.stage.assert_called_once()
++        service.storage.archive.stage.reset_mock()
+         desenhar_arte_de_teste(service, {'pages':[back], 'ids':document['ids']})
+         output.write_text(json.dumps(document), encoding='utf8')
+         bridge.open_cdr(service, [row], {})
+diff --git a/tests/test_tracedraw_reconciliar_modelos.py b/tests/test_tracedraw_reconciliar_modelos.py
+--- a/tests/test_tracedraw_reconciliar_modelos.py
++++ b/tests/test_tracedraw_reconciliar_modelos.py
+@@ -254,6 +254,9 @@
+     importer.catalog.storage.upload.reset_mock()
+     exporter = Mock(return_value={'pdfs': {'7': {'arte': pdf_art('frente'), 'verso':pdf_art('')}}})
+     monkeypatch.setattr('laboratorio.tracedraw.edicao_local.preparar_candidato', exporter)
+-    with pytest.raises(AuthError, match='arte de verso'):
+-        importer.catalog.action(key, 'save', 0)
+-    importer.catalog.storage.upload.assert_not_called()
++    raw = launched[-1].read_bytes()
++    from hashlib import sha256
++    exporter.return_value.update(nativo=raw, sha256_nativo=sha256(raw).hexdigest())
++    assert importer.catalog.action(key, 'save', 0)['revision'] == 1
++    assert [call.args[1] for call in importer.catalog.storage.upload.call_args_list] == [
++        'native', 'art_front', 'art_back']

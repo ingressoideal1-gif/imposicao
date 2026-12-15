@@ -58,8 +58,8 @@ async function conferirDownload(multipaginas) {
 }
 async function conferirNumeracaoDaComposicao() {
  let adapter;
- const original={id:7,amostra_num_id:'lista',numeracao_id:'espelho-antigo',verso:false};
- const state={osItens:{o:[original]},cores:[],numeracoes:[
+ const original={id:7,amostra_cor_id:'amarela',amostra_num_id:'lista',numeracao_id:'espelho-antigo',verso:false};
+ const state={osItens:{o:[original]},cores:[{id:'amarela'}],numeracoes:[
   {id:'lista',print_mode:'front'},
   {id:'confirmada',print_mode:'duplex'}
  ]};
@@ -78,19 +78,23 @@ async function conferirNumeracaoDaComposicao() {
   formatoDoModelo:()=>({width_mm:90,height_mm:140}),
   garantirFontesCarregadas:async()=>{},fontesDosElementos:()=>[],preloadAmostraItemPdfElements:async()=>{},
   drawAmostraFace:async(item,face,_canvas,_empty,_fmt,_cor,num)=>{
+   if(face==='back'){
+    assert.equal(_cor.id,'amarela');
+    assert.equal(item.verso_arte_url,'pdf-verso-sem-desenho');
+   }
    chamadas.push([face,num.id,item.amostra_num_id,item.numeracao_id,item.verso]);
   }
  });
  const binding={osId:'o',index:0,model:'7'};
  const compose=draft=>adapter.compose(binding,draft);
- const amostras=await compose({numbering_id:'confirmada',files:{front:'pdf-frente',back:'pdf-verso'}});
+ const amostras=await compose({numbering_id:'confirmada',files:{front:'pdf-frente',back:'pdf-verso-sem-desenho'}});
  assert.equal(amostras.front,miniatura);
  assert.equal(amostras.back,miniatura);
  assert.deepEqual(chamadas,[
   ['front','confirmada','confirmada','confirmada',true],
   ['back','confirmada','confirmada','confirmada',true]
  ]);
- assert.deepEqual(original,{id:7,amostra_num_id:'lista',numeracao_id:'espelho-antigo',verso:false});
+ assert.deepEqual(original,{id:7,amostra_cor_id:'amarela',amostra_num_id:'lista',numeracao_id:'espelho-antigo',verso:false});
  assert.deepEqual(Object.keys(state.osItens),['o']);
 
  await assert.rejects(compose({numbering_id:'ausente',files:{front:'pdf'}}),/Numera.*do modelo 7.*indispon/);
