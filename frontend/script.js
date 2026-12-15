@@ -49999,7 +49999,8 @@ window.carregarFundoAtual = carregarFundoAtual;
 window.EntregasMapa?.iniciarOperacao?.();
 window.EntregasModalidade = { atual: 'todas' };
 window.EntregasAcesso = { consultar:false, editar:false, geracao:0,
-    async atualizar(){
+    atualizar(){ return this.pronta = this.consultarAcesso(); },
+    async consultarAcesso(){
         const turno=++this.geracao;this.consultar=false;this.editar=false;
         window.EntregasPainel?.atualizarAcesso();
         try{const c=typeof vibeClient!=='undefined'?vibeClient:null;if(!c)return;
@@ -50139,7 +50140,8 @@ window.EntregasAcesso = { consultar:false, editar:false, geracao:0,
             if (turno === fotoGeracao) el('ve-foto-erro').textContent = 'Não foi possível acessar o comprovante.';
         }
     }
-    function desenhar(rows, contextoLinhas) {
+    function desenhar(rows) {
+        const seletores = [];
         el('ve-linhas').replaceChildren();
         for (const row of rows.slice(0, 50)) {
             const tr = document.createElement('tr'), pedido = texto('td', row.pedido);
@@ -50166,8 +50168,8 @@ window.EntregasAcesso = { consultar:false, editar:false, geracao:0,
             envio.append(texto('span', row.avulsa ? 'Avulsa' : modalidade || '—'));
             const excluida = row.avulsa && row.status_erp === 'CANCELADO';
             const entregador = texto('td', '');
-            entregador.append(excluida ? texto('span', '—')
-                : window.EntregasGestao?.seletor(row, contextoLinhas) || texto('span', row.entregador || 'Ainda disponível'));
+            entregador.append(texto('span', excluida ? '—' : row.entregador || 'Ainda disponível'));
+            if (!excluida && row.chave) seletores.push({row, entregador});
             const concluida = row.tipo_conclusao === 'repasse' ? 'Repassado à transportadora' : row.tipo === 'coleta' ? 'Coletado' : 'Entregue';
             const situacao = el('ve-status').value==='global' && !row.avulsa && !row.concluida_em
                 ? row.status_erp || 'Sem situação' : excluida ? 'Excluída' : row.concluida_em ? concluida
@@ -50180,6 +50182,7 @@ window.EntregasAcesso = { consultar:false, editar:false, geracao:0,
         }
         if (!rows.length) { const tr = document.createElement('tr'), td = texto('td', 'Nenhuma entrega neste filtro.'); td.colSpan = 8; tr.append(td); el('ve-linhas').append(tr); }
         el('ve-anterior').disabled = pagina === 0; el('ve-proxima').disabled = rows.length <= 50; el('ve-pagina').textContent = `Página ${pagina + 1}`;
+        return seletores;
     }
     async function carregar(novaPagina = 0) {
         if (!permitido()) { atualizarAcesso(); return; }
@@ -50214,9 +50217,17 @@ window.EntregasAcesso = { consultar:false, editar:false, geracao:0,
                 if (error) throw new Error(rpcAusente(error) ? 'Integração Entregas ainda não implantada. Você pode visualizar a demonstração.' : 'Não foi possível consultar. Confira sua autorização de gestor e tente novamente.');
                 if (!Array.isArray(resultado)) throw new Error('Resposta de consulta inválida.'); rows = resultado;
             }
-            const contextoLinhas = !demonstracao && rows.some(r=>r.chave) ? await window.EntregasGestao?.contextoLinhas() : null;
             if (turno !== geracao || !permitido()) return;
-            desenhar(rows, contextoLinhas);
+            const seletores = desenhar(rows);
+            if (!demonstracao && seletores.length && window.EntregasGestao) {
+                el('ve-mensagem').textContent = 'Conferindo entregadores…';
+                const ctx = await window.EntregasGestao.contextoLinhas();
+                if (turno !== geracao || !permitido()) return;
+                for (const {row, entregador} of seletores) {
+                    const seletor = window.EntregasGestao.seletor(row,ctx);
+                    if (seletor) entregador.replaceChildren(seletor);
+                }
+            }
             if (!window.EntregasOperacao) el('ve-rotas-atualizar').click();
             el('ve-mensagem').textContent = demonstracao ? 'DEMONSTRAÇÃO · dados fictícios, sem acesso ao ERP.' : `${Math.min(rows.length,50)} registro(s) nesta página. Atualize para acompanhar novas entregas.`;
         } catch (e) { if (turno === geracao) el('ve-mensagem').textContent = e.message; }

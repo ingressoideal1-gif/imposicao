@@ -1,6 +1,14 @@
 // Fixture local. Nenhum carregamento externo ou acesso ao ERP.
 const fs = require('node:fs'), path = require('node:path'), assert = require('node:assert/strict');
 const puppeteer = require('puppeteer');
+// Mesmas funções de leitura em lote e composição usadas em Produção.
+function funcoesERP(js) {
+    return ['lerDadosLista','lerLotesDaLista','comporPrazoDoERP'].map(nome=>{
+        const i=js.search(new RegExp('\\n(?:async )?function '+nome+'\\('));
+        assert.ok(i>=0,nome);
+        return js.slice(i,js.indexOf('\n}',i)+2);
+    }).join('\n');
+}
 const fonte = nome => fs.readFileSync(path.join(__dirname,'../frontend',nome),'utf8');
 (async () => {
     const browser = await puppeteer.launch({headless:true});
@@ -40,7 +48,12 @@ const fonte = nome => fs.readFileSync(path.join(__dirname,'../frontend',nome),'u
                 paradas:itens.filter(p=>p.entregador_id===usuario).map(({chave,pedido,entregador,modalidade,endereco,prevista_em,avulsa})=>({
                     chave,pedido,entregador,modalidade,endereco,prevista_em,avulsa,entregue:false
                 }))}));
+            window.consultasERP=[];
             window.vibeClient = {
+                from:tabela=>({select:colunas=>({in:async(campo,ids)=>{
+                    consultasERP.push({tabela,colunas,campo,ids});
+                    return window.lerERP ? window.lerERP(tabela,ids) : {data:[]};
+                }})}),
                 auth:{getSession:async()=>({data:{session:{}}})},
                 rpc:async(n,a)=>{
                     calls.push([n,a]);
@@ -95,7 +108,7 @@ const fonte = nome => fs.readFileSync(path.join(__dirname,'../frontend',nome),'u
         });
         for (const nome of ['entregas-mapa.js','entregas-avulsas.js']) await p.addScriptTag({content:fonte(nome)});
         const js=fonte('script.js');
-        await p.addScriptTag({content:js.slice(js.indexOf('// INICIO PAINEL ENTREGAS'),js.indexOf('// FIM GESTAO ENTREGAS'))});
+        await p.addScriptTag({content:funcoesERP(js)+'\n'+js.slice(js.indexOf('// INICIO PAINEL ENTREGAS'),js.indexOf('// FIM GESTAO ENTREGAS'))});
         await p.evaluate(async()=>{await EntregasAcesso.atualizar();showView('view-entregas');});
         const texto = sel=>p.$eval(sel,e=>e.textContent);
         const contar = sel=>p.$$eval(sel,els=>els.length);
@@ -131,8 +144,12 @@ const fonte = nome => fs.readFileSync(path.join(__dirname,'../frontend',nome),'u
         });
         await p.select('#ve-periodo','hoje');
         assert.equal(await contar('.ve-item'),1);
+        assert.ok(!(await visiveis()).some(t=>t.includes('8107')),'Ver todas respeita o período das pendências');
+        assert.ok((await visiveis()).some(t=>t.includes('8106')),'A rota continua inteira');
+        assert.ok((await visiveis()).some(t=>t.includes('AV-12')));
         await p.evaluate(async()=>{itens[0].agendada_em=antes;await tick();});
         assert.equal(await contar('.ve-item'),0);
+        assert.ok(!(await visiveis()).some(t=>t.includes('AV-12')));
         await p.select('#ve-periodo','todos');
         // Um endereço tem pedidos de duas rotas diferentes e um sem entregador.
         await p.evaluate(async()=>{
@@ -362,6 +379,7 @@ const fonte = nome => fs.readFileSync(path.join(__dirname,'../frontend',nome),'u
         await clicar('.ve-motorista[data-usuario="1"]');
         assert.match(await texto('#ve-itinerario'),/8107/);
         assert.ok((await visiveis()).some(t=>t.includes('8107')));
+        await testarPrazos(p);
         await p.evaluate(async()=>{perm.editar=false;await EntregasAcesso.atualizar();showView('view-entregas');});
         await esperar('.ve-parada');
         assert.equal(await contar('.ve-mais,.ve-mover'),0);
@@ -453,7 +471,271 @@ const fonte = nome => fs.readFileSync(path.join(__dirname,'../frontend',nome),'u
         });
         assert.equal(await contar('.ve-camera,#ve-comprovante[src]'),0);
         assert.equal(await contar('.ve-parada,.ve-motorista,.ve-item'),0);
+        await testarRecarga(browser,html,js,erros);
         assert.deepEqual(erros,[]);
-        console.log('PASS: fila, mapa, rotas mistas, AV, conflitos, otimização revisável, histórico, horários, fotos sob demanda e permissões.');
+        console.log('PASS: fila, mapa, rotas mistas, AV, conflitos, otimização revisável, histórico, horários, fotos, F5, carga progressiva, prazos do ERP e atrasos.');
     } finally {await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});
+
+async function testarRecarga(browser,html,js,erros) {
+    const aba=await browser.newPage();
+    aba.setDefaultTimeout(5000);
+    aba.on('pageerror',e=>erros.push(e.message));
+    await aba.setRequestInterception(true);
+    const url='https://entregas.invalid/?painel=1';
+    const pagina='<button hidden id="nav-entregas"></button><section id="view-inicio" class="view-section"></section>'+
+        '<section id="view-outra" class="view-section"></section>'+html;
+    aba.on('request',r=>r.url()===url?r.respond({contentType:'text/html',body:pagina}):r.abort());
+    async function carregar(conta='operador') {
+        if (aba.url()===url) await aba.reload(); else await aba.goto(url);
+        await aba.evaluate(conta=>{
+            window._currentUser={id:conta};
+            window.podeAbrirView=id=>id!=='view-entregas'||window.EntregasAcesso.consultar;
+            window.showView=id=>{
+                document.querySelectorAll('.view-section').forEach(e=>e.classList.toggle('active',e.id===id));
+                NavegacaoPainel.registrar(id);
+            };
+            window.chamadas=[];
+            window.vibeClient={
+                from:()=>({select:()=>({in:async()=>({data:[]})})}),
+                auth:{getSession:async()=>({data:{session:{}}})},
+                rpc:async(n,a)=>{
+                    chamadas.push([n,a?.p_filtro]);
+                    if(n==='ve_entregas_permissoes')return new Promise(ok=>{
+                        window.acesso=consultar=>ok({data:{consultar,editar:true}});
+                    });
+                    if(n==='ve_admin_contexto')return new Promise(ok=>{
+                        window.cadastro=()=>ok({data:{editar:true,entregadores:[]}});
+                    });
+                    const os={chave:'p1',pedido:9001,entregador:'Teste',entregador_id:'d',endereco:'Rua Teste, 1',
+                        rota_id:'r',status_erp:'EM TRANSITO',modalidade:'motoboy',endereco_completo:true};
+                    if(n==='ve_admin_rotas')return {data:[{id:'r',usuario:'d',paradas:[os]}]};
+                    if(n==='ve_resumo_dia')return {data:{concluidas:5,tentativas:2}};
+                    if(n==='ve_admin_mapa_config')return {error:{}};
+                    if(n==='ve_admin_mapa_modalidades')return new Promise(ok=>{
+                        window.fila=()=>ok({data:[os,{...os,chave:'p2',pedido:9002,rota_id:null,entregador_id:null,
+                            status_erp:'EXPEDICAO',cliente:'Fila teste'}]});
+                    });
+                    if(n==='ve_acompanhar_modalidades_agendadas')return {data:[os]};
+                    throw Error('Chamada inesperada '+n);
+                }
+            };
+        },conta);
+        for(const nome of ['navegacao-painel.js','entregas-mapa.js','entregas-avulsas.js'])
+            await aba.addScriptTag({content:fonte(nome)});
+        await aba.addScriptTag({content:funcoesERP(js)+'\n'+js.slice(js.indexOf('// INICIO PAINEL ENTREGAS'),js.indexOf('// FIM GESTAO ENTREGAS'))});
+        await aba.evaluate(()=>{NavegacaoPainel.iniciar('view-inicio');});
+        assert.deepEqual(await aba.evaluate(()=>chamadas.map(c=>c[0])),['ve_entregas_permissoes']);
+    }
+    const liberar=permitido=>aba.evaluate(async permitir=>{acesso(permitir);await EntregasAcesso.pronta;},permitido);
+    const ativa=()=>aba.$eval('.view-section.active',e=>e.id);
+    await carregar();
+    await liberar(true);
+    await aba.evaluate(()=>showView('view-entregas'));
+    await carregar();
+    await liberar(true);
+    assert.equal(await ativa(),'view-entregas');
+    await aba.evaluate(()=>NavegacaoPainel.dadosProntos());
+    await aba.waitForFunction(()=>document.getElementById('ve-itinerario').textContent.includes('9001'));
+    assert.match(await aba.$eval('#ve-indicadores',e=>e.textContent),/5Concluídas/);
+    await aba.evaluate(()=>fila());
+    await aba.waitForFunction(()=>document.getElementById('ve-fila-itens').textContent.includes('9002'));
+    assert.equal(await aba.$('#ve-itinerario button,.ve-mais,.ve-mover'),null);
+    await aba.evaluate(()=>cadastro());
+    await aba.waitForSelector('.ve-parada');
+    assert.equal(await aba.evaluate(()=>chamadas.filter(c=>c[0]==='ve_admin_rotas').length),1);
+    for (const [area,filtro] of [['consulta','disponivel'],['historico','concluida']]) {
+        await aba.evaluate(a=>document.querySelector('[data-area="'+a+'"]').click(),area);
+        assert.deepEqual(await aba.evaluate(()=>history.state.idealNavegacaoV1.rota),{view:'view-entregas',area});
+        await carregar();
+        await aba.evaluate(()=>NavegacaoPainel.dadosProntos());
+        await liberar(true);
+        await aba.waitForSelector('#ve-linhas tr');
+        assert.equal(await ativa(),'view-entregas');
+        assert.equal(await aba.evaluate(()=>EntregasOperacao.area()),area);
+        assert.deepEqual(await aba.evaluate(()=>chamadas.filter(c=>c[1])),[['ve_acompanhar_modalidades_agendadas',filtro]]);
+        assert.equal(await aba.evaluate(()=>chamadas.some(c=>c[0]==='ve_admin_rotas')),false);
+        await aba.evaluate(()=>cadastro());
+    }
+    await carregar();
+    await aba.evaluate(()=>showView('view-outra'));
+    await liberar(true);
+    assert.equal(await ativa(),'view-outra','A permissão tardia não desfaz outra navegação');
+    await aba.evaluate(()=>showView('view-entregas'));
+    await carregar();
+    await liberar(false);
+    assert.equal(await ativa(),'view-inicio');
+    assert.equal(await aba.evaluate(()=>chamadas.length),1);
+    await carregar();
+    await liberar(true);
+    await aba.evaluate(()=>showView('view-entregas'));
+    await carregar('outra-conta');
+    await liberar(true);
+    assert.equal(await ativa(),'view-inicio');
+    assert.equal(aba.url(),url);
+    await aba.evaluate(()=>showView('view-entregas'));
+    await carregar('outra-conta');
+    await aba.evaluate(()=>NavegacaoPainel.encerrarSessao());
+    await liberar(true);
+    assert.equal(await aba.$('#view-entregas.active'),null);
+    assert.equal(await aba.evaluate(()=>chamadas.length),1);
+    await aba.close();
+}
+
+async function testarPrazos(p) {
+    const ordem=()=>p.$$eval('#ve-fila-itens .ve-item',els=>els.map(el=>el.dataset.chave));
+    const texto=sel=>p.$eval(sel,e=>e.textContent);
+    const periodo=valor=>p.select('#ve-periodo',valor);
+    await periodo('todos');
+    await p.evaluate(()=>{
+        window.originalFila={itens,rotas,Date};
+        const instante=Date.parse('2026-12-15T16:10:00Z');
+        window.Date=class extends Date {
+            constructor(...args){super(...(args.length?args:[instante]));}
+            static now(){return instante;}
+        };
+        const base=itens.find(x=>x.chave==='p2');
+        const os=n=>({...base,pedido:n,chave:'os'+n,endereco:'Rua Teste, '+n,entregador_id:null,rota_id:null,
+            entregador:null,cliente:'Pedido '+n,status_erp:'EXPEDICAO'});
+        itens=[os(7),os(6),os(5),os(4),os(3),os(2),os(1),
+            {...os(8),chave:'av',pedido:'AV-42',avulsa:true,tipo:'coleta',agendada_em:'2026-12-15T15:00:00Z'},
+            ...itens.filter(x=>x.entregador_id)];
+        consultasERP.length=0;
+        window.dadosERP={
+            propostas_os:[1,2,3,4,5,6].map(id_int=>({id_int,
+                data_termino:(id_int===1?'2026-12-14':id_int===6?'2026-12-16':'2026-12-15')+'T00:00:00'})),
+            propostas_os_setores:[{id_int:2,hora:'00:00:00'},{id_int:3,hora:null},{id_int:3,hora:'13:00:00'},
+                {id_int:4,hora:'14:00:00'},{id_int:6,hora:'09:30:00'}]
+        };
+        window.lerERP=t=>t==='propostas_os'?new Promise(ok=>{window.liberarERP=()=>ok({data:dadosERP[t]});})
+            :{data:dadosERP[t]};
+        return EntregasPainel.abrir();
+    });
+    assert.match(await texto('[data-chave="os3"]'),/Consultando prazo/);
+    assert.equal(await p.evaluate(()=>consultasERP.length),2);
+    for(const c of await p.evaluate(()=>consultasERP)){
+        assert.equal(c.campo,'id_int');
+        assert.equal(c.colunas,c.tabela==='propostas_os'?'id_int, data_termino':'id_int, hora');
+        assert.deepEqual(c.ids.sort(),['1','2','3','4','5','6','7']);
+    }
+    // Um pedido localizado durante a consulta não pode desfazer uma escolha posterior.
+    await p.evaluate(()=>{
+        document.querySelector('#ve-localizar input').value='OS 6';
+        document.getElementById('ve-localizar').requestSubmit();
+    });
+    await periodo('dia');
+    await p.evaluate(()=>liberarERP());
+    await p.waitForSelector('[data-chave="os3"].ve-atrasada');
+    assert.equal(await p.$eval('#ve-periodo',el=>el.value),'dia');
+    assert.equal(await p.$('[data-chave="os6"]'),null);
+    await periodo('todos');
+    assert.deepEqual(await ordem(),['os1','os2','av','os3','os4','os5','os6','os7']);
+    assert.match(await texto('[data-chave="os2"]'),/ATRASADA.*15\/12\/2026 · 00:00/);
+    assert.match(await texto('[data-chave="av"]'),/ATRASADA.*15\/12\/2026 · 12:00/);
+    assert.match(await texto('[data-chave="os3"]'),/ATRASADA.*13:00/);
+    assert.match(await texto('[data-chave="os5"]'),/15\/12\/2026 · sem horário/);
+    assert.match(await texto('[data-chave="os7"]'),/Sem previsão/);
+    assert.match(await texto('#ve-indicadores'),/4Atrasados/);
+    await periodo('atrasados');
+    assert.deepEqual(await ordem(),['os1','os2','av','os3']);
+    await periodo('futuro');
+    assert.deepEqual(await ordem(),['os6']);
+    await periodo('hoje');
+    assert.deepEqual(await ordem(),['os2','av','os3','os4','os5']);
+    await periodo('dia');
+    assert.deepEqual(await ordem(),['os1','os2','av','os3','os4','os5','os7']);
+    await periodo('todos');
+    assert.equal((await ordem()).length,8);
+    // Combinar período e modalidade sem tocar nas rotas, inclusive pelo teclado.
+    await p.select('#ve-filtro-fila','avulsa');
+    await periodo('hoje');
+    assert.deepEqual(await ordem(),['av']);
+    await p.focus('#ve-periodo');
+    await p.keyboard.press('ArrowDown');
+    assert.equal(await p.$eval('#ve-periodo',el=>el.value),'futuro');
+    assert.deepEqual(await ordem(),[]);
+    await p.select('#ve-filtro-fila','todas');
+    assert.deepEqual(await ordem(),['os6']);
+    await periodo('todos');
+    // A troca só do prazo deve atualizar a fila mesmo com a mesma assinatura das rotas.
+    await p.evaluate(async()=>{
+        dadosERP.propostas_os_setores.find(e=>e.id_int===4).hora='11:00:00';
+        window.lerERP=t=>({data:dadosERP[t]});
+        await tick();
+    });
+    await p.waitForSelector('[data-chave="os4"].ve-atrasada');
+    assert.deepEqual(await ordem(),['os1','os2','os4','av','os3','os5','os6','os7']);
+    await p.evaluate(async()=>{
+        window.lerERP=t=>t==='propostas_os_setores'?{error:{}}:{data:dadosERP[t]};
+        await EntregasPainel.abrir();
+    });
+    await p.waitForSelector('#ve-fila-info .ve-conflito');
+    assert.match(await texto('[data-chave="os3"]'),/15\/12\/2026 · hora indisponível/);
+    assert.equal(await p.$('[data-chave="os3"].ve-atrasada'),null);
+    assert.match(await texto('[data-chave="os1"]'),/ATRASADA/);
+    await p.evaluate(async()=>{
+        window.lerERP=t=>t==='propostas_os'?{error:{}}:{data:dadosERP[t]};
+        await EntregasPainel.abrir();
+    });
+    await p.waitForSelector('#ve-fila-info .ve-conflito');
+    assert.match(await texto('[data-chave="os3"]'),/Prazo indisponível/);
+    assert.equal((await ordem()).length,8);
+    // Mesmo com a resposta antiga ainda em trânsito, vale a abertura mais recente.
+    await p.evaluate(async()=>{
+        window.lerERP=t=>t==='propostas_os'?new Promise(ok=>{
+            window.anteriorERP=()=>ok({data:[{id_int:3,data_termino:'2026-12-01'}]});
+        }):{data:dadosERP[t]};
+        await EntregasPainel.abrir();
+        window.lerERP=t=>({data:dadosERP[t]});
+        await EntregasPainel.abrir();
+    });
+    await p.waitForSelector('[data-chave="os3"].ve-atrasada');
+    await p.evaluate(()=>anteriorERP());
+    assert.match(await texto('[data-chave="os3"]'),/15\/12\/2026 · 13:00/);
+    await periodo('dia');
+    await p.evaluate(()=>{
+        document.querySelector('#ve-localizar input').value='OS 6';
+        document.getElementById('ve-localizar').requestSubmit();
+    });
+    await p.waitForSelector('[data-chave="os6"].ve-selecionado');
+    assert.equal(await p.$eval('#ve-periodo',el=>el.value),'todos');
+    // Os contadores de cada aba e o mapa acompanham o mesmo período da fila.
+    await p.evaluate(async()=>{
+        itens.find(x=>x.chave==='os6').status_erp='EM PRODUCAO';
+        Object.assign(itens.find(x=>x.chave==='os2'),{endereco_completo:false,endereco:''});
+        await EntregasPainel.abrir();
+    });
+    await p.waitForSelector('[data-chave="os3"].ve-atrasada');
+    await periodo('futuro');
+    assert.deepEqual(await ordem(),[]);
+    assert.match(await texto('#ve-grupos'),/Prontos0Produção1Conferir0/);
+    assert.match(await texto('#ve-fila-itens'),/Há pedidos em Produção/);
+    await p.click('#ve-grupos button:nth-child(2)');
+    assert.deepEqual(await ordem(),['os6']);
+    assert.equal(await p.$('.ve-item .ve-mais'),null);
+    await periodo('atrasados');
+    assert.match(await texto('#ve-grupos'),/Prontos4Produção0Conferir1/);
+    await p.click('#ve-grupos button:nth-child(3)');
+    assert.deepEqual(await ordem(),['os2']);
+    await periodo('todos');
+    await p.click('#ve-grupos button:nth-child(1)');
+    // Mais de cem OS, sem consultar o ERP pedido a pedido.
+    await p.evaluate(async()=>{
+        const base=itens.find(p=>p.pedido===7);
+        itens=Array.from({length:101},(_,i)=>({...base,pedido:200+i,chave:'lote'+i}));
+        rotas=[];
+        consultasERP.length=0;
+        window.lerERP=(t,ids)=>({data:ids.includes('300')?[{id_int:300,
+            ...(t==='propostas_os'?{data_termino:'2026-12-15'}:{hora:'10:45:00'})}]:[]});
+        await EntregasPainel.abrir();
+    });
+    await p.waitForSelector('[data-chave="lote100"].ve-atrasada');
+    assert.equal((await ordem())[0],'lote100');
+    assert.deepEqual(await p.evaluate(()=>consultasERP.map(c=>c.ids.length).sort((a,b)=>a-b)),[1,1,100,100]);
+    await p.evaluate(async()=>{
+        window.Date=originalFila.Date;
+        ({itens,rotas}=originalFila);
+        delete window.lerERP;
+        await EntregasPainel.abrir();
+    });
+}

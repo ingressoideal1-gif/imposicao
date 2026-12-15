@@ -34,6 +34,7 @@
     function validar(rota) {
         if (!rota || !permitida(rota.view)) return null;
         const r = { view: rota.view };
+        if (r.view === 'view-entregas' && ['operacao','consulta','historico'].includes(rota.area)) r.area = rota.area;
         if (rota.rascunhoModelo === true) r.rascunhoModelo = true;
         const campos = ['view-amostras', 'view-pedido'].includes(r.view)
             ? ['osId', 'itemId'] : ['view-formatos', 'view-numeracao', 'view-cores'].includes(r.view) ? ['editorId'] : [];
@@ -61,6 +62,7 @@
     }
     function capturar(view) {
         const s = estado(), r = { view };
+        if (view === 'view-entregas') r.area = window.EntregasOperacao?.area();
         if (view === 'view-amostras') r.osId = s.amostrasOSAtivo;
         if (view === 'view-pedido') {
             r.osId = s.pedidoAberto?.osId || s.activeOSItem?.osId;
@@ -248,6 +250,13 @@
         }
     }
     function solicitarRestauracao(rota, aindaAtual, inicial = false) {
+        // Entregas tem carga própria. A chegada do catálogo geral não deve abri-la outra vez.
+        if (rota.view === 'view-entregas') {
+            if (!aindaAtual() || !permitida(rota.view)) return;
+            window.EntregasOperacao?.prepararArea(rota.area || 'operacao');
+            exibir(rota.view, aindaAtual);
+            return;
+        }
         const numero = rota.view === 'view-amostras' && !window.IDGEN_CONTEXTO
             && /^(?:vibe_)?(\d{1,9})$/.exec(rota.osId || '');
         const pontual = numero && Number(numero[1]) > 0 && typeof window.prepararRestauracaoDeArte === 'function';
@@ -263,24 +272,35 @@
         const eraPronta = pronta;
         pronta = true;
         const aindaAtual = iniciarAcao();
-        let rota = ler();
         const anterior = window.history.state?.[CHAVE];
-        const tinhaPosicao = anterior?.caminho === caminho() && anterior?.dono === dono();
+        const entrada = caminho(), conta = dono();
+        const tinhaPosicao = anterior?.caminho === entrada && anterior?.dono === conta;
+        const salva = tinhaPosicao ? anterior.rota : null;
+        let retornoValido = null;
         // Retorno OAuth é de uso único, limitado a esta aba/caminho e 10 minutos.
         try {
             const retorno = JSON.parse(sessionStorage.getItem(RETORNO) || 'null');
             sessionStorage.removeItem(RETORNO);
-            if (!rota && retorno && retorno.caminho === window.location.pathname
-                && retorno.dono === dono() && Date.now() - retorno.quando < 600000) rota = validar(retorno.rota);
+            if (retorno && retorno.caminho === entrada && retorno.dono === conta
+                && Date.now() - retorno.quando < 600000) retornoValido = retorno.rota;
         } catch (_) { /* armazenamento pode estar bloqueado */ }
-        if (!rota && !tinhaPosicao && !eraPronta && typeof window.pedidoDoLinkDireto === 'function' && window.pedidoDoLinkDireto()) {
-            rota = { view: 'view-amostras', osId: window.pedidoDoLinkDireto() };
+        function continuar() {
+            if (!aindaAtual() || entrada !== caminho() || conta !== dono()) return;
+            let rota = validar(salva) || validar(retornoValido);
+            if (!rota && !tinhaPosicao && !eraPronta && typeof window.pedidoDoLinkDireto === 'function' && window.pedidoDoLinkDireto()) {
+                rota = { view: 'view-amostras', osId: window.pedidoDoLinkDireto() };
+            }
+            rota = validar(rota) || validar({ view: home });
+            if (!rota) return;
+            atual = rota;
+            gravar(rota, true);
+            solicitarRestauracao(rota, aindaAtual, true);
         }
-        rota = validar(rota) || validar({ view: home });
-        if (!rota) return;
-        atual = rota;
-        gravar(rota, true);
-        solicitarRestauracao(rota, aindaAtual, true);
+        // No F5, a consulta de acesso começa em applyPermissions e pode terminar depois do login.
+        if ((salva?.view === 'view-entregas' || (!salva && retornoValido?.view === 'view-entregas')) && window.EntregasAcesso?.pronta) {
+            return window.EntregasAcesso.pronta.then(continuar, continuar);
+        }
+        continuar();
     }
     function dadosProntos() {
         dadosCarregados = true;

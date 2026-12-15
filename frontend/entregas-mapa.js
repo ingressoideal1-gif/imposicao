@@ -33,9 +33,9 @@
         $('ve-mapa-status').textContent = texto;
         if (!mapa) { const n = node('div', '', 've-mapa-vazio'); n.append(node('strong', 'Mapa ainda indisponível'), node('p', texto)); $('ve-mapa').replaceChildren(n); }
     }
-    async function carregarGoogle() {
+    async function carregarGoogle(ajustes = config) {
         if (!window.google?.maps?.importLibrary) {
-            const key = config.apiKey;
+            const key = ajustes.apiKey;
             if (!key) throw new Error('Aguardando ativação do Google Maps. Os pedidos e a gestão de rotas continuam disponíveis abaixo.');
             if (!loader) loader = new Promise((resolve, reject) => {
                 const script = document.createElement('script');
@@ -81,7 +81,9 @@
         if (!mapa || !bounds) return;
         selecionado = !fixo && selecionado === id ? null : id;
         const b = new google.maps.LatLngBounds();
-        const incluir = p => selecionado === null || (selecionado === '' ? pendente(p) : p.entregador_id === selecionado);
+        // O período restringe somente as pendências, também em "Ver todas".
+        const incluir = p => selecionado === null ? !!p.entregador_id || pendente(p)
+            : selecionado === '' ? pendente(p) : p.entregador_id === selecionado;
         for (const m of marcadores) {
             let visivel = m.origem || selecionado === null || m.id === selecionado || m.ids?.includes(selecionado);
             if (m.grupo) {
@@ -200,6 +202,14 @@
             return error ? null : data || {};
         } catch { return null; }
     }
+    async function prepararMapa(c, atual) {
+        const ajustes = await configuracao(c);
+        if (!ajustes || !atual()) return null;
+        try {
+            await carregarGoogle(ajustes);
+            return ajustes;
+        } catch (erro) { return { erro }; }
+    }
     // Uma única consulta por endereço em cada desenho, inclusive em caso de
     // falha. Montar os marcadores na ordem da rota e não na ordem das respostas.
     async function localizarEnderecos(contexto, turno, atual) {
@@ -241,6 +251,7 @@
             const ajustes = await (configPendente || configuracao(c));
             if (!atual()) return;
             if (!ajustes) throw new Error('Configuração do mapa indisponível. Confira sua sessão ADM.');
+            if (ajustes.erro) throw ajustes.erro;
             config = ajustes;
             await carregarGoogle(); if (!atual()) return;
             if (!mapa) { $('ve-mapa').replaceChildren(); mapa = new api.Map($('ve-mapa'), { center: { lat: -30.05, lng: -51.2 }, zoom: 12, mapId: config.mapId || 'DEMO_MAP_ID', mapTypeControl: false, streetViewControl: false, gestureHandling: 'cooperative' }); info = new api.InfoWindow(); }
@@ -322,7 +333,7 @@
             if (ativo) mapa?.panTo?.(m.pos);
         }
     }
-    window.EntregasMapa = { atualizar, limpar, consultar, configuracao, cor, destacar, cancelar() { geracao++; apagarDesenho(); }, focar: (id,pendente) => enquadrar(id, true,pendente) };
+    window.EntregasMapa = { atualizar, limpar, consultar, prepararMapa, cor, destacar, cancelar() { geracao++; apagarDesenho(); }, focar: (id,pendente) => enquadrar(id, true,pendente) };
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', iniciar); else iniciar();
 })();
 
@@ -348,7 +359,77 @@ window.EntregasMapa.iniciarOperacao = function () {
     let itens = [], rotas = [], contexto, focado, falhas = new Set();
     const diaBR = new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo'});
     let assinatura='', carregando=false, calculando=false;
-    const atrasado = p => Date.parse(p.agendada_em) < Date.now();
+    const horaBR = new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
+    const instanteBR = d => diaBR.format(d) + 'T' + horaBR.format(d);
+    let prazosFila = null;
+    // O ERP guarda a data e a hora local separadamente. Não usar a meia-noite de
+    // data_termino como hora de entrega nem recalcular pela modalidade de frete.
+    async function lerPrazosFila(lista, atual) {
+        const ids = [...new Set(lista.filter(p=>!p.avulsa && !p.entregador_id && /^\d+$/.test(p.pedido))
+            .map(p=>String(p.pedido)))];
+        const porOS = new Map();
+        if (!ids.length) return {porOS};
+        const ler = (tabela, campos) => lerLotesDaLista(ids, async lote => {
+            if (!atual()) return [];
+            const {data, error} = await lerDadosLista(vibeClient.from(tabela).select(campos).in('id_int',lote), 'prazos de entrega');
+            if (error || !Array.isArray(data)) throw Error('Prazo indisponível');
+            return data;
+        });
+        const [datas, setores] = await Promise.allSettled([
+            ler('propostas_os','id_int, data_termino'), ler('propostas_os_setores','id_int, hora')
+        ]);
+        const horas = new Map();
+        for (const linha of setores.value || []) {
+            const id = String(linha.id_int);
+            if (linha.hora != null && !horas.has(id)) horas.set(id,linha.hora);
+        }
+        for (const linha of datas.value || []) {
+            const id = String(linha.id_int);
+            const prazo = comporPrazoDoERP(linha.data_termino, horas.get(id));
+            if (prazo && Number.isFinite(Date.parse(prazo))) porOS.set(id,prazo);
+        }
+        return {porOS, erroData:datas.status==='rejected', erroHora:setores.status==='rejected'};
+    }
+    function prazoFila(p) {
+        if (!p.avulsa && !p.entregador_id) {
+            const prazo = prazosFila?.porOS.get(String(p.pedido));
+            if (prazo) return prazo;
+        }
+        const valor = p.avulsa ? p.agendada_em : !p.entregador_id && p.prevista_em;
+        return valor && Number.isFinite(Date.parse(valor)) ? instanteBR(new Date(valor)) : '';
+    }
+    function atrasado(p) {
+        const prazo = prazoFila(p);
+        if (!prazo || p.entregue) return false;
+        const agora = new Date();
+        return prazo.length === 10 ? prazo < diaBR.format(agora) : prazo < instanteBR(agora);
+    }
+    function ordenarFila(lista) {
+        // Uma conversão de fuso por item. Datas sem hora fecham o respectivo dia.
+        return lista.map(p => {
+            const prazo = prazoFila(p);
+            const ordem = prazo.length === 10 ? prazo + 'T24:00:00' : prazo || '9999-12-31T24:00:00';
+            return {p, ordem};
+        }).sort((a,b)=>a.ordem.localeCompare(b.ordem)).map(item=>item.p);
+    }
+    function mostrarPrazo(item, conteudo, p) {
+        const prazo = prazoFila(p);
+        if (!prazo) {
+            const msg = p.avulsa ? (p.agendaLida ? 'Sem agendamento' : 'Agenda indisponível')
+                : !prazosFila ? 'Consultando prazo…' : prazosFila.erroData ? 'Prazo indisponível' : 'Sem previsão';
+            conteudo.append(no('small',msg,'ve-sem-prazo'));
+            return;
+        }
+        const dia = prazo.slice(0,10).split('-').reverse().join('/');
+        const hora = prazo.slice(11,16) || (prazosFila?.erroHora ? 'hora indisponível' : 'sem horário');
+        const linha = no('small',null,'ve-prazo-fila');
+        if (atrasado(p)) {
+            item.classList.add('ve-atrasada');
+            linha.append(no('strong','ATRASADA'));
+        }
+        linha.append(no('span',(p.avulsa ? 'Agendamento ' : 'Entrega prevista ') + dia + ' · ' + hora));
+        conteudo.append(linha);
+    }
     const agendaDisponivel = r => r.paradas.every(p=>p.entregue || !p.avulsa ||
         itens.some(i=>i.chave===p.chave && i.agendaLida));
     const emEdicao = 'dialog[open],input:focus,' + (CSS.supports('selector(select:open)')?'select:open':'select:focus');
@@ -357,12 +438,12 @@ window.EntregasMapa.iniciarOperacao = function () {
     function indicadores(lista, resumo, agendaOk) {
         const box=$('ve-indicadores');
         box.hidden=false;
-        box.title='Toda a operação, inclusive agendamentos futuros. Atrasados são avulsas com horário vencido, inclusive em rota.';
+        box.title='Toda a operação, inclusive agendamentos futuros. Atrasos incluem OS sem entregador com prazo vencido e avulsas vencidas, inclusive em rota.';
         box.replaceChildren();
         for (const [titulo,valor] of [
-            ['Pendentes',lista.filter(p=>p.status_erp!=='EM TRANSITO').length],
-            ['Atrasados',agendaOk?lista.filter(atrasado).length:null],
-            ['Em rota',lista.filter(p=>p.status_erp==='EM TRANSITO').length],
+            ['Pendentes',lista?.filter(p=>p.status_erp!=='EM TRANSITO').length],
+            ['Atrasados',agendaOk && prazosFila && !prazosFila.erroData && !prazosFila.erroHora ? lista.filter(atrasado).length : null],
+            ['Em rota',lista?.filter(p=>p.status_erp==='EM TRANSITO').length],
             ['Concluídas hoje',resumo?.concluidas],['Tentativas hoje',resumo?.tentativas]
         ]) {
             const item=no('span',titulo,titulo==='Atrasados' && valor?'ve-alerta':'');
@@ -396,7 +477,7 @@ window.EntregasMapa.iniciarOperacao = function () {
     }
     function limpar() {
         geracao++;
-        assinatura=''; carregando=false;
+        assinatura=''; carregando=false; prazosFila=null;
         $('ve-indicadores').hidden=true;
         $('ve-indicadores').replaceChildren();
         usuario = focado = contexto = null;
@@ -409,7 +490,7 @@ window.EntregasMapa.iniciarOperacao = function () {
         $('ve-localizar').reset();
         $('ve-saida-resumo')?.remove();
     }
-    function navegar(destino, busca='', filtro) {
+    function prepararArea(destino, busca='', filtro) {
         if (!permitido()) return;
         area = destino;
         const historico = area === 'historico';
@@ -434,6 +515,11 @@ window.EntregasMapa.iniciarOperacao = function () {
             for (const b of document.querySelectorAll('[data-ve-modalidade]')) b.setAttribute('aria-pressed',String(b.dataset.veModalidade === 'todas'));
             $('ve-modalidade-info').textContent = filtro==='global' ? 'Busca em todas as situações e datas. Selecione uma situação para voltar à lista.' : historico ? 'Consulte conclusões, repasses e tentativas por período.' : 'Consulte pedidos, atribuições e comprovantes.';
         }
+    }
+    function navegar(destino, busca='', filtro) {
+        if (!permitido()) return;
+        prepararArea(destino, busca, filtro);
+        window.NavegacaoPainel?.registrar('view-entregas', true);
         return window.EntregasPainel.abrir();
     }
     // Só a consulta agendada fornece tipo, login e horário. Paginar até encontrar as AV pendentes.
@@ -463,11 +549,52 @@ window.EntregasMapa.iniciarOperacao = function () {
         const consultas = await Promise.allSettled([ler('disponivel'), ler('minha')]);
         return consultas.every(r => r.status === 'fulfilled' && r.value === true);
     }
+    // Enquanto as leituras ainda não foram conciliadas, mostrar apenas texto.
+    // Nenhuma prévia alimenta a seleção, o mapa ou as ações de edição.
+    function previaRotas(abertas) {
+        const cartoes = $('ve-cartoes');
+        cartoes.replaceChildren();
+        for (const r of abertas) {
+            const cartao = no('div',null,'ve-motorista');
+            cartao.style.setProperty('--rota',mapa.cor(r.usuario));
+            cartao.append(no('strong',motorista(r)), no('span','Conferindo…'),
+                no('small',r.paradas.filter(p=>p.entregue).length + '/' + r.paradas.length + ' itens concluídos'));
+            cartoes.append(cartao);
+        }
+        const r = abertas.find(r=>r.usuario===usuario) || abertas[0];
+        if (!r || usuario==='') return;
+        const lista = no('div',null,'ve-scroll');
+        for (const grupo of agrupar(r.paradas)) {
+            const item = no('div',null,'ve-local');
+            item.append(no('strong',grupo.map(ref).join(' · ')),no('small',detalhe(grupo[0])));
+            lista.append(item);
+        }
+        $('ve-itinerario').replaceChildren(no('h3',motorista(r) + ' · Conferindo rota…','ve-titulo'),lista);
+    }
+    function previaFila(lista) {
+        const box = $('ve-fila-itens');
+        box.replaceChildren();
+        for (const p of ordenarFila(lista.filter(p=>!p.avulsa && pendente(p) && situacao(p)===grupo))) {
+            const item = no('div',null,'ve-local');
+            item.append(no('strong',ref(p) + ' · ' + nome(p)),no('small',detalhe(p)));
+            mostrarPrazo(item,item,p);
+            box.append(item);
+        }
+        $('ve-fila-info').textContent = 'Conferindo atribuições e agendamentos…';
+    }
     // O mapa contém a fila operacional filtrada. Uma rota ativa pode conservar
     // paradas que saíram desse recorte. Nunca remonte uma rota com parte dos itens.
-    async function lerOperacao(atual) {
+    async function lerOperacao(atual, mostrarPrevia) {
         const [lista, resposta] = await Promise.all([
-            mapa.consultar(vibeClient, atual), vibeClient.rpc('ve_admin_rotas',{})
+            mapa.consultar(vibeClient, atual).then(lista => {
+                if (atual()) mostrarPrevia?.(lista);
+                return lista;
+            }),
+            Promise.resolve(vibeClient.rpc('ve_admin_rotas',{})).then(resp => {
+                if (mostrarPrevia && atual() && !resp.error && Array.isArray(resp.data))
+                    previaRotas(resp.data.filter(r=>r.paradas?.some(p=>!p.entregue)));
+                return resp;
+            })
         ]);
         if (!atual()) return;
         if (resposta.error || !Array.isArray(resposta.data)) throw Error('Não foi possível consultar rotas. Atualize a operação.');
@@ -508,7 +635,7 @@ window.EntregasMapa.iniciarOperacao = function () {
             return error ? null : data;
         } catch { return null; }
     }
-    let revisaoResumo = 0;
+    let revisaoOperacao = 0;
     async function atualizar(automatico=false) {
         automatico=automatico===true;
         if (!permitido() || !ativo() || (automatico && (carregando || !livre()))) return;
@@ -526,27 +653,61 @@ window.EntregasMapa.iniciarOperacao = function () {
         try {
             // O resumo não bloqueia a fila. A configuração do mapa é antecipada
             // só na abertura manual, pois a automática pode reaproveitar o desenho.
-            const revisao = ++revisaoResumo;
-            const resumo = lerResumo();
-            const configMapa = automatico ? null : mapa.configuracao(vibeClient);
-            let [leitura, ctx] = await Promise.all([lerOperacao(atual), window.EntregasGestao.contextoLinhas()]);
-            if (!atual()) return;
-            if (leitura.conflitos.size) {
-                // Apenas uma releitura, sem escrita, para alterações entre as duas consultas.
-                leitura = await lerOperacao(atual);
-                if (!atual()) return;
-            }
-            const {lista, abertas, conflitos, limite} = leitura;
-            const agendaOk = await agendas(lista, atual).catch(() => false);
-            if (!atual() || (automatico && !livre())) return;
-            indicadores(lista,null,agendaOk);
-            resumo.then(dados => {
-                if (dados && atual() && revisao === revisaoResumo) indicadores(lista,dados,agendaOk);
+            const revisao = ++revisaoOperacao;
+            let resumoDia, listaVisivel, agendaPronta = false;
+            lerResumo().then(dados => {
+                if (!atual() || revisao !== revisaoOperacao) return;
+                resumoDia = dados;
+                if (dados && (!automatico || listaVisivel)) indicadores(listaVisivel,dados,agendaPronta);
             });
+            const mostrarPrevia = lista => {
+                listaVisivel = lista;
+                indicadores(lista,resumoDia,false);
+                previaFila(lista);
+            };
+            const configMapa = automatico ? null : mapa.prepararMapa(vibeClient, atual);
+            let prazosLidos, montada = false;
+            const vigente = () => atual() && revisao === revisaoOperacao;
+            function receberPrazos(resultado) {
+                if (!vigente()) return;
+                prazosLidos = resultado;
+                if (!montada) return;
+                const procurado = !prazosFila && focado && itens.find(p=>p.chave===focado && pendente(p));
+                prazosFila = resultado;
+                indicadores(listaVisivel,resumoDia,agendaPronta);
+                if (procurado && !noPeriodo(procurado)) $('ve-periodo').value = 'todos';
+                const posicao = $('ve-fila-itens').scrollTop;
+                fila();
+                $('ve-fila-itens').scrollTop = posicao;
+                if (usuario==='' || todas) enquadrar(); else marcar(focado);
+            }
+            async function conferir() {
+                let leitura = await lerOperacao(atual, automatico ? null : mostrarPrevia);
+                if (!atual()) return;
+                if (leitura.conflitos.size) {
+                    // Apenas uma releitura, sem escrita, para mudanças entre as consultas.
+                    leitura = await lerOperacao(atual);
+                    if (!atual()) return;
+                }
+                // Só a fila sem entregador precisa dos prazos. Não esperar pelo ERP para abrir o painel.
+                const pendentes = leitura.lista.filter(p=>!leitura.conflitos.has(p.chave));
+                lerPrazosFila(pendentes, vigente).catch(()=>({porOS:new Map(),erroData:true})).then(receberPrazos);
+                const agendaOk = await agendas(leitura.lista, atual).catch(() => false);
+                return {...leitura, agendaOk};
+            }
+            // As agendas dependem da fila, mas não do cadastro de entregadores.
+            const [leitura, ctx] = await Promise.all([conferir(), window.EntregasGestao.contextoLinhas()]);
+            if (!atual() || (automatico && !livre())) return;
+            const {lista, abertas, conflitos, limite, agendaOk} = leitura;
+            listaVisivel = lista;
+            agendaPronta = agendaOk;
+            montada = true;
+            if (prazosLidos) prazosFila = prazosLidos;
+            indicadores(lista,resumoDia,agendaOk);
             const nova=JSON.stringify([lista,abertas,ctx,agendaOk]);
             if (automatico && assinatura===nova) {
                 fila(); itinerario();
-                if (usuario==='' && !todas) enquadrar(); else marcar(focado);
+                if (usuario==='' || todas) enquadrar(); else marcar(focado);
                 restaurarPosicao(); return;
             }
             assinatura=nova;
@@ -662,8 +823,9 @@ window.EntregasMapa.iniciarOperacao = function () {
         return p.status_erp === 'EXPEDICAO' ? 'prontos' : 'producao';
     }
     function noPeriodo(p) {
-        if (!p.agendada_em) return ['dia','todos'].includes($('ve-periodo').value);
-        const dia=diaBR.format(new Date(p.agendada_em)), hoje=diaBR.format(new Date());
+        const prazo = prazoFila(p);
+        if (!prazo) return ['dia','todos'].includes($('ve-periodo').value);
+        const dia= prazo.slice(0,10), hoje=diaBR.format(new Date());
         switch ($('ve-periodo').value) {
             case 'atrasados': return atrasado(p);
             case 'hoje': return dia===hoje;
@@ -683,19 +845,22 @@ window.EntregasMapa.iniciarOperacao = function () {
             !rotas.some(x=>!x.conferir && !x.iniciada_em && x.paradas.length<20) &&
             contexto?.entregadores.some(d=>d.ativo && !rotas.some(x=>String(x.usuario)===String(d.usuario)));
         const lista = itens.filter(pendente);
-        const abas = $('ve-grupos'), box = $('ve-fila-itens');
+        const abas = $('ve-grupos'), box = $('ve-fila-itens'), outros = [];
         abas.replaceChildren(); box.replaceChildren();
         for (const [id,n] of [['prontos','Prontos'],['producao','Produção'],['conferir','Conferir']]) {
             const b = botao(n,() => { grupo = id; fila(); },'');
-            b.append(no('span',lista.filter(p=>situacao(p)===id).length));
+            const quantidade = lista.filter(p=>situacao(p)===id).length;
+            if (id!==grupo && quantidade) outros.push(n);
+            b.append(no('span',quantidade));
             b.setAttribute('aria-pressed',String(grupo === id));
             abas.append(b);
         }
-        for (const p of lista.filter(p=>situacao(p)===grupo).sort((a,b)=>(Date.parse(a.agendada_em)||Infinity)-(Date.parse(b.agendada_em)||Infinity))) {
+        for (const p of ordenarFila(lista.filter(p=>situacao(p)===grupo))) {
             const item = no('div',null,'ve-item' + (p.avulsa ? ' ve-av' : ''));
             const b = botao('',()=>abrirPonto([p]),'ve-texto');
             b.append(no('small',`${ref(p)} · ${p.avulsa ? 'Avulsa' : frete(p)}`));
-            inserir(b,p);
+            b.append(no('strong',nome(p)),no('small',detalhe(p)));
+            mostrarPrazo(item,b,p);
             item.dataset.chave = p.chave;
             item.append(b);
             if (editar() && grupo === 'prontos') {
@@ -707,13 +872,19 @@ window.EntregasMapa.iniciarOperacao = function () {
             }
             box.append(item);
         }
-        if (!box.childElementCount) box.append(no('p','Sem itens neste filtro.','ve-vazio'));
-        $('ve-fila-info').textContent = grupo === 'producao' ? 'Previstos para hoje. Atribua após a expedição.' :
+        if (!box.childElementCount) {
+            const periodo = $('ve-periodo').selectedOptions[0].textContent;
+            const mensagem = outros.length ? 'Há pedidos em ' + outros.join(' e ') + '.' : 'Nenhum pedido neste período e modalidade.';
+            box.append(no('p',prazosFila ? periodo + ' · ' + mensagem : 'Consultando prazos…','ve-vazio'));
+        }
+        $('ve-fila-info').textContent = grupo === 'producao' ? 'Atribua somente após a expedição.' :
             grupo === 'conferir' ? 'Confira o endereço e a localização antes da saída.' :
             !editar() ? 'Acesso de consulta.' : !r || alternativa ? 'Use + para escolher um entregador.' :
             r.conferir ? 'Confira a rota em Pedidos ou selecione outra rota.' :
             r.iniciada_em ? 'Rota em andamento. Selecione uma rota planejada para incluir itens.' :
             r.paradas.length >= 20 ? 'Limite de 20 itens atingido.' : `Use + para incluir na rota de ${motorista(r)}.`;
+        if (prazosFila?.erroData || prazosFila?.erroHora) $('ve-fila-info').prepend(
+            no('small','Prazos do ERP incompletos. Atualize para conferir os atrasos.','ve-conflito'));
     }
     function enquadrar() {
         mapa.focar(todas ? null : usuario,pendente);
@@ -1006,8 +1177,10 @@ window.EntregasMapa.iniciarOperacao = function () {
     $('ve-mapa-atualizar').textContent = 'Atualizar';
     $('ve-mapa-atualizar').onclick = atualizar;
     $('ve-filtro-fila').onchange = $('ve-periodo').onchange = () => {
+        if (usuario==='') focado=null;
         fila();
-        if(usuario==='' && !todas){focado=null;enquadrar();}
+        $('ve-fila-itens').scrollTop=0;
+        if (usuario==='' || todas) enquadrar();
     };
     setInterval(()=>atualizar(true),60000);
     $('ve-voltar').onclick = () => $('ve-revisao').close();
@@ -1022,7 +1195,7 @@ window.EntregasMapa.iniciarOperacao = function () {
         else navegar('consulta',q,'global');
     };
     window.EntregasOperacao = {
-        atualizar, limpar, agendaDisponivel, ativa:ativo, enquadrar, abrirPonto, resumoSaida, previsao,
+        atualizar, limpar, agendaDisponivel, ativa:ativo, prepararArea, area:()=>area, enquadrar, abrirPonto, resumoSaida, previsao,
         abrirRota(id) {
             usuario = id;
             todas = false;
