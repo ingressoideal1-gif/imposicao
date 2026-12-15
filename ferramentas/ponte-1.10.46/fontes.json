@@ -1,0 +1,67 @@
+{
+  "base": "1.10.45",
+  "candidato": "1.10.46",
+  "patch_sha256": "3096f2a97ded549b0cbf6d248b77e7ecc75515901b7b56a7b3da4dd8a7a3b614",
+  "arquivos": [
+    {
+      "arquivo": "laboratorio/tracedraw/catalogo.py",
+      "base_sha256_lf": "eac413974bc75afac7c3a4403f04bdb5b93633cdc9210baa818d721f78fab7f4",
+      "candidato_sha256_lf": "4914b7354d82e9224b679a7179d0a695811135bf66853c2ce4eff7a22d767933"
+    },
+    {
+      "arquivo": "laboratorio/tracedraw/contratos.py",
+      "base_sha256_lf": "228f8f0ef7f1df13ce4f2cda55e3c214024cf7ab80d6bb0ed6d70393e5fe68af",
+      "candidato_sha256_lf": "48aba4c8f7297421f6be508a7a1bb2d6fcececd83eab2a85857af2538d002488"
+    },
+    {
+      "arquivo": "laboratorio/tracedraw/edicao_local.py",
+      "base_sha256_lf": "73dce103608282ef921fb6247191303f44fa92c9a6614c160697b68ada0a5d18",
+      "candidato_sha256_lf": "c1f7369bae86db984386b3ac3ac0bb1d13596c88eec86ab8050eb43192693941"
+    },
+    {
+      "arquivo": "laboratorio/tracedraw/importacao_pedido.py",
+      "base_sha256_lf": "781da805ae1ec03019c524bbb616681f2c4a970e490199dc1de50bdf660a338b",
+      "candidato_sha256_lf": "b309c2509a1ff425a38af0a9f719d3c3007691436adddbdc8b307407ff72eccc"
+    },
+    {
+      "arquivo": "laboratorio/tracedraw/reconciliacao_modelos.py",
+      "base_sha256_lf": "e748e4a2c2e23f8d64433512c97c11c4b934b38e56004ed7d9fb2a5172afa2a0",
+      "candidato_sha256_lf": "fe7e4949159310006118bc5a5f56dd1cc0e3a933698271a8dd0e3c0210c89d6d"
+    },
+    {
+      "arquivo": "ponte_imposition/corel_native_copy.py",
+      "base_sha256_lf": "7e9e80d963cf57f66463ebf36b4d1dd81cb37977b8bc96ba7eda2ff78e3eeaf5",
+      "candidato_sha256_lf": "672bfe59d3258331577c038efad2b14f45c4c828c44ecddf6c33699a78cd0088"
+    },
+    {
+      "arquivo": "ponte_imposition/corel_service.py",
+      "base_sha256_lf": "eab728e63c2985cfc8eecebbe62431e5f707c4133e6edab28e8a705a5eb0927b",
+      "candidato_sha256_lf": "82ad126c2c9d8489a72c5e2ce8258128c481c89484e85a0e273440464d8adf58"
+    },
+    {
+      "arquivo": "ponte_imposition/runtime.py",
+      "base_sha256_lf": "a70a196851deaa89b26792e65024304775f9f53b1552861d29877b5e2a927e80",
+      "candidato_sha256_lf": "16fae8cdc9890ca8d96f9ae7755ea4813b4c2c4c94777d7489ae84cfd6d4002a"
+    },
+    {
+      "arquivo": "ponte_imposition/tracedraw_cdr.py",
+      "base_sha256_lf": "7c1a98392caf0d9e03eb6e6a8bd444e75bf3901692dcf49300e4195a34a48623",
+      "candidato_sha256_lf": "34e223af44e96872c035ab9e09cc1cab7ab0242adc26a17e27374d919bf2292c"
+    },
+    {
+      "arquivo": "tests/test_corel_reconciliar_modelos.py",
+      "base_sha256_lf": "5cc0f46c7ad7d7af6e9c6bdc348f6d2403d6e9c35cd56fe12255e6c759e2c539",
+      "candidato_sha256_lf": "e60b5348902fafdbb90fdd34eacd08e0498beb68c8394d0bc567fed62c0de581"
+    },
+    {
+      "arquivo": "tests/test_tracedraw_abrir_cdr.py",
+      "base_sha256_lf": "1e16c92b6bf6b9648812d9a9af2c1d2c3c664f72a7dac292d45a30dd61ed0066",
+      "candidato_sha256_lf": "a01b67bcb6eec2328dfd2a5a3be14528c71ff36120a460ee886dbd3c58ec754a"
+    },
+    {
+      "arquivo": "tests/test_tracedraw_reconciliar_modelos.py",
+      "base_sha256_lf": "46d868bf0200c55e6861bd10cf5db924580a04ae5852e3ad35213d89d2df2779",
+      "candidato_sha256_lf": "18703a79c3100edeaa4a4b05ff91d42688619396d18fe71d886489deadfdd0df"
+    }
+  ]
+}
