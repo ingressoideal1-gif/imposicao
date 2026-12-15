@@ -50017,7 +50017,10 @@ window.EntregasAcesso = { consultar:false, editar:false, geracao:0,
     let pagina = 0, geracao = 0, fotoGeracao = 0, demonstracao = false, ocupado = false;
     const permitido = () => window.EntregasAcesso?.consultar===true;
     const cliente = () => typeof vibeClient !== 'undefined' ? vibeClient : null;
-    const data = valor => valor ? new Date(valor).toLocaleString('pt-BR') : '—';
+    const formatoEntrega = new Intl.DateTimeFormat('pt-BR', {
+        dateStyle: 'short', timeStyle: 'medium', timeZone: 'America/Sao_Paulo'
+    });
+    const data = valor => Number.isFinite(Date.parse(valor)) ? formatoEntrega.format(new Date(valor)) : '—';
     const formatoAgendamento = new Intl.DateTimeFormat('pt-BR', {
         dateStyle: 'short', timeStyle: 'short', timeZone: 'America/Sao_Paulo'
     });
@@ -50116,12 +50119,25 @@ window.EntregasAcesso = { consultar:false, editar:false, geracao:0,
         el('ve-foto-erro').textContent = ''; el('ve-detalhe').showModal();
         prepararExclusaoAvulsa(row, turno);
         if (!row.foto || demonstracao) { el('ve-foto-erro').textContent = demonstracao ? 'Demonstração sem foto real.' : 'Sem comprovante fotográfico.'; return; }
+        el('ve-foto-erro').textContent = 'Carregando foto…';
         try {
             const { data: resposta, error } = await cliente().storage.from('vibe-entregas-comprovantes').createSignedUrl(row.foto, 60);
             if (error || !resposta?.signedUrl) throw new Error('Não foi possível acessar o comprovante.');
-            if (turno !== fotoGeracao || !permitido()) return;
-            el('ve-comprovante').src = resposta.signedUrl; el('ve-comprovante').hidden = false;
-        } catch (e) { if (turno === fotoGeracao) el('ve-foto-erro').textContent = e.message; }
+            if (turno !== fotoGeracao || !permitido() || !el('ve-detalhe').open) return;
+            const imagem = el('ve-comprovante');
+            imagem.onload = () => {
+                if (turno === fotoGeracao) el('ve-foto-erro').textContent = '';
+            };
+            imagem.onerror = () => {
+                if (turno !== fotoGeracao) return;
+                imagem.hidden = true;
+                el('ve-foto-erro').textContent = 'Não foi possível carregar a foto. Feche e tente novamente.';
+            };
+            imagem.src = resposta.signedUrl;
+            imagem.hidden = false;
+        } catch {
+            if (turno === fotoGeracao) el('ve-foto-erro').textContent = 'Não foi possível acessar o comprovante.';
+        }
     }
     function desenhar(rows, contextoLinhas) {
         el('ve-linhas').replaceChildren();
@@ -50268,7 +50284,12 @@ window.EntregasAcesso = { consultar:false, editar:false, geracao:0,
         } else window.EntregasMapa?.atualizar();
         return carregar(p);
     }
-    window.EntregasPainel = { abrir: () => abrir(), recarregar: () => abrir(pagina), atualizarAcesso };
+    window.EntregasPainel = {
+        abrir: () => abrir(), recarregar: () => abrir(pagina), atualizarAcesso,
+        verComprovante(row) {
+            if (row?.concluida_em && row.foto && !demonstracao && permitido()) return detalhes(row);
+        }
+    };
     if(document.readyState === 'loading') document.addEventListener('DOMContentLoaded',iniciar); else iniciar();
 })();
 // FIM PAINEL ENTREGAS

@@ -6708,6 +6708,14 @@ tr.linha-da-janela:hover { opacity: 1 !important; }
 .ve-novo .ve-texto strong,.ve-novo .ve-local strong{display:block;margin-top:3px}
 .ve-novo .ve-item .ve-texto small:last-of-type:not(.ve-hora,.ve-conflito){display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .ve-novo :is(.ve-mais,.ve-numero,.ve-mover){height:29px;min-width:28px;font-size:18px;border-radius:8px;background:#203653;color:#a8ceff}
+.ve-novo .ve-dados-parada{flex:1;min-width:0}
+.ve-dados-parada .ve-texto{display:block;width:100%}
+.ve-novo .ve-conclusao{display:flex;align-items:center;gap:8px;margin-top:4px}
+.ve-novo .ve-conclusao small{margin:0;overflow-wrap:anywhere}
+.ve-novo .ve-conclusao>:last-child:not(:first-child){flex:none}
+.ve-novo :is(.ve-camera,.ve-repetir){cursor:pointer;color:#bddaff;border:1px solid #425876;background:#203653;border-radius:7px;font-size:12px;min-height:30px;padding:3px 8px}
+.ve-novo .ve-camera{font-size:16px;min-width:34px}
+.ve-novo :is(.ve-camera,.ve-repetir):is(:hover,:focus-visible){background:#2a4c74;border-color:#80baff}
 .ve-novo .ve-numero{border-radius:50%;background:var(--rota);color:white;font-weight:bold;font-size:13px;margin-right:4px}
 .ve-novo .ve-mover{background:none;min-width:22px}
 .ve-novo :is(.ve-mover,.ve-mais):disabled{opacity:.3;cursor:default}
