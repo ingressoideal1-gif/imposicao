@@ -1,12 +1,24 @@
 # Entregas e coletas
 
-[Índice geral](../README.md) · Guia de consulta · Revisão de 14/12/2026
+[Índice geral](../README.md) · Guia de consulta · Revisão de 15/12/2026
 
 ## Identificar uma OS, uma avulsa e sua rota
 
 Localize o pedido pela OS. Nas entregas e coletas avulsas, preserve o identificador AV pesquisável e a identificação do solicitante. Confira modalidade, categoria, atribuição e rota antes de interpretar a fila.
 
 Separe as decisões do portal das ações do entregador. Confira o lote e o histórico do comprovante antes de repetir uma entrega ou repasse. As operações comerciais de frete pertencem à integração com o Vibe.
+
+## Mapa por entregador e disponibilidade · 15/12/2026
+
+**Situação.** Correção web sobre `3162418e`. Confira a publicação no registro da Entrega Segura e valide a adoção na estação.
+
+- Na aba **Operação**, selecione um entregador para ver a rota dele. O mapa conserva a saída da Ideal e mostra apenas os pedidos dessa rota, inclusive ao abrir um endereço compartilhado. **Ver todas** reúne as rotas conferidas e os pontos da fila.
+- Selecione **Sem entregador** para ver as pendências do período e da modalidade da fila. As abas **Prontos**, **Produção** e **Conferir** separam a lista lateral. No mapa aparecem juntos os pedidos pendentes localizados. Confira no rodapé os problemas de endereço. Os filtros da fila preservam a rota inteira quando um entregador está selecionado.
+- Para atribuir, abra um pedido pronto na fila ou no mapa. Selecionar o nome confirma a atribuição imediatamente. Entregadores ativos autorizados com rota em andamento, lotada ou com divergência aparecem bloqueados com o motivo. Quando ninguém pode receber o pedido, leia o aviso e use **Atualizar disponibilidade** para consultar a equipe novamente. Valem os mesmos acessos por empresa e as regras de avulsas.
+
+**Evidência e limites.** O teste de navegador `tests/entregas_operacao_browser_harness.cjs` reproduziu oito pontos visíveis em vez dos quatro da seleção. A regressão cobre endereços compartilhados, filtros, recarga, permissões e a passagem de um pedido da fila para a rota escolhida. O mapa e os serviços são simulados. A manutenção do Supabase impediu confirmar a disponibilidade real. Nenhum pedido foi alterado.
+
+**Recuperação e aceite.** Para desfazer, reverta em conjunto a mudança em `frontend/index.html`, `frontend/entregas-mapa.js`, `frontend/script.js` e `frontend/style.css`. Após publicar, confira com sessão autorizada duas rotas e a fila pendente e compare as opções de um pedido pronto com a equipe disponível. Não confirme uma atribuição apenas para testar.
 
 ## Agenda, busca e rotas · 15/12/2026
 

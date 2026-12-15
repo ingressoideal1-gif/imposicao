@@ -50206,8 +50206,14 @@ window.EntregasAcesso = { consultar:false, editar:false, geracao:0,
         select.className = 'form-control'; select.dataset.veEntregador = row.chave;
         select.setAttribute('aria-label', `Entregador do pedido ${row.pedido}`);
         const vazio = texto('option', 'Selecionar entregador'); vazio.value = ''; vazio.disabled = true; select.append(vazio);
-        for (const d of ctx.entregadores.filter(d=>d.ativo && (row.avulsa===true || d.empresas.includes(row.empresa)))) {
-            const option = texto('option', d.nome); option.value = d.usuario; select.append(option);
+        const ativos = ctx.entregadores.filter(d=>d.ativo);
+        const autorizados = ativos.filter(d=>row.avulsa===true || d.empresas?.includes(row.empresa));
+        for (const d of autorizados) {
+            const impedimento = String(d.usuario)===String(row.entregador_id) ? '' : d.impedimento;
+            const option = texto('option', [d.nome || 'Entregador sem nome', impedimento].filter(Boolean).join(' · '));
+            option.value = d.usuario;
+            option.disabled = !!impedimento;
+            select.append(option);
         }
         if (row.entregador_id && ![...select.options].some(o=>o.value===row.entregador_id)) {
             const atual = texto('option', row.entregador || 'Entregador atual'); atual.value = row.entregador_id; atual.disabled = true; select.append(atual);
@@ -50217,8 +50223,16 @@ window.EntregasAcesso = { consultar:false, editar:false, geracao:0,
         select.value = row.entregador_id || '';
         select.disabled = !ctx.editar || !!row.concluida_em || !['EXPEDICAO','EM TRANSITO'].includes(row.status_erp) || atribuindo;
         select.title = row.concluida_em ? 'Entrega concluída: entregador preservado.' : row.status_erp==='EM TRANSITO' ? 'Você pode retirar o pedido e devolvê-lo à lista de disponíveis.' : row.status_erp!=='EXPEDICAO' ? 'Atribuição disponível quando o pedido estiver pronto para expedir.' : 'Ao selecionar, o pedido entra no fim da rota do entregador.';
+        if (!row.entregador_id && !row.concluida_em && row.status_erp==='EXPEDICAO' && !autorizados.some(d=>!d.impedimento)) {
+            const motivos = autorizados.map(d=>d.nome+' · '+d.impedimento);
+            vazio.textContent = 'Nenhum entregador disponível';
+            select.title = !ativos.length ? 'Não há entregadores ativos. Confira Entregadores e acessos.' :
+                !autorizados.length ? 'Nenhum entregador ativo com acesso à empresa deste pedido.' : motivos.join(' | ');
+            select.disabled = true;
+        }
         select.onchange = async () => {
             const usuario = select.value, anterior = row.entregador_id || null, turno = geracao;
+            if (!usuario || select.selectedOptions[0]?.disabled) { select.value=anterior || ''; return; }
             if (atribuindo || !permitido() || !ctx.editar || row.concluida_em || !['EXPEDICAO','EM TRANSITO'].includes(row.status_erp)) { select.value = anterior || ''; return; }
             const retirar=usuario==='__retirar__';
             if(!retirar && row.status_erp!=='EXPEDICAO'){select.value=anterior||'';return;}

@@ -6749,3 +6749,9 @@ tr.linha-da-janela:hover { opacity: 1 !important; }
 #ve-indicadores small{color:#a7bdd9;font-size:11px}
 #ve-periodo{margin:0 10px 6px;padding:7px;border:1px solid var(--border);background:#132136;color:#d6e7fb;border-radius:7px;font:inherit;font-size:12px}
 @media(min-width:1101px){#ve-operacao{height:calc(100dvh - 194px)}}
+
+#ve-cartoes .ve-pendentes{display:grid;gap:6px;flex:0 0 auto;cursor:pointer;font:inherit;text-align:left;font-size:14px;color:#deedff;padding:12px 14px;background:#121c2c;border:1px solid var(--border);border-left:5px solid #3885ed;border-radius:12px}
+#ve-cartoes .ve-pendentes[aria-pressed=true]{background:#193459;border-color:#5295fa}
+#view-entregas select[data-ve-entregador]{color-scheme:dark;background-color:#111c30;color:#f1f5f9}
+#view-entregas select[data-ve-entregador] option{color:#f1f5f9;background:#111c30}
+#view-entregas select[data-ve-entregador] option:disabled{color:#a3b4ca}
