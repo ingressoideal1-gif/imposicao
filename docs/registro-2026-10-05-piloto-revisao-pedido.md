@@ -1,5 +1,39 @@
 # Piloto: conferencia por revisao do pedido
 
+## 15/12/2026 · Fotos compartilhadas na abertura do NewProd 1.4.31
+
+Versão baseada na 1.4.30 (`195b194b`). No pedido 26626 havia
+13 modelos listados e 12 pacotes a preparar. A estação consultou 113 imagens
+12 vezes cada entre 16h23min11s e 16h25min18s. As 1.356 respostas HTTP 304
+indicaram que as cópias continuavam válidas. Ao final, a revisão do pedido
+havia mudado e o agente recusou a abertura.
+
+Quando vários modelos precisam de preparação, o agente agrupa pela URL exata
+os recursos auxiliares sem versão que se repetem. Valida empresa, aprovação e
+origem antes da consulta. Confere até quatro URLs em paralelo e usa o resultado
+somente nessa abertura, em cada posição indicada pelo modelo. O agente preserva
+os vínculos do banco, a conferência SHA-256, o limite de 300 MiB por modelo e
+a confirmação final da revisão. Se a foto falhar ou a revisão mudar, a abertura
+continua bloqueada. Uma revisão posterior exige nova conferência.
+
+No ensaio sintético com 12 modelos e 113 fotos, uma mudança de revisão passou
+de 1.356 consultas de imagem para 113. Com 80 ms de espera simulada por
+consulta condicional, a abertura passou de 37,52 s para 6,92 s. Com revisão
+idêntica, os 12 pacotes foram reutilizados sem consultar as fotos. Esses tempos
+medem o agente local com HTTP simulado. Outro ensaio separou as fotos em
+grupos de 66, 39 e 8, verificou os hashes de cada modelo e confirmou a recusa
+de um arquivo corrompido do mesmo tamanho.
+Os testes de regressão estão em [test_abertura_persistida.py](../tests/test_abertura_persistida.py).
+
+Conferir o commit da tag, os manifestos oficial e legado, o SHA-256 do MSI
+e a versão em execução em cada estação. No aceite operacional, conferir
+uma abertura com revisão alterada, a reabertura sem mudança e as fotos na
+prévia dos modelos vinculados. Comparar os eventos de resposta por arquivo
+e medir do clique até a liberação do painel. Para reverter após distribuição,
+publicar a lógica anterior com versão superior, preservando o cache e a fila.
+
+## Histórico de 05/10/2026
+
 Data: 05/10/2026. Escopo autorizado: alterar e instalar o fluxo de verificacao
 do Piloto, preservando o NewProd padrao e os dados comerciais.
 

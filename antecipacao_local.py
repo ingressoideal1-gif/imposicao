@@ -13,7 +13,7 @@ from pathlib import Path
 from art_cache import CacheArtes
 
 from pacotes_download import validar_url, SemRedirecionamento
-from pacotes_locais import (_sem_links, LIMITE_RECURSO_BYTES, LIMITE_TOTAL_BYTES,
+from pacotes_locais import (_hash_arquivo, _sem_links, LIMITE_RECURSO_BYTES, LIMITE_TOTAL_BYTES,
                             LimiteRecursoExcedido)
 
 
@@ -21,6 +21,56 @@ def _etag_forte(valor):
     return (isinstance(valor, str) and 2 <= len(valor) <= 1024
             and valor.startswith('"') and valor.endswith('"')
             and all(32 <= ord(c) < 127 for c in valor))
+
+
+def conferir_recursos_comuns(servico, itens, pool):
+    """Revalida as URLs auxiliares sem versão uma vez nesta abertura."""
+    if len(itens) < 2:
+        return {}
+    consumidores = {}
+    for item in itens:
+        servico.validar_antecipacao(item, permitir_sem_arte=True)
+        versoes = item.get('versoes_fontes') or {}
+        for nome, url in item['fontes'].items():
+            if nome.startswith('recurso_') and not versoes.get(nome):
+                consumidores.setdefault(url, []).append((item['modelo'], nome))
+    comuns = [url for url, usos in consumidores.items() if len(usos) > 1]
+    if not comuns:
+        return {}
+    local = servico.local
+    _sem_links(local.raiz)
+    local.raiz.mkdir(parents=True, exist_ok=True)
+    cache = CacheArtes(local.raiz / 'cache-artes-http', servico.preparador.armazenamento.abrir)
+
+    def conferir(url):
+        modelo = consumidores[url][0][0]
+        if shutil.disk_usage(local.raiz).free < local.reserva_bytes + 2 * LIMITE_RECURSO_BYTES:
+            raise OSError('Reserva de disco insuficiente.')
+        req = urllib.request.Request(url, headers={'Cache-Control': 'no-cache'})
+        with cache.abrir_recurso(req, timeout=15, limite=LIMITE_RECURSO_BYTES,
+                                 checkpoint=lambda: None, reserva=local.reserva_bytes, modelo=modelo) as arquivo:
+            # A trava do cache protege a leitura. Ao montar cada pacote, o
+            # armazém confere novamente o SHA antes de aceitar os bytes.
+            caminho = Path(arquivo.name)
+            digest, tamanho = _hash_arquivo(caminho)
+            if tamanho > LIMITE_RECURSO_BYTES:
+                raise LimiteRecursoExcedido(tamanho, LIMITE_RECURSO_BYTES, modelo)
+            etag = arquivo.headers.get('ETag')
+            return {'sha256': digest, 'bytes': tamanho}, etag if _etag_forte(etag) else None, caminho
+
+    por_modelo = {}
+    totais = {}
+    # Limitar o trabalho pendente se uma transferência falhar ou se a soma
+    # de fotos já ultrapassar o teto de algum modelo.
+    for inicio in range(0, len(comuns), 4):
+        lote = comuns[inicio:inicio + 4]
+        for url, recurso in zip(lote, pool.map(conferir, lote)):
+            for modelo, nome in consumidores[url]:
+                totais[modelo] = totais.get(modelo, 0) + recurso[0]['bytes']
+                if totais[modelo] > LIMITE_TOTAL_BYTES:
+                    raise LimiteRecursoExcedido(totais[modelo], LIMITE_TOTAL_BYTES, modelo, 'conjunto')
+                por_modelo.setdefault(modelo, {})[nome] = recurso
+    return por_modelo
 
 
 class AntecipadorRecursos:
@@ -75,12 +125,15 @@ class AntecipadorRecursos:
                     raise OSError('Reserva de disco insuficiente.')
                 reuso = self.recursos_anteriores.get(nome)
                 if reuso:
-                    info, etag_reuso = reuso
+                    info, etag_reuso, origem = reuso
                     total += info['bytes']
                     if total > LIMITE_TOTAL_BYTES:
                         raise LimiteRecursoExcedido(total, LIMITE_TOTAL_BYTES, manifesto['modelo'], 'conjunto')
                     arquivos[nome] = deepcopy(info)
-                    validadores[nome] = etag_reuso
+                    if etag_reuso:
+                        validadores[nome] = etag_reuso
+                    if origem is not None:
+                        caminhos[nome] = origem
                     continue
                 antigo = anterior['configuracao'].get('validadores_http', {}).get(nome) if reutilizavel else None
                 versao = (self.versoes_fontes or {}).get(nome)
@@ -158,6 +211,10 @@ class AntecipadorRecursos:
                 # Não manter duas travas de URLs: modelos podem compartilhar
                 # frente/verso em ordem inversa quando preparados em paralelo.
                 transferencias.close()
+            # Incluir também arquivos mantidos por ETag forte ou HTTP 304.
+            total = sum(info['bytes'] for info in arquivos.values() if info)
+            if total > LIMITE_TOTAL_BYTES:
+                raise LimiteRecursoExcedido(total, LIMITE_TOTAL_BYTES, manifesto['modelo'], 'conjunto')
             derivado = deepcopy(manifesto)
             derivado['arquivos'] = arquivos
             derivado['configuracao']['tipo'] = 'recursos_antecipados'

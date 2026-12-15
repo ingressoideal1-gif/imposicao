@@ -129,6 +129,95 @@ def test_cache_anterior_a_gabaritos_sem_base_renova_recibo(tmp_path):
     assert r['revisao_pedido'] == antigo['revisao'] and e['downloads'] == 1
 
 
+def fotos_compartilhadas(tmp_path):
+    import io
+    s, estado, itens, _ = ambiente_v2(tmp_path)
+    foto = 'https://test.invalid/storage/v1/object/public/artes/foto.jpg'
+    for n, item in enumerate(itens):
+        # Mesmo objeto em posições diferentes nos dois pacotes.
+        nome = 'recurso_' + str(n)
+        item['fontes'][nome] = foto
+        item['versoes_fontes'][nome] = None
+    original = s.preparador.armazenamento.abrir
+    estado.update(foto=b'foto-v1', chamadas=[])
+
+    def abrir(req, **kw):
+        if req.full_url != foto:
+            return original(req, **kw)
+        estado['chamadas'].append(req.get_header('If-none-match'))
+        if estado.get('erro_foto'):
+            raise OSError('falha na foto')
+        etag = '"' + estado['foto'].decode() + '"'
+        igual = req.get_header('If-none-match') == etag
+        resposta = io.BytesIO(b'' if igual else estado['foto'])
+        resposta.status = 304 if igual else 200
+        resposta.headers = {'ETag': etag, 'Cache-Control': 'no-cache'}
+        return resposta
+
+    s.preparador.armazenamento.abrir = abrir
+    return s, estado, itens
+
+
+def test_foto_sem_versao_conferida_uma_vez_por_revisao_em_todos_os_modelos(tmp_path):
+    s, e, _ = fotos_compartilhadas(tmp_path)
+    p = SelecaoPiloto(s)
+    for revisao, foto, n in [('a', b'foto-v1', 1), ('b', b'foto-v1', 2), ('c', b'foto-v2', 3)]:
+        e.update(revisao=revisao * 64, foto=foto)
+        r = p.abrir_pedido({'pedido': '99'})
+        assert len(e['chamadas']) == n
+        assert len(r['pacotes']) == 2
+        for indice, pacote in enumerate(r['pacotes']):
+            nome = 'recurso_' + str(indice)
+            assert p.ler(pacote['modelo'], pacote['revisao'], nome) == foto
+    assert e['chamadas'] == [None, '"foto-v1"', '"foto-v1"']
+    assert p.abrir_pedido({'pedido': '99'})['reutilizados'] == 2
+    assert len(e['chamadas']) == 3
+
+
+def test_foto_comum_indisponivel_nao_libera_revisao(tmp_path):
+    s, e, _ = fotos_compartilhadas(tmp_path)
+    p = SelecaoPiloto(s)
+    p.abrir_pedido({'pedido': '99'})
+    e.update(revisao='b' * 64, erro_foto=True)
+    with pytest.raises(OSError):
+        p.abrir_pedido({'pedido': '99'})
+    assert p._cache.obter('99')['offline_bloqueado']
+    assert p._cache.obter('99')['revisao'] == 'a' * 64
+
+
+def test_foto_compartilhada_soma_com_frente_reaproveitada_em_cada_modelo(tmp_path, monkeypatch):
+    import antecipacao_local
+    from pacotes_locais import LimiteRecursoExcedido
+    s, e, _ = fotos_compartilhadas(tmp_path)
+    p = SelecaoPiloto(s)
+    limite = len(e['bytes']['10']) + len(e['foto'])
+    monkeypatch.setattr(antecipacao_local, 'LIMITE_TOTAL_BYTES', limite)
+    assert len(p.abrir_pedido({'pedido': '99'})['pacotes']) == 2
+    e.update(revisao='b' * 64, foto=b'foto-v22')
+    with pytest.raises(LimiteRecursoExcedido) as erro:
+        p.abrir_pedido({'pedido': '99'})
+    assert erro.value.detalhe['escopo'] == 'conjunto'
+    assert erro.value.detalhe['tamanho_bytes'] == limite + 1
+
+
+def test_foto_compartilhada_nao_dispensa_revisao_final(tmp_path):
+    s, e, _ = fotos_compartilhadas(tmp_path)
+    p = SelecaoPiloto(s)
+    e['mudou_download'] = True
+    with pytest.raises(ConferenciaIndisponivel, match='mudou'):
+        p.abrir_pedido({'pedido': '99'})
+    assert len(e['chamadas']) == 1
+    assert p._cache.obter('99') is None
+
+
+def test_modelo_sem_aprovacao_bloqueia_antes_da_foto_compartilhada(tmp_path):
+    s, e, itens = fotos_compartilhadas(tmp_path)
+    itens[1]['observacao']['aprovacao'] = 'EM ARTE'
+    with pytest.raises(ValueError, match='aprovado'):
+        SelecaoPiloto(s).abrir_pedido({'pedido': '99'})
+    assert not e['chamadas']
+
+
 def test_metadados_alterados_nao_baixam_arte_igual(tmp_path):
     s, e, itens, snapshot = ambiente_v2(tmp_path)
     p = SelecaoPiloto(s)
