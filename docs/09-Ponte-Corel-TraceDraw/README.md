@@ -8,11 +8,25 @@ O grupo inicial mantém o documento conjunto. Cada modelo acrescentado recebe um
 
 Compare as revisões antes e depois de Atualizar. Verifique o recibo de cada face e o backup do nativo. A abertura no TraceDraw e a abertura no CorelDRAW são aceites distintos. Veja o [resultado da entrega e os testes pendentes](entrega-2026-12-11.md).
 
+## Atualizar uma frente quando o verso usa só o gabarito · 15/12/2026
+
+**Ponte 1.10.47.** O pedido 26731, modelo 1013248, mostrou o bloqueio da 1.10.46 em um documento com sete modelos. O modo de impressão era frente e verso. O desenho estava na primeira frente. A prévia de verso não tinha um PDF de arte vinculado.
+
+**Como usar após a instalação.** Salve no TraceDraw ou no CorelDRAW. Mantenha a segunda página, mesmo sem desenho. Clique em **Atualizar** no cartão do modelo com a frente pronta. Confira a frente e a prévia de verso, inclusive a cor e a numeração, antes de usar **Marcar Pronto**. Marcar Pronto sozinho não envia o desenho local.
+
+**Seleção.** No duplex comum de uma folha, a Ponte mantém o PDF de verso sem desenho para que o painel componha a prévia com o gabarito. Uma prévia isolada não comprova arte vinculada. Modelos comuns sem desenho e sem original vinculado ficam fora do envio e conservam o estado anterior. O editável mantém todas as páginas na ordem original. Se nenhum modelo tiver arte, a Ponte orienta inserir a frente e não publica um lote vazio. As regras de PDF paginado, verso fixo, aprovação e impressão continuam em vigor.
+
+**Proteção do verso.** A Ponte bloqueia o envio de uma página vazia sobre uma arte de verso vinculada. Nos documentos por modelo, uma nova edição da frente pode manter um verso vazio que já foi publicado. Para isso, o endereço do PDF deve corresponder ao hash do recibo e o arquivo deve coincidir por conteúdo ou pela estrutura registrada. Sem comprovação, confira o verso original antes de atualizar.
+
+**Evidência.** Seis testes reproduziram o bloqueio anterior. Passaram 426 testes da Ponte e seis verificações do painel. Em um documento sintético de 14 páginas, só o primeiro modelo gerou recibo. Os seis restantes continuaram pendentes. A próxima alteração da frente foi aceita e a tentativa de apagar um verso vinculado foi recusada. A suíte usou o conversor local do TraceDraw, automação simulada do CorelDRAW e publicação simulada.
+
+**Recuperação e aceite.** O [patch 1.10.47](../../ferramentas/ponte-1.10.47/ponte-1.10.47.patch) parte da 1.10.46, com o painel em `a297c5e8`. Aplicação e reversão em cópia isolada reproduziram os 13 arquivos do [manifesto](../../ferramentas/ponte-1.10.47/fontes.json) com finais de linha LF. Para recuperar a fonte anterior, reverta o patch em cópia isolada e confira os hashes da base. Preserve o editável, os mapas e os recibos. Conferir a versão no manifesto público e o serviço ativo na estação. Após a ativação, validar em cada editor a prévia das duas faces, o recibo apenas do modelo editado e a permanência dos demais pendentes.
+
 ## Passar de só frente para frente e verso · 15/12/2026
 
 **Ponte 1.10.46 validada localmente.** No pedido 26698, o CDR da revisão 1 do modelo 1013020 contém uma página de frente. A numeração atual pede duas faces. A prévia do verso não fornece um PDF de arte. O modelo 1013296 foi acrescentado sem originais próprios.
 
-**Como trabalhar.** Salve e feche o documento anterior. Abra o modelo pela Lista de Arte no CorelDRAW ou no TraceDraw. Confira a frente editável na primeira página e o verso sem arte na segunda. As referências de cor e numeração podem aparecer. Desenhe o verso, salve e reabra para conferir. A Ponte recusa **Atualizar** com a nova página ainda sem arte. Quando o verso usa apenas o gabarito, confira a prévia antes de usar **Marcar Pronto**.
+**Como trabalhar.** Salve e feche o documento anterior. Abra o modelo pela Lista de Arte no CorelDRAW ou no TraceDraw. Confira a frente editável na primeira página e o verso sem arte na segunda. As referências de cor e numeração podem aparecer. A 1.10.46 exigia desenho no verso para atualizar. A partir da 1.10.47, siga a orientação acima para o verso que usa só o gabarito.
 
 **Quando criar a página.** A transição exige um modelo comum de uma folha, de `front` para `duplex`, sem arte de verso vinculada. O mapa precisa confirmar a origem da frente. Na recuperação do CDR do Drive, se o mapa anteceder o link da frente, a Ponte confere o SHA-256 do PDF contra a exportação antes de aproveitar a página nativa. A frente permanece editável em outra cópia. Para o avulso sem arte, a herança exige um único modelo de origem do mesmo pedido e produto. Uma edição local já vinculada ao avulso tem prioridade. Os modos paginados, o verso fixo e as proteções de aprovação e impressão conservam as regras anteriores.
 
