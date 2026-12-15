@@ -528,7 +528,7 @@ window.EntregasMapa.iniciarOperacao = function () {
             for (const r of rotas) {
                 r.paradas = r.paradas.map((p,i) => ({
                     ...porChave.get(p.chave),...p,entregador_id:r.usuario,rota_id:r.id,ordem:i+1,retorno:r.retorno,
-                    endereco_completo:!!p.endereco, iniciada_em:r.iniciada_em
+                    endereco_completo:!!p.endereco, iniciada_em:r.iniciada_em, somenteConsulta:!!r.conferir
                 }));
                 r.grupos = agrupar(r.paradas);
                 r.grupos.forEach((g,i) => g.forEach(p => { p.numero = i+1; }));
@@ -543,7 +543,8 @@ window.EntregasMapa.iniciarOperacao = function () {
                     restritas.map(r => motorista(r) + ' — ' + r.conferir).join(' · '),
                 !agendaOk && 'Agenda indisponível. Confira os horários das avulsas.',
                 (limite || fora.some(p => p.entregador_id)) && 'Até 50 rotas. Confira atribuições fora da sequência em Pedidos.'].filter(Boolean).join(' '));
-            mapa.atualizar([...fora,...validas.flatMap(r => r.paradas)]).then(()=>{
+            // A sequência salva também é consultável quando a fila já não contém as paradas.
+            mapa.atualizar([...fora,...rotas.flatMap(r => r.paradas)]).then(()=>{
                 if(atual())restaurarPosicao();
             });
         } catch (e) {
@@ -572,6 +573,10 @@ window.EntregasMapa.iniciarOperacao = function () {
         const hora = agenda(p);
         if (hora) el.append(hora);
     }
+    function estadoConsulta(p) {
+        if (p.entregue) return p.tipo_conclusao==='repasse' ? 'Repassado à transportadora' : 'Concluído';
+        return p.status_erp==='ENTREGUE' ? 'Entregue no ERP' : 'Conferir vínculo';
+    }
     function abrirPonto(lista) {
         if (!permitido() || !ativo()) return;
         const corpo = modal('Pedidos neste endereço');
@@ -580,13 +585,15 @@ window.EntregasMapa.iniciarOperacao = function () {
             box.append(no('b',`${ref(p)} · ${frete(p)}${p.numero ? ` · Parada ${p.numero}` : ''}`));
             inserir(box,p);
             if (p.informacoes) box.append(no('p',p.informacoes));
-            if (p.entregue) box.append(no('p',p.tipo_conclusao === 'repasse' ? 'Repassado à transportadora' : 'Concluído'));
+            if (p.somenteConsulta) box.append(no('p',estadoConsulta(p)+' · Somente consulta'));
+            else if (p.entregue) box.append(no('p',p.tipo_conclusao === 'repasse' ? 'Repassado à transportadora' : 'Concluído'));
             else if (p.status_erp !== 'EXPEDICAO' && !p.entregador_id) box.append(no('p','Aguardando produção'));
             else if (editar()) {
                 const select = window.EntregasGestao.seletor(p,contexto);
                 select.addEventListener('change',() => $('ve-revisao').close());
-                box.append(no('small',select.disabled ? select.title : 'Selecionar um entregador atribui o item imediatamente.'),select);
-                if (select.disabled && !p.entregador_id) {
+                const indisponivel = select.disabled || !select.querySelector('option:enabled');
+                box.append(no('small',indisponivel ? select.title : 'Selecionar um entregador atribui o item imediatamente.'),select);
+                if (indisponivel && !p.entregador_id) {
                     box.append(botao('Atualizar disponibilidade',()=>{ $('ve-revisao').close(); atualizar(); }));
                 }
             } else box.append(no('p',p.entregador || 'Sem entregador'));
@@ -595,7 +602,7 @@ window.EntregasMapa.iniciarOperacao = function () {
             }));
             box.append(botao(p.entregue ? 'Consultar histórico' : 'Consultar pedido',() => {
                 $('ve-revisao').close();
-                navegar(p.entregue ? 'historico' : 'consulta', String(p.pedido),p.entregue?'concluida':p.entregador_id?'minha':'disponivel');
+                navegar(p.entregue ? 'historico' : 'consulta', String(p.pedido),p.entregue?'concluida':p.somenteConsulta?'global':p.entregador_id?'minha':'disponivel');
             }));
             corpo.append(box);
         }
@@ -676,11 +683,11 @@ window.EntregasMapa.iniciarOperacao = function () {
             b.setAttribute('aria-pressed',String(!todas && b.dataset.usuario===String(usuario)));
         }
         $('ve-todas').textContent = todas ? (usuario ? 'Focar na rota' : 'Focar pendentes') : 'Ver todas';
-        $('ve-todas').disabled = !rotas.some(r=>!r.conferir);
+        $('ve-todas').disabled = !rotas.length;
         const legenda = $('ve-legenda');
         legenda.replaceChildren();
-        for (const r of rotas.filter(r=>!r.conferir && (todas || r.usuario===usuario))) {
-            const label = no('span',motorista(r));
+        for (const r of rotas.filter(r=>todas || r.usuario===usuario)) {
+            const label = no('span',motorista(r)+(r.conferir?' · Somente consulta':''));
             label.style.setProperty('--cor',mapa.cor(r.usuario));
             legenda.append(label);
         }
@@ -699,7 +706,7 @@ window.EntregasMapa.iniciarOperacao = function () {
         mapa.destacar(chave);
     }
     function localizar(p) {
-        const r = rotas.find(r => r.paradas.some(x => x.chave === p.chave));
+        const r = rotas.find(r => (!p.rota_id || r.id===p.rota_id) && r.paradas.some(x => x.chave === p.chave));
         if (r) {
             usuario = r.usuario; todas = false;
             focado = r.grupos.find(g=>g.some(x=>x.chave===p.chave))[0].chave;
@@ -761,16 +768,10 @@ window.EntregasMapa.iniciarOperacao = function () {
                     'Selecione um pedido na fila ou no mapa para conferir os detalhes.','ve-vazio'));
             return;
         }
-        if (r.conferir) {
-            box.append(no('h3','Conferir rota · '+motorista(r),'ve-titulo'),
-                no('p','A fila e a rota divergem em '+r.conferir+'. Confira os vínculos em Pedidos e atualize. O mapa mostra apenas rotas conferidas.','ve-vazio'),
-                botao('Consultar pedidos',()=>navegar('consulta','','minha')),
-                botao('Atualizar operação',atualizar));
-            return;
-        }
         const cab = no('div',null,'ve-titulo'), lista = no('div',null,'ve-scroll'), acoes = no('div',null,'ve-rodape');
-        cab.append(no('h3',r.iniciada_em?'Em deslocamento':'Ordem das paradas'),no('small',resumo(r)));
-        const planejar = editar() && !r.iniciada_em;
+        cab.append(no('h3',r.conferir?'Conferir rota · '+motorista(r):r.iniciada_em?'Em deslocamento':'Ordem das paradas'),
+            no('small',r.conferir?'Somente consulta':resumo(r)));
+        const planejar = editar() && !r.conferir && !r.iniciada_em;
         box.style.setProperty('--rota',mapa.cor(r.usuario));
         r.grupos.forEach((g,i) => {
             const p = g[0], item = no('div',null,'ve-parada');
@@ -778,13 +779,14 @@ window.EntregasMapa.iniciarOperacao = function () {
             const numero = botao(String(i+1),()=>marcar(p.chave),'ve-numero');
             numero.title = 'Destacar parada no mapa';
             const b = botao('',()=>abrirPonto(g),'ve-texto');
-            b.append(no('strong',p.modalidade==='motoboy'?nome(p):frete(p)+' · Repasse'),
+            b.append(no('strong',p.modalidade==='motoboy'?(nome(p)||frete(p)):frete(p)+' · Repasse'),
                 no('small',g.map(ref).join(' · ')),no('small',detalhe(p)));
             if (g.length > 1) b.append(no('small',`${g.filter(x=>x.entregue).length}/${g.length} repassados`));
             const pendente = g.find(x=>!x.entregue);
-            if (!pendente) b.append(no('small',p.tipo_conclusao==='repasse'?'Repassado à transportadora':'Concluído','ve-ok'));
+            if (r.conferir) b.append(no('small',[...new Set(g.map(estadoConsulta))].join(' · '),'ve-conflito'));
+            else if (!pendente) b.append(no('small',p.tipo_conclusao==='repasse'?'Repassado à transportadora':'Concluído','ve-ok'));
             else if (r.iniciada_em) b.append(no('small',r.previsao_pendente?'Aguardando atualização':data(pendente.prevista_em),'ve-hora'));
-            const hora = pendente && agenda(pendente);
+            const hora = !r.conferir && pendente && agenda(pendente);
             if (hora) b.append(hora);
             item.append(numero,b);
             if (planejar) for (const delta of [-1,1]) {
@@ -800,7 +802,10 @@ window.EntregasMapa.iniciarOperacao = function () {
             lista.append(item);
         });
         acoes.append(no('small',r.retorno ? 'Com retorno à gráfica' : 'Sem retorno à gráfica'));
-        if (planejar) {
+        if (r.conferir) {
+            acoes.append(no('small','Sequência registrada. Confira as divergências em Pedidos antes de usar a rota.','ve-conflito'),
+                botao('Consultar pedidos',()=>navegar('consulta','','minha')),botao('Atualizar operação',atualizar));
+        } else if (planejar) {
             const otimizar = botao('Otimizar rota',()=>sugerir(r));
             otimizar.disabled = r.grupos.length < 2;
             const saida=botao('Revisar saída →',()=>window.EntregasGestao.iniciarDeslocamento(r.id),'btn btn-primary');
@@ -813,7 +818,7 @@ window.EntregasMapa.iniciarOperacao = function () {
         box.append(cab,lista,acoes);
     }
     function revisar(r,ordem,titulo,descricao='') {
-        if (!editar() || r.iniciada_em || selecionada() !== r) return;
+        if (!editar() || r.conferir || r.iniciada_em || selecionada() !== r) return;
         const lista = ordem.flat();
         const corpo = modal(titulo,'Revisar no editor',()=>window.EntregasGestao.editarRota(r.id,lista.map(p=>p.chave)));
         corpo.append(no('strong',motorista(r)),no('p',descricao),no('p','Atual · '+r.grupos.map(g=>g.map(ref).join(' + ')).join(' → ')));
@@ -828,7 +833,7 @@ window.EntregasMapa.iniciarOperacao = function () {
         corpo.append(no('b','Sequência proposta'),ol,no('p','Confira os agendamentos. A alteração só será gravada ao salvar a rota no editor.'));
     }
     async function sugerir(r) {
-        if (calculando || !editar() || r.iniciada_em || !agendaDisponivel(r)) return;
+        if (calculando || !editar() || r.conferir || r.iniciada_em || !agendaDisponivel(r)) return;
         calculando=true;
         const turno=geracao;
         aviso('Comparando tempos de percurso com trânsito e agendamentos…');

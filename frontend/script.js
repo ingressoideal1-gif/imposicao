@@ -50228,7 +50228,8 @@ window.EntregasAcesso = { consultar:false, editar:false, geracao:0,
             vazio.textContent = 'Nenhum entregador disponível';
             select.title = !ativos.length ? 'Não há entregadores ativos. Confira Entregadores e acessos.' :
                 !autorizados.length ? 'Nenhum entregador ativo com acesso à empresa deste pedido.' : motivos.join(' | ');
-            select.disabled = true;
+            // Mesmo sem vagas, permita abrir a lista para conferir os nomes e os motivos.
+            if (!autorizados.length) select.disabled = true;
         }
         select.onchange = async () => {
             const usuario = select.value, anterior = row.entregador_id || null, turno = geracao;
