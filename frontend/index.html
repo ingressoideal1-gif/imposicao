@@ -16,7 +16,7 @@
     <meta name="description"
         content="Ideal Imposition — Sistema profissional de imposição gráfica com dados variáveis (VDP): numeração, QR Code, código de barras.">
     <link rel="stylesheet" href="/vendor/quill-2.0.3/quill.core.css">
-    <link rel="stylesheet" href="/style.css?v=20261205">
+    <link rel="stylesheet" href="/style.css?v=20261212">
     <link rel="stylesheet" href="/producao-por-cor.css?v=948">
     <link rel="stylesheet" href="/pedido-colunas.css?v=982">
     <script src="pdf-lib.min.js?v=948"></script>
@@ -4560,6 +4560,7 @@
                       <article><span>Prontas para expedir</span><strong id="ve-sem-entregador">—</strong></article>
                       <article><span>Rotas no mapa</span><strong id="ve-total-rotas">—</strong></article>
                     </div>
+                    <div id="ve-indicadores" hidden aria-label="Indicadores de entregas"></div>
                     <div id="ve-operacao" hidden>
                       <aside class="ve-box ve-fila">
                         <div class="ve-titulo"><h3>Sem entregador</h3>
@@ -4568,6 +4569,11 @@
                             <option value="veppo">Veppo</option><option value="aereo">Aéreo</option><option value="avulsa">Avulsas</option>
                           </select>
                         </div>
+                        <select id="ve-periodo" aria-label="Agenda da fila sem entregador">
+                          <option value="dia">Até hoje e sem horário</option>
+                          <option value="atrasados">Atrasados</option><option value="hoje">Hoje</option>
+                          <option value="futuro">Próximos dias</option><option value="todos">Todas as datas</option>
+                        </select>
                         <div id="ve-grupos" class="ve-abas" aria-label="Situação dos pedidos"></div>
                         <div id="ve-fila-itens" class="ve-scroll"></div>
                         <p class="ve-rodape" id="ve-fila-info"></p>
@@ -4595,7 +4601,7 @@
                     <div class="ve-lista-cabecalho"><h3>Pedidos e comprovantes</h3><p>Use os filtros abaixo para consultar o histórico e atribuir entregadores.</p></div>
                     <form id="ve-filtros" class="ve-filtros">
                         <label>Pedido ou avulsa<input id="ve-busca" placeholder="Ex.: 12345 ou AV-12" maxlength="30"></label>
-                        <label>Situação<select id="ve-status"><option value="disponivel">Disponíveis</option><option value="minha">Com entregador</option><option value="deslocamento">Em deslocamento</option><option value="concluida">Concluídas</option><option value="tentativa">Tentativas</option></select></label>
+                        <label>Situação<select id="ve-status"><option value="global" hidden>Busca global</option><option value="disponivel" selected>Disponíveis</option><option value="minha">Com entregador</option><option value="deslocamento">Em deslocamento</option><option value="concluida">Concluídas</option><option value="tentativa">Tentativas</option></select></label>
                         <label>De<input id="ve-de" type="date" required></label><label>Até<input id="ve-ate" type="date" required></label>
                         <button class="btn btn-primary" type="submit" id="ve-atualizar">Consultar</button>
                         <button class="btn btn-ghost" type="button" id="ve-demo">Ver demonstração</button>
@@ -4746,9 +4752,9 @@
     <script src="/briefing-editor.js?v=948"></script>
     <script src="navegacao-painel.js?v=20261165"></script>
     <script src="origem-aprovacao.js?v=967"></script>
-    <script src="/entregas-mapa.js?v=20261206"></script>
+    <script src="/entregas-mapa.js?v=20261212"></script>
     <script src="/entregas-avulsas.js?v=20261205"></script>
-    <script src="script.js?v=20261205"></script>
+    <script src="script.js?v=20261212"></script>
     <script src="acesso-estacao.js?v=1400"></script>
     <script src="dashboard-arte.js?v=20261058"></script>
     <script src="qr-evento-envio.js?v=948"></script>

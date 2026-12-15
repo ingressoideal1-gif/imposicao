@@ -8,6 +8,21 @@ Localize o pedido pela OS. Nas entregas e coletas avulsas, preserve o identifica
 
 Separe as decisões do portal das ações do entregador. Confira o lote e o histórico do comprovante antes de repetir uma entrega ou repasse. As operações comerciais de frete pertencem à integração com o Vibe.
 
+## Agenda, busca e rotas · 15/12/2026
+
+**Situação.** Implementação local sobre `a0b481b3`. A orientação abaixo atualiza os passos de busca, planejamento e acompanhamento de 14/12. A adoção depende da implantação conjunta e da atualização das estações e do aplicativo.
+
+- Em **Operação**, a fila sem entregador abre em **Até hoje e sem horário**. Use **Atrasados** para agendamentos já vencidos, **Hoje** para todo o dia de Brasília, **Próximos dias** para datas futuras ou **Todas as datas**. As datas afetam a fila. A rota permanece inteira. A busca também revela uma AV futura.
+- Use a busca do cabeçalho com o número da OS ou `AV-123`. Em Operação, ela destaca o item carregado. Se estiver fora do painel ou se a pesquisa partir das outras abas, consulta **Pedidos** em todas as datas e situações das modalidades atendidas. A tabela continua com filtros próprios para consultas por período e situação.
+- Os indicadores consideram toda a operação disponível, inclusive avulsas futuras. **Pendentes** exclui os itens em rota. **Atrasados** conta avulsas pendentes de conclusão com horário vencido e pode se sobrepor a **Em rota**. **Concluídas hoje** inclui repasses e coletas. **Tentativas hoje** conta registros de tentativa. O dia segue Brasília. Um traço sinaliza dado indisponível.
+- A consulta automática roda a cada minuto na aba Operação visível e pausa em edição ou atribuição. A hora indica a última leitura. A atualização manual continua disponível. Se só houver rotas em andamento ou lotadas, o **+** permite selecionar um entregador livre. A escolha direta confirma a atribuição.
+- **Otimizar rota** compara o percurso atual com alternativas pelo Google Routes, usando trânsito, cinco minutos de atendimento entre paradas e retorno quando marcado. Dá prioridade a menos agendamentos perdidos, depois ao menor atraso acumulado e ao menor tempo. O cálculo assume saída agora e considera o agendamento como prazo de chegada. A proposta depende de revisão e salvamento no editor. Uma falha preserva a ordem. Há duas ou três consultas ao Google por clique, com recálculo se paradas de repasse forem combinadas. A comparação é limitada às alternativas avaliadas.
+- No **Vibe Entregas**, o entregador vê o tipo e o horário nas avulsas disponíveis. Após atribuição, também recebe solicitante e instruções. Ao coletar, informe quem entregou os volumes, confirme a quantidade e faça a foto. O registro usa o contrato atual de comprovante. Quando a agenda da rota está incompleta, atualize antes de sair. Avulsas antigas com horário explicitamente vazio continuam permitidas.
+
+**Validação local.** PostgreSQL em memória com `TEST_AVULSAS=1` e `tests/vibe_entregas_modalidades_pglite.cjs`, testes de navegador do painel e do aplicativo com serviços simulados e testes Deno de `vibe-entregas-previsoes`. Cobertura de visibilidade por atribuição, busca fora do dia, agenda indisponível, sugestão com trânsito, atraso e retorno, edição manual e conflitos. Nenhuma chamada real a pedidos, entregadores ou faturamento do Google.
+
+**Implantação e recuperação.** Após autorização, revisar e aplicar `sql/vibe_entregas_operacao.sql` no Vibe após os contratos de avulsas e categoria aérea. O script adiciona quatro consultas sem alterar registros. Implantar a função `vibe-entregas-previsoes` e depois publicar o painel e o PWA juntos pela Entrega Segura. Confirmar versão do cache, acesso por perfil, agenda no celular, estimativa real, atualização e comprovante em aceite autorizado. Para recuperação, voltar painel e PWA em conjunto, depois a função anterior. Preservar as consultas aditivas até a saída dos clientes atualizados, bem como todas as atribuições, comprovantes e tentativas.
+
 ## Painel de operação · 14/12/2026
 
 **Escopo.** Implementação web sobre `b7f12582`, sem mudança de banco. Consulte o registro da Entrega Segura para confirmar a integração e a publicação. Em cada estação, confira se a aba Operação está disponível antes de seguir este procedimento.

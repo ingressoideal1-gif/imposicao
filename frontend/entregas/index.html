@@ -14,12 +14,12 @@
       <div class="identity"><span id="identidade">Entregador demonstração</span><button id="sair">Sair</button></div>
       <div class="notice" id="aviso-demo">Demonstração · nenhum registro é enviado ao ERP</div>
       <p id="conexao" role="status"></p>
-      <label for="busca">Buscar pedido</label><input id="busca" type="search" inputmode="numeric" placeholder="Digite o número do pedido" autocomplete="off">
+      <label for="busca">Buscar OS ou AV</label><input id="busca" type="search" placeholder="Ex.: 12345 ou AV-12" autocomplete="off">
       <nav aria-label="Modalidade de entrega"><button data-modalidade="todas" aria-pressed="true">Todas</button><button data-modalidade="motoboy" aria-pressed="false">Motoboy</button><button data-modalidade="veppo" aria-pressed="false">Veppo</button><button data-modalidade="aereo" aria-pressed="false">Aéreo</button></nav>
       <p id="modalidade-info">Expedição do dia + Prontos para Expedir.</p>
       <nav aria-label="Filtrar entregas"><button data-filtro="disponivel" aria-pressed="false">Disponíveis</button><button data-filtro="minha" aria-pressed="true">Minha rota</button><button data-filtro="concluida" aria-pressed="false">Concluídas hoje</button><button id="atualizar" type="button">Atualizar</button></nav>
       <section id="rota-ativa"><p id="rota-progresso" role="status"></p><button id="iniciar-rota" type="button" hidden>Iniciar minha rota</button></section>
-      <section id="navegacao-atalho" hidden aria-label="Destino em navegação"><strong id="navegacao-pedido"></strong><p>Ao voltar do Maps, registre a entrega aqui.</p><div class="actions"><button id="navegacao-entregar" type="button">Informar entrega</button><button id="navegacao-voltar" type="button">Voltar à lista</button></div></section>
+      <section id="navegacao-atalho" hidden aria-label="Destino em navegação"><strong id="navegacao-pedido"></strong><p>Ao voltar do Maps, registre a parada aqui.</p><div class="actions"><button id="navegacao-entregar" type="button">Informar entrega</button><button id="navegacao-voltar" type="button">Voltar à lista</button></div></section>
       <div class="list-heading"><h1 id="titulo">Minha rota</h1><span id="contador"></span></div><div id="lista"></div><div id="paginacao" hidden><button id="anterior">Anterior</button><button id="proxima">Próxima página</button></div>
     </section>
     <p id="mensagem" role="status" aria-live="polite"></p>
@@ -31,7 +31,7 @@
     <div id="recebimento"><label for="recebedor">Nome de quem recebeu</label><input id="recebedor" maxlength="120" autocomplete="off" required>
     </div>
     <div id="foto-bloco"><label for="foto" class="camera-botao" id="foto-rotulo">Tirar foto do comprovante</label><input id="foto" class="foto-input" type="file" accept="image/jpeg,image/png,image/webp" capture="environment"><small id="foto-status" role="status">Fotografe o pacote no local da entrega.</small><img id="preview" alt="Prévia do comprovante" hidden></div>
-    <label class="check" id="volumes-bloco"><input id="volumes" type="checkbox" required> Entreguei todos os volumes</label>
+    <label class="check" id="volumes-bloco"><input id="volumes" type="checkbox" required><span id="volumes-texto"> Entreguei todos os volumes</span></label>
     <details id="observacao-bloco"><summary>Adicionar observação (opcional)</summary><label for="observacao">Observação</label><textarea id="observacao" maxlength="500" rows="2"></textarea></details>
     <p id="erro" role="alert"></p><button class="primary" type="submit" id="revisar-registro">Continuar</button>
   </form></dialog>
