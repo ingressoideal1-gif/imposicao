@@ -236,6 +236,54 @@ const fonte = nome => fs.readFileSync(path.join(__dirname,'../frontend',nome),'u
         assert.match(await texto('.ve-motorista[aria-pressed=true]'),/Bia/);
         await p.evaluate(()=>EntregasOperacao.abrirRota(1));
         await esperar('.ve-mover');
+        // Duas rotas em conferência, todas as OS já saíram do recorte operacional.
+        await p.evaluate(()=>{
+            window.snapshot=structuredClone({itens,rotas});
+            itens=itens.filter(p=>!p.entregador_id);
+            for(const r of rotas)for(const p of r.paradas)p.status_erp='ENTREGUE';
+            rotas[0].paradas[0].entregue=true;
+            calls.length=0;
+            return EntregasOperacao.abrirRota(1);
+        });
+        assert.equal(await contar('.ve-motorista .ve-conflito'),2);
+        assert.equal((await visiveis()).length,4,'Rota em conferência mantém origem e três paradas registradas');
+        assert.equal(await p.evaluate(()=>lines.filter(l=>l.map).length),1);
+        assert.equal(await contar('.ve-parada'),3);
+        assert.match(await texto('#ve-itinerario'),/Somente consulta.*Entregue no ERP/s);
+        assert.equal(await contar('.ve-mais:enabled,.ve-mover,#ve-itinerario .btn-primary'),0);
+        await p.evaluate(()=>pins.find(m=>m.map && m.title.includes('8102')).click());
+        assert.match(await texto('#ve-revisao-corpo'),/Entregue no ERP/);
+        assert.equal(await contar('#ve-revisao select'),0);
+        await clicar('#ve-voltar');
+        await clicar('.ve-motorista[data-usuario="2"]');
+        assert.equal((await visiveis()).length,2);
+        assert.ok((await visiveis()).some(t=>t.includes('8106')));
+        assert.equal(await p.evaluate(()=>lines.filter(l=>l.map).length),1);
+        await clicar('#ve-todas');
+        assert.equal(await p.evaluate(()=>lines.filter(l=>l.map).length),2);
+        await clicar('#ve-sem-rota');
+        assert.equal(await p.evaluate(()=>lines.filter(l=>l.map).length),0);
+        assert.ok(!(await visiveis()).some(t=>/8101|8106/.test(t)));
+        await clicar('[data-chave="p2"] .ve-texto');
+        assert.equal(await contar('#ve-revisao select:enabled'),1);
+        assert.match(await texto('#ve-revisao option[value="1"]:disabled'),/Lucas.*conferir rota/i);
+        assert.match(await texto('#ve-revisao option[value="2"]:disabled'),/Bia.*conferir rota/i);
+        await p.select('#ve-revisao select','1');
+        assert.equal(await p.evaluate(()=>calls.some(([n])=>/atribuir|salvar|previsoes|retirar/.test(n))),false);
+        await p.evaluate(()=>{
+            document.getElementById('ve-revisao').close();
+            rotas=[];
+            return EntregasPainel.abrir();
+        });
+        assert.equal(await contar('.ve-motorista'),0);
+        assert.equal(await contar('#ve-sem-rota[aria-pressed=true]'),1);
+        await clicar('[data-chave="p2"] .ve-texto');
+        assert.deepEqual(await p.$$eval('#ve-revisao option:enabled',op=>op.map(o=>o.textContent)),['Lucas','Bia']);
+        await clicar('#ve-voltar');
+        await p.evaluate(()=>{
+            ({itens,rotas}=snapshot);
+            return EntregasOperacao.abrirRota(1);
+        });
         // Uma rota pode conservar uma parada pendente que o filtro da fila já não inclui.
         await p.evaluate(()=>{
             calls.length=0;
@@ -265,7 +313,8 @@ const fonte = nome => fs.readFileSync(path.join(__dirname,'../frontend',nome),'u
         assert.equal(await contar('#ve-revisao select option[value="1"]:enabled'),0);
         assert.match(await texto('#ve-revisao-corpo'),/Nenhum entregador disponível/);
         assert.match(await texto('#ve-revisao-corpo'),/conferir rota/i);
-        assert.equal(await contar('#ve-revisao select:disabled'),1);
+        assert.equal(await contar('#ve-revisao select:enabled'),1);
+        assert.equal(await contar('#ve-revisao option:enabled'),0);
         await clicar('#ve-voltar');
         await p.evaluate(()=>{
             rotas[0].id='r1';

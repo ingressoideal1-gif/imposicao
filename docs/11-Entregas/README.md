@@ -8,15 +8,25 @@ Localize o pedido pela OS. Nas entregas e coletas avulsas, preserve o identifica
 
 Separe as decisões do portal das ações do entregador. Confira o lote e o histórico do comprovante antes de repetir uma entrega ou repasse. As operações comerciais de frete pertencem à integração com o Vibe.
 
+## Consultar uma rota com divergências · 15/12/2026
+
+**Decisão.** Sobre a versão `v20261213`, o cartão **Conferir** passa a exibir a sequência registrada em **Somente consulta**. A lista e o mapa mantêm a ordem das paradas, inclusive quando uma OS saiu da fila por já constar como entregue no ERP. Esse percurso serve para conferência. A edição, a transferência e a saída pela rota divergente continuam bloqueadas. Se faltar uma localização precisa, confira o aviso no mapa. O sistema conserva os pontos localizados e evita traçar uma rota incompleta.
+
+**Operação.** Abra um pedido pronto em **Sem entregador**. É possível abrir a lista de entregadores autorizados mesmo se todos estiverem impedidos. As opções bloqueadas indicam o motivo. Só a escolha de um nome disponível atribui o pedido. Quando não há rotas ativas, a tela abre nas pendências. Os cartões de rota aparecem após a atribuição. Encerrar rotas antigas é uma ação de produção separada da publicação web.
+
+**Evidência e limites.** Com duas rotas divergentes, o teste de navegador `tests/entregas_operacao_browser_harness.cjs` reproduziu apenas a origem. A correção mostra a origem e as três paradas esperadas da primeira rota, permite trocar de entregador e preserva a fila. O teste também verifica os dois nomes disponíveis após o encerramento simulado. Os serviços são simulados. Valide a publicação no registro da Entrega Segura e o aceite na estação com uma rota ativa.
+
+**Recuperação.** Reverter conjuntamente a mudança em `frontend/entregas-mapa.js` e `frontend/script.js` pelo fluxo protegido. Uma reversão web não reativa rotas.
+
 ## Mapa por entregador e disponibilidade · 15/12/2026
 
 **Situação.** Correção web sobre `3162418e`. Confira a publicação no registro da Entrega Segura e valide a adoção na estação.
 
-- Na aba **Operação**, selecione um entregador para ver a rota dele. O mapa conserva a saída da Ideal e mostra apenas os pedidos dessa rota, inclusive ao abrir um endereço compartilhado. **Ver todas** reúne as rotas conferidas e os pontos da fila.
+- Na aba **Operação**, selecione um entregador para ver a rota dele. O mapa conserva a saída da Ideal e mostra apenas os pedidos dessa rota, inclusive ao abrir um endereço compartilhado. **Ver todas** reúne as rotas e os pontos da fila, com indicação de quais rotas são apenas para consulta.
 - Selecione **Sem entregador** para ver as pendências do período e da modalidade da fila. As abas **Prontos**, **Produção** e **Conferir** separam a lista lateral. No mapa aparecem juntos os pedidos pendentes localizados. Confira no rodapé os problemas de endereço. Os filtros da fila preservam a rota inteira quando um entregador está selecionado.
 - Para atribuir, abra um pedido pronto na fila ou no mapa. Selecionar o nome confirma a atribuição imediatamente. Entregadores ativos autorizados com rota em andamento, lotada ou com divergência aparecem bloqueados com o motivo. Quando ninguém pode receber o pedido, leia o aviso e use **Atualizar disponibilidade** para consultar a equipe novamente. Valem os mesmos acessos por empresa e as regras de avulsas.
 
-**Evidência e limites.** O teste de navegador `tests/entregas_operacao_browser_harness.cjs` reproduziu oito pontos visíveis em vez dos quatro da seleção. A regressão cobre endereços compartilhados, filtros, recarga, permissões e a passagem de um pedido da fila para a rota escolhida. O mapa e os serviços são simulados. A manutenção do Supabase impediu confirmar a disponibilidade real. Nenhum pedido foi alterado.
+**Evidência e limites.** O teste de navegador `tests/entregas_operacao_browser_harness.cjs` reproduziu oito pontos visíveis em vez dos quatro da seleção. A regressão cobre endereços compartilhados, filtros, recarga, permissões e a passagem de um pedido da fila para a rota escolhida. O mapa e os serviços são simulados. A consulta de disponibilidade foi retomada após a manutenção do Supabase e identificou duas rotas com divergências. Nenhum pedido foi alterado.
 
 **Recuperação e aceite.** Para desfazer, reverta em conjunto a mudança em `frontend/index.html`, `frontend/entregas-mapa.js`, `frontend/script.js` e `frontend/style.css`. Após publicar, confira com sessão autorizada duas rotas e a fila pendente e compare as opções de um pedido pronto com a equipe disponível. Não confirme uma atribuição apenas para testar.
 
@@ -46,7 +56,7 @@ Separe as decisões do portal das ações do entregador. Confira o lote e o hist
 5. Em **Revisar saída**, confira os agendamentos em horário de Brasília e as previsões do serviço existente. Um aviso indica chegada prevista após o agendamento. A confirmação inicia a rota inteira. Em deslocamento, a sequência fica bloqueada. Use **Atualizar** para consultar o progresso. O mapa representa o percurso planejado, sem GPS contínuo.
 6. Em **Histórico**, consulte conclusões e tentativas por período, recebedores e comprovantes. Um repasse encerra o trecho local e mantém o transporte até o cliente sob responsabilidade da transportadora. O aplicativo do entregador continua com o fluxo de confirmação individual ou agrupada já existente.
 
-**Divergência entre fila e rota · correção de 14/12/2026.** Na versão `v20261205`, uma parada pendente ausente da fila ou com vínculo diferente interrompia todo o carregamento. A aba Operação agora repete as duas leituras uma vez. Se a divergência persistir, o cartão **Conferir** identifica o entregador e as OS ou AV envolvidas. As outras rotas e a fila válida permanecem disponíveis. A rota divergente fica fora do traçado, sem edição ou início pelo cartão. Confira os vínculos em **Pedidos** e use **Atualizar operação**. O aviso não altera pedidos nem libera itens para nova atribuição.
+**Divergência entre fila e rota · correção de 14/12/2026.** Na versão `v20261205`, uma parada pendente ausente da fila ou com vínculo diferente interrompia todo o carregamento. A aba Operação agora repete as duas leituras uma vez. Se a divergência persistir, o cartão **Conferir** identifica o entregador e as OS ou AV envolvidas. As outras rotas e a fila válida permanecem disponíveis. Na correção de 14/12 a rota divergente ficava fora do traçado. A revisão de 15/12 permite consultar sua sequência, mantendo o bloqueio de edição e início pelo cartão. Confira os vínculos em **Pedidos** e use **Atualizar operação**. O aviso não altera pedidos nem libera itens para nova atribuição.
 
 A regressão de navegador reproduz a perda da fila e verifica conflito persistente, recuperação automática, preservação de rotas válidas e ausência de escritas. Sem consulta aos registros reais do incidente. Em caso de reversão, preservar todas as atribuições e considerar que a versão anterior pode voltar a interromper a tela. No aceite autenticado, conferir a fila e as referências indicadas antes de agir.
 
