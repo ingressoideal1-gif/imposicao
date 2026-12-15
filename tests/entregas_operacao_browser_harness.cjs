@@ -81,7 +81,13 @@ const fonte = nome => fs.readFileSync(path.join(__dirname,'../frontend',nome),'u
             class MapMock {constructor(el){el.textContent='Mapa simulado';} fitBounds(){}}
             class Marker {constructor(o){Object.assign(this,o);pins.push(this);} addListener(_,fn){this.click=fn;}}
             class Line {constructor(o){Object.assign(this,o);lines.push(this);} setMap(m){this.map=m;}}
-            class Geocoder {async geocode({address}){const x=address.startsWith('Rua Teste')?Number(address.split(', ')[1]):0;
+            window.geo={ativas:0,max:0,buscas:[]};
+            class Geocoder {async geocode({address}){
+                geo.buscas.push(address);
+                geo.max=Math.max(geo.max,++geo.ativas);
+                await Promise.resolve();
+                geo.ativas--;
+                const x=address.startsWith('Rua Teste')?Number(address.split(', ')[1]):0;
                 return {results:[{geometry:{location_type:'ROOFTOP',location:{toJSON:()=>({lat:-30-x/1000,lng:-51})}}}]};}}
             class Info {close(){}}
             const Route={computeRoutes:async r=>({routes:[{path:[r.origin,r.destination]}]})};
@@ -97,6 +103,8 @@ const fonte = nome => fs.readFileSync(path.join(__dirname,'../frontend',nome),'u
         const esperar = sel=>p.waitForSelector(sel,{visible:true});
         await esperar('.ve-parada');
         await p.waitForFunction(()=>lines.length===2);
+        assert.equal(await p.evaluate(()=>geo.max),3,'Localização paralela limitada a três endereços');
+        assert.equal(await p.evaluate(()=>geo.buscas.filter(a=>a==='Rua Teste, 15').length),1);
         assert.deepEqual(erros,[]);
         assert.equal(await contar('.ve-item'),2);
         assert.match(await texto('#ve-indicadores'),/9Pendentes.*1Em rota.*8Concluídas hoje.*4Tentativas hoje/);
@@ -357,13 +365,95 @@ const fonte = nome => fs.readFileSync(path.join(__dirname,'../frontend',nome),'u
         await p.evaluate(async()=>{perm.editar=false;await EntregasAcesso.atualizar();showView('view-entregas');});
         await esperar('.ve-parada');
         assert.equal(await contar('.ve-mais,.ve-mover'),0);
+        // Operação em consulta com uma AV, dois repasses no mesmo endereço e uma OS fora do dia.
+        // Segurar o resumo e o histórico não deve bloquear a montagem da rota.
+        await p.evaluate(()=>{
+            const base=itens.find(p=>p.chave==='p2');
+            const pendente={...base,entregador_id:1,rota_id:'r3',status_erp:'EM TRANSITO',entregue:false};
+            const parada=(chave,pedido,extra={})=>({chave,pedido,entregador:'Lucas',modalidade:'motoboy',
+                endereco:'Rua Teste, 12',entregue:true,...extra});
+            const repasse={modalidade:'veppo',tipo_conclusao:'repasse'};
+            const realizadas=[parada('av','AV-19',{avulsa:true}),parada('a','8123',repasse),
+                parada('b','8124',repasse),parada('c','8125')];
+            itens=[pendente];
+            rotas=[{usuario:1,id:'r3',iniciada_em:'2026-12-14T16:00:00Z',paradas:[pendente,...realizadas]}];
+            const registros=realizadas.map(p=>({...p,entregador_id:1,concluida_em:'2026-12-15T20:43:00Z',
+                foto:p.chave==='b'?null:p.chave+'.png'}));
+            const rpc=vibeClient.rpc;
+            window.fotos=[];window.buscas=[];
+            vibeClient.rpc=async(n,a)=>{
+                if (n==='ve_resumo_dia') return new Promise(ok=>{window.resumir=()=>ok({data:{concluidas:12}});});
+                if (n==='ve_acompanhar_modalidades_agendadas' && a.p_filtro==='concluida') {
+                    buscas.push(a.p_filtro);
+                    return new Promise(ok=>{window.historico=()=>ok({data:registros.slice(0,3)});});
+                }
+                if (n==='ve_buscar_referencia') {
+                    buscas.push(a.p_busca);
+                    return {data:[{...registros[3],entregador_id:2},{...registros[3],chave:'outra'},
+                        ...(window.corrigido?[{...registros[3],concluida_em:'2026-12-15T01:30:00Z'}]:[])]};
+                }
+                return rpc(n,a);
+            };
+            vibeClient.storage={from:bucket=>({createSignedUrl:async(path,ttl)=>{
+                fotos.push([bucket,path,ttl]);
+                if (path==='av.png') return {error:{}};
+                return {data:{signedUrl:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jOuoAAAAASUVORK5CYII='}};
+            }})};
+            EntregasOperacao.abrirRota(1);
+        });
+        await esperar('.ve-conclusao');
+        assert.match(await texto('#ve-itinerario'),/Em deslocamento.*AV-19.*Concluído/s);
+        assert.equal(await contar('.ve-parada'),4);
+        assert.equal(await contar('[data-chave="p2"] .ve-conclusao'),0);
+        await p.evaluate(()=>{resumir();historico();});
+        await esperar('.ve-repetir');
+        assert.match(await texto('#ve-indicadores'),/12Concluídas/);
+        assert.match(await texto('[data-chave="av"] .ve-conclusao'),/Concluído.*15\/12\/2026, 17:43/);
+        assert.match(await texto('[data-chave="a"]'),/OS 8123.*Repassado.*17:43.*OS 8124.*Sem foto/s);
+        assert.match(await texto('[data-chave="c"]'),/Horário indisponível/);
+        assert.equal(await contar('.ve-camera'),2);
+        assert.deepEqual(await p.evaluate(()=>[buscas,fotos]),[['concluida','8125'],[]]);
+        await p.evaluate(()=>{window.corrigido=true;});
+        await clicar('.ve-repetir');
+        await p.evaluate(()=>historico());
+        await esperar('[data-chave="c"] .ve-camera');
+        assert.match(await texto('[data-chave="c"]'),/14\/12\/2026, 22:30/);
+        await clicar('.ve-camera[aria-label$="OS 8123"]');
+        await p.waitForFunction(()=>document.getElementById('ve-comprovante').naturalWidth>0);
+        assert.match(await texto('#ve-detalhe-titulo'),/8123/);
+        assert.match(await texto('#ve-detalhe-texto'),/17:43/);
+        assert.deepEqual(await p.evaluate(()=>fotos),[['vibe-entregas-comprovantes','a.png',60]]);
+        await clicar('#ve-fechar');
+        await p.waitForFunction(()=>!document.getElementById('ve-comprovante').hasAttribute('src'));
+        await clicar('.ve-camera[aria-label$="AV-19"]');
+        await esperar('#ve-detalhe[open]');
+        assert.match(await texto('#ve-foto-erro'),/Não foi possível acessar/);
+        assert.equal(await contar('#ve-comprovante[src],#ve-excluir-avulsa:not([hidden])'),0);
+        await clicar('#ve-fechar');
         for (const width of [390,1024,1366]) {
             await p.setViewport({width,height:768});
             assert.ok(await p.$eval('.main-content',e=>e.scrollWidth<=e.clientWidth),'Largura '+width);
+            assert.ok(await p.$$eval('.ve-conclusao',linhas=>linhas.every(l=>l.scrollWidth<=l.clientWidth)),'Conclusões '+width);
         }
-        await p.evaluate(async()=>{perm.consultar=false;await EntregasAcesso.atualizar();});
+        // Com uma só conclusão, usar a referência exata sem consultar a lista do dia.
+        await p.evaluate(async()=>{
+            window.anteriores=rotas[0].paradas;
+            rotas[0].paradas=anteriores.filter(p=>!p.entregue || p.chave==='c');
+            buscas.length=0;
+            await EntregasOperacao.abrirRota(1);
+        });
+        await esperar('[data-chave="c"] .ve-camera');
+        assert.deepEqual(await p.evaluate(()=>buscas),['8125']);
+        await p.evaluate(async()=>{
+            rotas[0].paradas=anteriores;
+            await EntregasOperacao.abrirRota(1);
+            perm.consultar=false;
+            await EntregasAcesso.atualizar();
+            historico();
+        });
+        assert.equal(await contar('.ve-camera,#ve-comprovante[src]'),0);
         assert.equal(await contar('.ve-parada,.ve-motorista,.ve-item'),0);
         assert.deepEqual(erros,[]);
-        console.log('PASS: fila, mapa, rotas mistas, AV, conflitos, otimização revisável, histórico e permissões.');
+        console.log('PASS: fila, mapa, rotas mistas, AV, conflitos, otimização revisável, histórico, horários, fotos sob demanda e permissões.');
     } finally {await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

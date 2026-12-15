@@ -194,7 +194,32 @@
         } while (cursor);
         return rows;
     }
-    async function atualizar(dados) {
+    async function configuracao(c) {
+        try {
+            const { data, error } = await c.rpc('ve_admin_mapa_config');
+            return error ? null : data || {};
+        } catch { return null; }
+    }
+    // Uma única consulta por endereço em cada desenho, inclusive em caso de
+    // falha. Montar os marcadores na ordem da rota e não na ordem das respostas.
+    async function localizarEnderecos(contexto, turno, atual) {
+        const fila = [...new Set([origem, ...contexto.filter(p => p.endereco_completo && p.endereco).map(p => p.endereco)])];
+        const pontos = new Map();
+        let cursor = 0, falhouOrigem = false;
+        async function buscar() {
+            while (!falhouOrigem && atual() && cursor < fila.length) {
+                const endereco = fila[cursor++];
+                try { pontos.set(endereco, await localizar(endereco, turno)); }
+                catch (erro) {
+                    if (endereco === origem) { falhouOrigem = true; throw erro; }
+                    // O desenho abaixo indica cada pedido afetado, sem traçar a rota parcial.
+                }
+            }
+        }
+        await Promise.all(Array.from({length: Math.min(3, fila.length)}, buscar));
+        return pontos;
+    }
+    async function atualizar(dados, configPendente) {
         if (!$('ve-mapa') || !permitido()) { limpar(); return; }
         const turno = ++geracao, modalidade = window.EntregasModalidade?.atual || 'todas', atual = () => turno === geracao && permitido();
         apagarDesenho(); $('ve-mapa-legenda').replaceChildren(); $('ve-mapa-erros').replaceChildren(); $('ve-mapa-pendencias').hidden = true;
@@ -213,15 +238,17 @@
             const contexto = rows.filter(p => chavesVisiveis.has(p.chave) || (p.rota_id && rotasVisiveis.has(p.rota_id)));
             $('ve-total').textContent = visiveis.length; $('ve-sem-entregador').textContent = visiveis.filter(p => p.status_erp === 'EXPEDICAO').length;
             $('ve-total-rotas').textContent = '0'; if (!painel) legenda(visiveis);
-            const { data: configuracao, error: erroConfig } = await c.rpc('ve_admin_mapa_config');
+            const ajustes = await (configPendente || configuracao(c));
             if (!atual()) return;
-            if (erroConfig) throw new Error('Configuração do mapa indisponível. Confira sua sessão ADM.');
-            config = configuracao || {};
+            if (!ajustes) throw new Error('Configuração do mapa indisponível. Confira sua sessão ADM.');
+            config = ajustes;
             await carregarGoogle(); if (!atual()) return;
             if (!mapa) { $('ve-mapa').replaceChildren(); mapa = new api.Map($('ve-mapa'), { center: { lat: -30.05, lng: -51.2 }, zoom: 12, mapId: config.mapId || 'DEMO_MAP_ID', mapTypeControl: false, streetViewControl: false, gestureHandling: 'cooperative' }); info = new api.InfoWindow(); }
             bounds = new google.maps.LatLngBounds();
             $('ve-mapa-status').textContent = 'Localizando a Ideal e os endereços das entregas…';
-            const inicio = await localizar(origem, turno); if (!atual()) return;
+            const enderecos = await localizarEnderecos(contexto, turno, atual);
+            if (!atual()) return;
+            const inicio = enderecos.get(origem);
             marcar(inicio, null, 'IDEAL', '#182b49');
             const falhas = new Set();
             const erros = [], posicoes = new Map(), gruposMarcados = new Set();
@@ -229,8 +256,8 @@
             for (const row of contexto) {
                 if (!atual()) return;
                 try {
-                    if (!row.endereco_completo) throw new Error('Endereço incompleto');
-                    const pos = await localizar(row.endereco, turno); if (!atual()) return;
+                    const pos = row.endereco_completo && enderecos.get(row.endereco);
+                    if (!pos) throw new Error('Endereço sem localização precisa');
                     posicoes.set(row.chave, pos);
                     if (!chavesVisiveis.has(row.chave)) continue;
                     if (painel) continue;
@@ -295,7 +322,7 @@
             if (ativo) mapa?.panTo?.(m.pos);
         }
     }
-    window.EntregasMapa = { atualizar, limpar, consultar, cor, destacar, cancelar() { geracao++; apagarDesenho(); }, focar: (id,pendente) => enquadrar(id, true,pendente) };
+    window.EntregasMapa = { atualizar, limpar, consultar, configuracao, cor, destacar, cancelar() { geracao++; apagarDesenho(); }, focar: (id,pendente) => enquadrar(id, true,pendente) };
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', iniciar); else iniciar();
 })();
 
@@ -413,7 +440,7 @@ window.EntregasMapa.iniciarOperacao = function () {
     async function agendas(lista, atual) {
         const hoje = new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo'}).format(new Date());
         const porChave = new Map(lista.filter(p => p.avulsa).map(p => [p.chave,p]));
-        for (const filtro of ['disponivel','minha']) {
+        async function ler(filtro) {
             const faltam = new Set([...porChave.values()].filter(p => !!p.entregador_id === (filtro === 'minha')).map(p => p.chave));
             for (let offset = 0; faltam.size && atual(); offset += 50) {
                 const {data: pagina,error} = await vibeClient.rpc('ve_acompanhar_modalidades_agendadas',{
@@ -430,9 +457,11 @@ window.EntregasMapa.iniciarOperacao = function () {
                 }
                 if (pagina.length <= 50 || offset + 50 >= lista.length) break;
             }
-            if (faltam.size) return false;
+            return faltam.size === 0;
         }
-        return true;
+        // Os filtros são independentes. A paginação de cada um continua em ordem.
+        const consultas = await Promise.allSettled([ler('disponivel'), ler('minha')]);
+        return consultas.every(r => r.status === 'fulfilled' && r.value === true);
     }
     // O mapa contém a fila operacional filtrada. Uma rota ativa pode conservar
     // paradas que saíram desse recorte. Nunca remonte uma rota com parte dos itens.
@@ -473,6 +502,13 @@ window.EntregasMapa.iniciarOperacao = function () {
         limpar(); mapa.cancelar();
         usuario=anterior; todas=geral;
     }
+    async function lerResumo() {
+        try {
+            const { data, error } = await vibeClient.rpc('ve_resumo_dia', {});
+            return error ? null : data;
+        } catch { return null; }
+    }
+    let revisaoResumo = 0;
     async function atualizar(automatico=false) {
         automatico=automatico===true;
         if (!permitido() || !ativo() || (automatico && (carregando || !livre()))) return;
@@ -488,6 +524,11 @@ window.EntregasMapa.iniciarOperacao = function () {
         const turno = geracao, atual = () => turno === geracao && ativo() && permitido();
         if (!automatico) aviso('Consultando pedidos e rotas…');
         try {
+            // O resumo não bloqueia a fila. A configuração do mapa é antecipada
+            // só na abertura manual, pois a automática pode reaproveitar o desenho.
+            const revisao = ++revisaoResumo;
+            const resumo = lerResumo();
+            const configMapa = automatico ? null : mapa.configuracao(vibeClient);
             let [leitura, ctx] = await Promise.all([lerOperacao(atual), window.EntregasGestao.contextoLinhas()]);
             if (!atual()) return;
             if (leitura.conflitos.size) {
@@ -497,14 +538,11 @@ window.EntregasMapa.iniciarOperacao = function () {
             }
             const {lista, abertas, conflitos, limite} = leitura;
             const agendaOk = await agendas(lista, atual).catch(() => false);
-            if (!atual()) return;
-            let resumoDia;
-            try {
-                const resp=await vibeClient.rpc('ve_resumo_dia',{});
-                if(!resp.error) resumoDia=resp.data;
-            } catch { /* Os indicadores indisponíveis ficam com traço. */ }
             if (!atual() || (automatico && !livre())) return;
-            indicadores(lista,resumoDia,agendaOk);
+            indicadores(lista,null,agendaOk);
+            resumo.then(dados => {
+                if (dados && atual() && revisao === revisaoResumo) indicadores(lista,dados,agendaOk);
+            });
             const nova=JSON.stringify([lista,abertas,ctx,agendaOk]);
             if (automatico && assinatura===nova) {
                 fila(); itinerario();
@@ -544,7 +582,7 @@ window.EntregasMapa.iniciarOperacao = function () {
                 !agendaOk && 'Agenda indisponível. Confira os horários das avulsas.',
                 (limite || fora.some(p => p.entregador_id)) && 'Até 50 rotas. Confira atribuições fora da sequência em Pedidos.'].filter(Boolean).join(' '));
             // A sequência salva também é consultável quando a fila já não contém as paradas.
-            mapa.atualizar([...fora,...rotas.flatMap(r => r.paradas)]).then(()=>{
+            mapa.atualizar([...fora,...rotas.flatMap(r => r.paradas)], configMapa).then(()=>{
                 if(atual())restaurarPosicao();
             });
         } catch (e) {
@@ -759,6 +797,69 @@ window.EntregasMapa.iniciarOperacao = function () {
         }
     }
 
+    // A rota só informa se houve conclusão. Reutilizar a leitura do Histórico
+    // durante este desenho e procurar por referência o que ficou fora do dia
+    // ou da primeira página. Nunca associar uma foto apenas pelo número da OS.
+    const comprovantesPorRota = new WeakMap();
+    async function lerConclusoes(r, concluidas) {
+        const registros = new Map();
+        const turno = geracao;
+        const atual = () => turno === geracao && ativo() && permitido() && rotas.includes(r);
+        function guardar(p, linhas) {
+            const encontrados = linhas.filter(l => l.chave === p.chave && String(l.pedido) === String(p.pedido)
+                && String(l.entregador_id) === String(r.usuario) && Number.isFinite(Date.parse(l.concluida_em)));
+            if (encontrados.length === 1) registros.set(p.chave, encontrados[0]);
+        }
+        if (concluidas.length > 1) {
+            const hoje = diaBR.format(new Date());
+            const { data, error } = await vibeClient.rpc('ve_acompanhar_modalidades_agendadas', {
+                p_modalidade:'todas', p_busca:'', p_filtro:'concluida', p_de:hoje, p_ate:hoje, p_offset:0
+            });
+            if (!atual() || error || !Array.isArray(data)) return registros;
+            for (const p of concluidas) guardar(p, data);
+        }
+        const faltam = concluidas.filter(p => !registros.has(p.chave));
+        let cursor = 0;
+        async function buscar() {
+            while (atual() && cursor < faltam.length) {
+                const p = faltam[cursor++];
+                try {
+                    const { data, error } = await vibeClient.rpc('ve_buscar_referencia', {p_busca:String(p.pedido)});
+                    if (!error && Array.isArray(data)) guardar(p, data);
+                } catch { /* Uma falha não oculta os comprovantes das outras paradas. */ }
+            }
+        }
+        await Promise.all(Array.from({length: Math.min(3, faltam.length)}, buscar));
+        return registros;
+    }
+    function mostrarConclusoes(r, linhas) {
+        if (!linhas.length) return;
+        if (!comprovantesPorRota.has(r)) {
+            const consulta = lerConclusoes(r, linhas.map(l => l.p)).catch(() => new Map());
+            comprovantesPorRota.set(r, consulta);
+        }
+        const turno = geracao;
+        const atual = () => turno === geracao && permitido() && ativo() && selecionada() === r;
+        comprovantesPorRota.get(r).then(registros => {
+            if (!atual()) return;
+            if (registros.size !== linhas.length) comprovantesPorRota.delete(r);
+            for (const {p, linha, texto, titulo} of linhas) {
+                if (!linha.isConnected) continue;
+                const registro = registros.get(p.chave);
+                texto.textContent = titulo + ' · ' + (registro ? data(registro.concluida_em) : 'Horário indisponível');
+                if (!registro) {
+                    linha.append(botao('Tentar novamente', () => itinerario(), 've-repetir'));
+                } else if (registro.foto) {
+                    const camera = botao('📷', () => {
+                        if (atual() && linha.isConnected) window.EntregasPainel.verComprovante(registro);
+                    }, 've-camera');
+                    camera.title = 'Ver foto do comprovante · ' + ref(p);
+                    camera.setAttribute('aria-label', camera.title);
+                    linha.append(camera);
+                } else linha.append(no('small','Sem foto'));
+            }
+        });
+    }
     function itinerario() {
         const box = $('ve-itinerario'), r = selecionada();
         box.replaceChildren();
@@ -773,6 +874,7 @@ window.EntregasMapa.iniciarOperacao = function () {
             no('small',r.conferir?'Somente consulta':resumo(r)));
         const planejar = editar() && !r.conferir && !r.iniciada_em;
         box.style.setProperty('--rota',mapa.cor(r.usuario));
+        const conclusoes = [];
         r.grupos.forEach((g,i) => {
             const p = g[0], item = no('div',null,'ve-parada');
             item.dataset.chave = p.chave;
@@ -783,12 +885,21 @@ window.EntregasMapa.iniciarOperacao = function () {
                 no('small',g.map(ref).join(' · ')),no('small',detalhe(p)));
             if (g.length > 1) b.append(no('small',`${g.filter(x=>x.entregue).length}/${g.length} repassados`));
             const pendente = g.find(x=>!x.entregue);
-            if (r.conferir) b.append(no('small',[...new Set(g.map(estadoConsulta))].join(' · '),'ve-conflito'));
-            else if (!pendente) b.append(no('small',p.tipo_conclusao==='repasse'?'Repassado à transportadora':'Concluído','ve-ok'));
-            else if (r.iniciada_em) b.append(no('small',r.previsao_pendente?'Aguardando atualização':data(pendente.prevista_em),'ve-hora'));
+            if (r.conferir && pendente) b.append(no('small',[...new Set(g.filter(x=>!x.entregue).map(estadoConsulta))].join(' · '),'ve-conflito'));
+            else if (pendente && r.iniciada_em) b.append(no('small',r.previsao_pendente?'Aguardando atualização':data(pendente.prevista_em),'ve-hora'));
             const hora = !r.conferir && pendente && agenda(pendente);
             if (hora) b.append(hora);
-            item.append(numero,b);
+            const conteudo = no('div',null,'ve-dados-parada');
+            conteudo.append(b);
+            for (const concluida of g.filter(x => x.entregue)) {
+                const titulo = (g.length > 1 ? ref(concluida) + ' · ' : '') + estadoConsulta(concluida);
+                const linha = no('div',null,'ve-conclusao');
+                const texto = no('small',titulo,'ve-ok');
+                linha.append(texto);
+                conteudo.append(linha);
+                conclusoes.push({p:concluida, linha, texto, titulo});
+            }
+            item.append(numero,conteudo);
             if (planejar) for (const delta of [-1,1]) {
                 const mover = botao(delta<0?'↑':'↓',()=>{
                     const ordem = r.grupos.slice();
@@ -801,6 +912,7 @@ window.EntregasMapa.iniciarOperacao = function () {
             }
             lista.append(item);
         });
+        mostrarConclusoes(r, conclusoes);
         acoes.append(no('small',r.retorno ? 'Com retorno à gráfica' : 'Sem retorno à gráfica'));
         if (r.conferir) {
             acoes.append(no('small','Sequência registrada. Confira as divergências em Pedidos antes de usar a rota.','ve-conflito'),

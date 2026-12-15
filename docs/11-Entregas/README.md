@@ -8,6 +8,18 @@ Localize o pedido pela OS. Nas entregas e coletas avulsas, preserve o identifica
 
 Separe as decisões do portal das ações do entregador. Confira o lote e o histórico do comprovante antes de repetir uma entrega ou repasse. As operações comerciais de frete pertencem à integração com o Vibe.
 
+## Em deslocamento — horário e foto · 15/12/2026
+
+**Operação.** Em **Entregas → Operação**, selecione uma rota em andamento. Cada entrega, coleta ou repasse concluído mostra a data e o horário de conclusão no fuso de São Paulo. Em paradas agrupadas, confira a OS ao lado do horário. Clique na câmera para abrir o comprovante daquele pedido. **Sem foto** indica um registro sem imagem. Se aparecer **Horário indisponível**, use **Tentar novamente**. A previsão e o status do ERP não comprovam a conclusão.
+
+**Decisão.** A fila e o itinerário podem aparecer antes dos totais diários e dos comprovantes. As consultas de agendamentos independentes ocorrem em paralelo. O mapa reutiliza endereços e localiza até três por vez, mantendo a ordem das paradas. A tela consulta as conclusões da rota selecionada pelo Histórico do dia e busca por referência o que ficou fora da primeira página ou do período. Para uma única conclusão, consulta diretamente a referência. A chave do item, a OS ou AV e o entregador precisam coincidir. A imagem usa o acesso temporário de 60 segundos do Histórico, solicitado somente no clique.
+
+**Evidência e limites.** No Chromium local com os serviços simulados de `tests/entregas_operacao_browser_harness.cjs`, a mediana de três aberturas passou de 221 para 133 ms até a primeira parada e de 774 para 365 ms até o traçado das duas rotas. A comparação com `9d320ed6` usou 40 ms por consulta, localização e cálculo de rota, com sete consultas e nove localizações por abertura, sem paradas concluídas nessa medição. Em três aberturas com uma parada pendente e três concluídas na rota selecionada, as medianas passaram de 221 para 141 ms na primeira parada e de 821 para 418 ms no mapa. Uma consulta adicional trouxe os três horários e as câmeras em 178 ms desde a abertura, sem baixar imagens. As medições são locais e podem variar conforme a rede e os serviços.
+
+O teste funcional cobre espera do histórico, AV, repasse agrupado, virada de dia, ausência de foto, referência divergente, falha de acesso e revogação de permissão.
+
+**Situação e recuperação.** A mudança é exclusiva do frontend. Confira a integração e a publicação no registro da Entrega Segura. Para o aceite em uma rota real, verifique na estação se a OS e a AV mostram o mesmo horário e comprovante do Histórico. Para reverter, restaurar em conjunto a versão anterior de `frontend/entregas-mapa.js`, `frontend/script.js`, `frontend/style.css` e suas referências em `frontend/index.html`, `frontend/producao.html` e `frontend/cliente.html` pela Entrega Segura.
+
 ## Consultar uma rota com divergências · 15/12/2026
 
 **Decisão.** Sobre a versão `v20261213`, o cartão **Conferir** passa a exibir a sequência registrada em **Somente consulta**. A lista e o mapa mantêm a ordem das paradas, inclusive quando uma OS saiu da fila por já constar como entregue no ERP. Esse percurso serve para conferência. A edição, a transferência e a saída pela rota divergente continuam bloqueadas. Se faltar uma localização precisa, confira o aviso no mapa. O sistema conserva os pontos localizados e evita traçar uma rota incompleta.
