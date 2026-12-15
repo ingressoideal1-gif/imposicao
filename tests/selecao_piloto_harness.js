@@ -149,7 +149,7 @@ function montar() {
     }
 
     for (const [status, detail, esperado] of [
-        [413, {codigo:'limite_recurso', tamanho_bytes:300*1024*1024, limite_bytes:256*1024*1024, modelo:'10'}, /modelo 10.*300,00 MiB.*256,00 MiB/],
+        [413, {codigo:'limite_recurso', tamanho_bytes:301*1024*1024, limite_bytes:300*1024*1024, modelo:'10'}, /modelo 10.*301,00 MiB.*300,00 MiB/],
         [507, null, /espaço disponível/],
         [403, '<script>segredo<\/script>', /Acesso.*recusado/],
         [500, null, /serviço local falhou/]

@@ -12,6 +12,7 @@ import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from art_cache import CacheArtes, RetryAdiado
+from pacotes_locais import LIMITE_RECURSO_BYTES
 
 
 def provar(primeiro, segundo, saida):
@@ -66,7 +67,7 @@ def provar(primeiro, segundo, saida):
                 cache = CacheArtes(pasta, abrir, relogio=lambda: relogio[0])
                 req = urllib.request.Request(f'http://127.0.0.1:{servidor.server_port}' + nome)
                 h, n = hashlib.sha256(), 0
-                with cache.abrir_recurso(req, limite=256 * 1024**2, checkpoint=lambda: None) as f:
+                with cache.abrir_recurso(req, limite=LIMITE_RECURSO_BYTES, checkpoint=lambda: None) as f:
                     while bloco := f.read(1024**2):
                         h.update(bloco)
                         n += len(bloco)

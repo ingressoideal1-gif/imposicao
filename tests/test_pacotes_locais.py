@@ -22,6 +22,34 @@ def pacote(tmp_path):
     return armazem, manifesto, {"frente": frente}
 
 
+@pytest.mark.parametrize("frente, verso, excesso", [
+    (300 * 1024**2, 0, None),
+    (300 * 1024**2 + 1, 0, "arquivo"),
+    (280 * 1024**2, 20 * 1024**2, None),
+    (280 * 1024**2, 20 * 1024**2 + 1, "conjunto"),
+])
+def test_limite_download_300_mib(pacote, frente, verso, excesso):
+    from unittest.mock import Mock
+    from pacotes_download import ArmazemComDownload
+
+    _, manifesto, _ = pacote
+    manifesto["arquivos"]["frente"]["bytes"] = frente
+    if verso:
+        manifesto["arquivos"]["verso"] = {"sha256": "b" * 64, "bytes": verso}
+    local = Mock()
+    local.consultar.return_value = {"estado": "local_validado"}
+    download = ArmazemComDownload(local, host="test.invalid")
+    if excesso:
+        with pytest.raises(pl.LimiteRecursoExcedido) as erro:
+            download.preparar(manifesto, {})
+        assert erro.value.detalhe["escopo"] == excesso
+        assert erro.value.detalhe["limite_bytes"] == 300 * 1024**2
+        local.consultar.assert_not_called()
+    else:
+        download.preparar(manifesto, {})
+        local.preparar.assert_called_once()
+
+
 def test_desativado_nao_cria_arquivos(tmp_path, pacote):
     _, m, fontes = pacote
     a = pl.ArmazemPacotes(tmp_path / "desligado")

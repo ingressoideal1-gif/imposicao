@@ -8,6 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from art_cache import CacheArtes, RetryAdiado
+from pacotes_locais import LIMITE_RECURSO_BYTES
 
 
 class CacheTests(unittest.TestCase):
@@ -21,7 +22,7 @@ class CacheTests(unittest.TestCase):
         return CacheArtes(self.raiz, abrir, relogio=lambda: self.agora)
 
     def baixar(self, cache, url='http://localhost/arte.pdf'):
-        with cache.abrir_recurso(urllib.request.Request(url), limite=256 * 1024**2,
+        with cache.abrir_recurso(urllib.request.Request(url), limite=LIMITE_RECURSO_BYTES,
                                  checkpoint=lambda: None) as f:
             return f.read()
 

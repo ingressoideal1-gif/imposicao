@@ -26,6 +26,7 @@
 10. [Deploy e Infraestrutura](#deploy-e-infraestrutura)
 11. [Integração Vibecode](#integração-vibecode)
 12. [Guia de Desenvolvimento Local](#guia-de-desenvolvimento-local)
+13. [NewProd e limites de arquivos por modelo](correcao-pdfs-grandes-2026-10-09.md)
 
 ---
 
