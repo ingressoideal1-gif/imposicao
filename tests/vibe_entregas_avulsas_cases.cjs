@@ -61,6 +61,10 @@ module.exports=async({db,query,uuid})=>{
  await recusa(()=>agendar(uuid(208),null,enderecoInvalido,agendamento,'entrega','x'.repeat(501)),/Ate 500|ate 500/);
  assert.equal((await query("SELECT ve_admin_buscar_locais('',0) dados")).length,1);
  await recusa(()=>criar(uuid(204),null,{...dados,cep:'123'}),/check constraint/);
+ const disponivel=(await query("SELECT ve_listar_agendadas('',0,'disponivel','todas') dados")).find(p=>p.chave===primeira.id);
+ assert.equal(disponivel.tipo,'coleta');
+ assert.equal(disponivel.solicitante_login,null);
+ assert.equal(disponivel.informacoes,null);
  const disponiveis=await query("SELECT ve_listar_modalidades('',0,'disponivel','todas') dados");
  assert.ok(disponiveis.some(p=>p.chave===primeira.id&&p.id.startsWith('AV-')&&p.endereco.includes('Sala 2')));
  const mapa=await query("SELECT ve_admin_mapa_modalidades(NULL,'todas') dados");
@@ -79,6 +83,20 @@ module.exports=async({db,query,uuid})=>{
  };
  const contexto=await query('SELECT ve_previsao_contexto($1,true) dados',[uuid(205)]);
  assert.equal(contexto.paradas.length,3);
+ const otimizar=()=>query('SELECT ve_admin_otimizacao($1) dados',[uuid(205)]);
+ const plano=await otimizar();
+ assert.equal(plano.retorno,false);
+ assert.equal(new Date(plano.paradas[1].agendada_em).toISOString(),'2026-12-16T02:10:00.000Z');
+ const minhas=await query("SELECT ve_listar_agendadas('',0,'minha','todas') dados");
+ const coletaPwa=minhas.find(p=>p.chave===primeira.id);
+ assert.equal(coletaPwa.tipo,'coleta');
+ assert.equal(coletaPwa.informacoes,informacoes);
+ assert.equal(coletaPwa.solicitante_login,'autor@example.invalid');
+ const localizar=q=>query('SELECT ve_buscar_referencia($1) dados',[q]);
+ assert.equal((await localizar('1005'))[0].chave,uuid(5));
+ assert.equal((await localizar('1006'))[0].status_erp,'CANCELADO');
+ assert.deepEqual(await localizar('98765'),[]);
+ await recusa(()=>localizar('AV-'),/invalida/);
  await db.query('SELECT ve_admin_iniciar_deslocamento($1,$2)',[uuid(205),previsoes]);
  const contextoEmRota=()=>query('SELECT ve_previsao_contexto($1,false) dados',[uuid(205)]);
  const revisaoAntes=(await contextoEmRota()).revisao;
@@ -110,6 +128,9 @@ module.exports=async({db,query,uuid})=>{
  const confirmar=()=>query("SELECT ve_registrar($1,$2,'entregue','Recebedor',$3,'',true) dados",[primeira.id,op,foto]);
  assert.equal((await confirmar()).confirmada,true);
  assert.equal((await confirmar()).confirmada,true);
+ assert.equal((await localizar('AV-'+primeira.numero))[0].tipo,'coleta');
+ assert.equal((await localizar('AV-'+emRota.numero))[0].status_erp,'CANCELADO');
+ assert.ok((await query('SELECT ve_resumo_dia() dados')).concluidas>=1);
  await recusa(()=>excluir(primeira.id,uuid(91)),/conclu[ií]da/i);
  await db.exec('RESET ROLE');
  const concluida=(await db.query('SELECT status,tipo,agendada_em,informacoes FROM vibe_entregas_avulsas WHERE id=$1',[primeira.id])).rows[0];
@@ -141,6 +162,8 @@ module.exports=async({db,query,uuid})=>{
  }
  await db.exec(`INSERT INTO imposition_user_permissions VALUES('${uuid(92)}','atendimento',false,false);
    SELECT set_config('request.jwt.claim.sub','${uuid(92)}',false); SET ROLE authenticated`);
+ await recusa(otimizar,/Edicao/);
+ await recusa(()=>query("SELECT ve_listar_agendadas('',0,'minha','todas') dados"),/autorizado/);
  await recusa(()=>criar(uuid(212)),/Edicao de entregas/);
  await recusa(()=>agendar(uuid(212)),/Edicao de entregas/);
  await recusa(()=>excluir(outra.id),/edi[cç][aã]o|acesso/i);
