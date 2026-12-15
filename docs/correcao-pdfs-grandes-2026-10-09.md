@@ -1,6 +1,33 @@
 # PDFs grandes na conferência do NewProd
 
-## Resultado local
+## 15/12/2026 · NewProd 1.4.30 e o limite de 300 MiB
+
+Na fonte da versão 1.4.30, baseada no NewProd 1.4.29 (`248c2d44`),
+[pacotes_locais.py](../pacotes_locais.py) aceita até **300 MiB (314.572.800 bytes)**
+por arquivo e pela soma dos recursos de cada modelo. Frente, verso e demais
+recursos dividem esse limite. Cada modelo do pedido tem seu próprio limite.
+A reserva de disco, a validação de integridade e a espera entre tentativas
+continuam em vigor.
+
+O teste com dados sintéticos preparou e releu 300 MiB com SHA-256 conferido.
+O cache recusou 300 MiB mais um byte pelo tamanho declarado antes de ler o corpo.
+Sem tamanho declarado, a preparação aceitou 280 MiB de frente e 20 MiB de
+verso e recusou um byte adicional no verso. Em HTTP local, um PDF sintético
+válido de 300 MiB foi transferido uma vez e reutilizado com o mesmo SHA-256.
+A suíte Python de compatibilidade teve 1.426 testes e 2 subtestes aprovados
+e 3 testes ignorados em cada canal. As 25 verificações JavaScript também
+passaram nos dois canais.
+
+O PR da versão registra a validação do código. Conferir a publicação nos
+manifestos oficial e legado e a versão em execução em cada estação.
+Após a atualização, aguardar o fim de eventual espera do cache e reabrir
+o pedido 26726. Confirmar a preparação do modelo 1013225 e dos demais modelos.
+O tamanho exato da frente e do conjunto precisa ser confirmado no aceite.
+Para reverter após a distribuição, restaurar o teto de 256 MiB na fonte,
+repetir os testes e publicar com versão superior. Preservar os arquivos,
+o catálogo e a fila da estação.
+
+## Histórico de 09/10/2026 · Resultado local
 
 Correção genérica do bloqueio encontrado no pedido 23195, preparada em
 `fix/pdfs-grandes-20261009`, a partir de `origin/main` (`fedead4a`). O checkout
