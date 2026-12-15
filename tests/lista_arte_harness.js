@@ -65,9 +65,9 @@ const { pedidoIgnoradoNosPaineis } = new Function('state', 'window',
 
     const ACABAMENTO = fs.readFileSync(path.join(RAIZ, 'frontend', 'acabamento.js'), 'utf8');
     const POR_COR = fs.readFileSync(path.join(RAIZ, 'frontend', 'producao-por-cor.js'), 'utf8');
-    ok(SCRIPT.includes("typeof pedidoIgnoradoNosPaineis === 'function' && pedidoIgnoradoNosPaineis(os)) return;"),
+    ok(SCRIPT.includes("typeof pedidoIgnoradoNosPaineis === 'function' && pedidoIgnoradoNosPaineis(os, indices)) return;"),
         'Lista de Arte exclui pedido Ignorar');
-    ok(SCRIPT.includes("typeof pedidoIgnoradoNosPaineis === 'function' && pedidoIgnoradoNosPaineis(os))"),
+    ok(SCRIPT.includes("typeof pedidoIgnoradoNosPaineis === 'function' && pedidoIgnoradoNosPaineis(os, indices))"),
         'historico Impresso exclui pedido Ignorar');
     ok(ACABAMENTO.includes("fn('pedidoIgnoradoNosPaineis')(os)"),
         'Acabamento exclui pedido Ignorar');
@@ -208,7 +208,7 @@ const { pedidoCancelado } = new Function(
     // Duas classificacoes parecidas divergem no primeiro ajuste que alguem fizer
     // numa delas -- e a divergencia aparece como pedido que soma num lugar e
     // some noutro.
-    ok(/const c = classificarPedidoNaArte\(os\);/.test(SCRIPT),
+    ok(/const c = classificarPedidoNaArte\(os, indices\);/.test(SCRIPT),
         'o renderOrdens classifica pela funcao');
     ok(/if \(c\.fila === 'concluidos'\) ordensConcluidosArte\.push\(os\);/.test(SCRIPT),
         'e enche os baldes com o que ela responde');
@@ -344,7 +344,7 @@ const { pedidoCancelado } = new Function(
     ok(/await carregarModeloParaImposicao\(itemId, osId/.test(extrair('enviarParaImposicao')) &&
         /await recarregarNumeracoesDoPedido\(osId[,)]/.test(extrair('carregarModeloParaImposicao')),
         'mandar o modelo para a Imposicao rele as numeracoes do pedido');
-    ok(/async function abrirImposicaoDoPedido\([\s\S]{0,900}await recarregarNumeracoesDoPedido\(osId[,)]/.test(SCRIPT),
+    ok(/await recarregarNumeracoesDoPedido\(osId[,)]/.test(extrair('abrirImposicaoDoPedido')),
         'abrir o pedido inteiro na Imposicao rele as numeracoes');
     ok(/async function recarregarNumeracoesDoPedido\([\s\S]{0,3000}catch \(e\)/.test(SCRIPT),
         'a releitura trata falhas de rede conforme o modo de abertura');
@@ -372,10 +372,10 @@ const { pedidoCancelado } = new Function(
 // dizia isso. As funcoes sao LIDAS do script.js, com um `state` de mentira.
 
 (function bancoIncompletoTravaOPronto() {
-    const fonte = ['numeracaoIdDoItem', 'numeracaoDoModelo', 'resolverNumeracaoParaModelo', 'vinculoDeBancoDoModelo', 'bancoDeDadosIncompletoDoModelo']
+    const fonte = ['numeracaoIdDoItem', 'numeracaoDoModelo', 'resolverNumeracaoParaModelo', 'vinculoDeBancoDoModelo', 'bancoTeatroDoModelo', 'bancoDeDadosIncompletoDoModelo']
         .map(extrair).join('\n');
     const state = { numeracoes: [] };
-    const api = new Function('state', fonte + '\nreturn { bancoDeDadosIncompletoDoModelo };')(state);
+    const api = new Function('state', 'window', fonte + '\nreturn { bancoDeDadosIncompletoDoModelo };')(state, {});
     const regra = api.bancoDeDadosIncompletoDoModelo;
 
     const qr = (col) => ({ id: 'el_1', type: 'QR', source: 'database', csv_column: col });
@@ -547,8 +547,16 @@ function classificarComArte(statusDaArte, extra) {
         'o botao so aceita pedidos do card Em Arte');
     ok(/if \(!todasProntas\) \{[\s\S]{0,180}?await gravarPedidoComoPendenteInformacao\(osId, os\);/.test(SCRIPT),
         'Voltar para Atendimento usa a mesma gravacao quando faltam modelos prontos');
-    ok(/await substituirPendenteInformacao\(os, novoStatus\);/.test(SCRIPT),
-        'uma nova direção remove a pendencia manual antes de seguir o fluxo');
+    // A pendência só muda após confirmação do destino. O envio usa a
+    // transição com revisão e o retorno ao designer usa a gravação confirmada.
+    const confirmar = extrair('confirmarTransicaoDaArte');
+    ok(extrair('voltarParaAtendimento').includes('await prepararLinkDaArtePronta(osId, os.numero)')
+        && extrair('prepararLinkDaArtePronta').includes("await confirmarTransicaoDaArte(numero, 'enviar')")
+        && /rpc\('arte_transicao_confirmar'[\s\S]*?recibo\.confirmado !== true[\s\S]*?a\.status = recibo\.status/.test(confirmar),
+        'enviar arte substitui a pendência pelo status do recibo confirmado');
+    ok(/await registrarRetornoParaArte\(os\);[\s\S]*?os\.status = novoStatus/.test(extrair('voltarParaArte'))
+        && extrair('registrarRetornoParaArte').includes("await atualizarPedidoArteConfirmado(numero, { status: 'Em Arte' })"),
+        'voltar para arte confirma a saída da pendência antes de mudar o estado local');
     ok(/id="btn-pendente-informacao"[^>]*onclick="marcarPendenteInformacao\(\)"/.test(INDEX),
         'o botao Pendente Informacao existe no box Devolver');
     ok(/id="btn-pendente-informacao"[^>]*onclick="marcarPendenteInformacao\(\)"/.test(PRODUCAO)

@@ -13,6 +13,12 @@ def test_lista_arte_desempenho():
     assert "PASS browser:" in resultado.stdout
 
 
+def test_montagem_lista_e_dashboard_arte():
+    raiz = Path(__file__).resolve().parents[1]
+    subprocess.run(["node", "tests/arte_montagem_browser_harness.js"],
+                   cwd=raiz, check=True, timeout=60)
+
+
 def test_lista_arte_restauracao_por_f5():
     raiz = Path(__file__).resolve().parents[1]
     resultado = subprocess.run(

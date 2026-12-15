@@ -20,7 +20,7 @@ function environment() {
     const products = [1, 2, 3, 4, 6, 100].map(id_int => ({ id: id_int, id_int, created_at: '2026-09-01' }));
     const corrections = [4, 5, 6].map(id_int => ({ id: id_int, id_int, status_impressao: ' Corrigir_Arte ' }));
     const logs = [], paints = [], ui = { view: 'view-lista-arte', search: '' };
-    const c = { state: { ordens: [], osItens: {}, todasArtes: [], linksClienteData: {} },
+    const c = { SERVIDA_PELA_NUVEM: true, carregarReprovacoesDashboardArte: async () => {}, state: { ordens: [], osItens: {}, todasArtes: [], linksClienteData: {} },
         console: { log() {}, warn() {}, error() {} }, AbortController, setTimeout, clearTimeout,
         location: { hostname: 'imposition.ai-ideal.com.br', protocol: 'https:' },
         document: { getElementById(id) {
@@ -49,16 +49,16 @@ function environment() {
         }
     };
     const client = { auth: {getSession: async () => ({data: {session: c.sessionUser ? {user: c.sessionUser} : null}})}, from(table) {
-        let ids, range, correction = false;
+        let ids, range, campos, correction = false;
         return {
-            select() { return this; }, order() { return this; }, abortSignal() { return this; },
+            select(colunas) { campos = colunas; return this; }, order() { return this; }, abortSignal() { return this; },
             in(_col, values) { ids = [...values]; return this; },
             eq(col, value) { if (col === 'id_int') ids = [value]; return this; },
             ilike(col, value) { assert.equal(col, 'status_impressao'); assert.equal(value, '%corrigir%arte%'); correction = true; return this; },
             range(a, b) { range = [a, b]; return this; },
             async then(resolve, reject) {
                 try {
-                    logs.push({ table, ids, range, correction });
+                    logs.push({ table, ids, range, correction, campos });
                     if (table === 'produtos_proposta' && c.holdProducts) await c.holdProducts;
                     if (correction && c.failCorrections || table === 'pedidos_modelos' && !correction && c.failModels
                         || table === 'produtos_proposta' && c.failProducts
@@ -89,7 +89,7 @@ function environment() {
             'modeloEmCorrecaoDeArte', 'normalizarStatusImpressao', 'pedidosJaNaGrafica', 'pedidoEntraNoPainel',
             'arteFoiLancada', 'temSessaoDoSupabase', 'lerDadosLista', 'lerLotesDaLista', 'comporPrazoDoERP', 'carregarModelosGlobais',
             'carregarPagamentosGlobais', 'setFiltroFilaArte', 'pesquisarPedidosNaListaArte',
-            'carregarDadosDoRecorteGrafica', 'solicitarRecorteDoPainel', 'pesquisarPedidosNoPainelProducao', 'setFiltroPrazo'].map(n => extract(n)).join('\n')
+            'carregarDadosDoRecorteGrafica', 'carregarProdutosDaFila', 'carregarDadosDaFilaArte', 'solicitarRecorteDoPainel', 'pesquisarPedidosNoPainelProducao', 'setFiltroPrazo'].map(n => extract(n)).join('\n')
         + '\n' + extract('consultarPropostas', config), c);
     return { c, ui, logs, paints, products, corrections, proposals };
 }
@@ -137,6 +137,66 @@ const tick = () => new Promise(r => setImmediate(r));
     ok(logs.filter(l => ['propostas_os', 'pedidos_modelos'].includes(l.table) && !l.correction).every(l => l.ids.every(id => id < 6)), 'prazos e modelos somente dos ativos');
     await c.carregarPagamentosGlobais();
     ok(logs.filter(l => l.action === 'pagamentos').every(l => l.numeros.every(id => id < 6)), 'pagamentos somente dos ativos');
+    const produtosDaFila = logs.filter(l => l.table === 'produtos_proposta');
+    ok(produtosDaFila.length === 1 && produtosDaFila[0].ids.join(',') === '1,2,3,4,5'
+        && produtosDaFila[0].campos.includes('amostra_arte_base64'), 'somente candidatos ativos recebem prévias');
+    ok(logs.filter(l => l.correction).length === 1, 'uma leitura de correções por abertura');
+
+    const massa = environment();
+    massa.products.push(...massa.proposals.slice(0, 4744).map(p => ({ id_int: p.id_int })));
+    massa.products.push(...Array.from({ length: 500 }, (_, i) => ({ id: 7000 + i, id_int: 1 })));
+    massa.proposals.splice(massa.proposals.findIndex(p => p.id_int === 2), 1);
+    ok(await massa.c.loadOrdens() && massa.c.state.ordens.some(o => o.numero === 2)
+        && massa.c.state.ordens.find(o => o.numero === 1)._itens_count === 501,
+        'preserva arte sem proposta e todos os produtos além da primeira página');
+    ok(massa.logs.filter(l => l.table === 'produtos_proposta').length === 2
+        && massa.logs.filter(l => l.tipo === 'numeros').every(l => !l.numeros.includes(4843)),
+        'histórico sem arte não amplia a leitura da fila');
+    const estacao = environment();
+    estacao.c.location.hostname = 'localhost';
+    estacao.products.push({ id_int: 9 });
+    ok(await estacao.c.loadOrdens() && estacao.c.state.ordens.some(o => o.numero === 9),
+        'estação local mantém entrada por produto');
+    const falhaFila = environment();
+    falhaFila.c.failProducts = true;
+    const antesProdutos = falhaFila.c.state.ordens;
+    ok(await falhaFila.c.loadOrdens() === false && falhaFila.c.state.ordens === antesProdutos,
+        'erro ao carregar produtos da fila não exibe uma lista parcial');
+    falhaFila.c.failProducts = false;
+    falhaFila.c.carregarLinksExistentes = async () => {
+        falhaFila.c.state.linksClienteData = { vibe_1: { status_arte: 'FINALIZADO' } };
+    };
+    ok(await falhaFila.c.loadOrdens() && !falhaFila.c.state.ordens.some(o => o.numero === 1),
+        'nova tentativa usa o link atual ao selecionar os ativos');
+    const semAtivos = environment();
+    semAtivos.c.carregarArtesGlobais = async () => {
+        semAtivos.c.state.todasArtes = [{ id_int: 1, status: 'PENDENTE', nome_evento: 'Inicial' }];
+    };
+    semAtivos.corrections.length = 0;
+    ok(await semAtivos.c.loadOrdens() && !semAtivos.c.state.ordens.length
+        && !semAtivos.logs.some(l => l.table === 'produtos_proposta'), 'fila vazia não cai na consulta global');
+    // Histórico com produtos e artes já lançadas. A fila precisa incluir a
+    // correção sem produto. O Dashboard conserva até os pedidos antigos.
+    const volume = environment();
+    const adicionais = Array.from({ length: 120 }, (_, i) => ({ id_int: 5000 + i, status_interno: 'NOVO' }));
+    volume.proposals.push(...adicionais);
+    const produtosHistoricos = [...adicionais, ...volume.proposals.slice(0, 4744)]
+        .map(({ id_int }) => ({ id_int, id: id_int }));
+    volume.products.push(...produtosHistoricos);
+    const carregarArtes = volume.c.carregarArtesGlobais;
+    volume.c.carregarArtesGlobais = async () => {
+        await carregarArtes();
+        volume.c.state.todasArtes.push(...produtosHistoricos.map(p => ({ id_int: p.id_int, status: 'EM ARTE' })));
+    };
+    ok(await volume.c.loadOrdens() && volume.c.state.ordens.length === 125
+        && volume.c.state.produtosPropostaGlobais.length === 124, 'fila web preserva pedidos e limita os produtos');
+    ok(volume.logs.filter(l => l.table === 'produtos_proposta').length === 2,
+        '125 candidatos consultados em dois lotes de produtos');
+    volume.logs.length = 0;
+    await volume.c.setFiltroFilaArte('dashboard');
+    ok(volume.c.state.ordens.length === 4872 && volume.c.state.produtosPropostaGlobais.length === 4870
+        && volume.logs.filter(l => l.table === 'produtos_proposta').length === 10,
+        'troca para Dashboard mantém todos os produtos e pedidos históricos');
     const selectiveCalls = logs.length;
     logs.length = 0;
     await c.setFiltroFilaArte('concluidos');
@@ -333,6 +393,9 @@ const tick = () => new Promise(r => setImmediate(r));
         'dashboard preserva todos os pedidos e campos das metricas do historico');
     ok(dashboard.c.state.ordens.find(o => o.numero === 4843).prazo_entrega === '2026-10-01',
         'carga analitica preserva prazo conhecido sem inventar outro');
+    const camposDashboard = dashboard.logs.find(l => l.table === 'produtos_proposta').campos;
+    ok(camposDashboard.includes('nome_produto') && !/amostra_arte_base64|arte_url/.test(camposDashboard),
+        'dashboard lê produtos sem as imagens');
     const consultasDashboard = dashboard.logs.length;
     ok(consultasDashboard < consultasHistorico, 'carga do dashboard elimina consultas operacionais');
     dashboard.logs.length = 0;

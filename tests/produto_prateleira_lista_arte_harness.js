@@ -64,6 +64,19 @@ const api = new Function('state', 'window', fonteBase
     ok(sobDemanda.status_arte === 'PENDENTE' && sobDemanda.arte_url === 'arte.jpg', 'sob demanda permanece intacto');
 })();
 
+(function indiceDosProdutosPorLote() {
+    const indice = new Map();
+    state.produtosPropostaGlobais.push({ id: '77', id_produto: 401 });
+    const item = { id_produto_proposta_origem: '77' };
+    ok(api.idProdutoDoItem(item, indice) === api.idProdutoDoItem(item),
+        'vínculos duplicados conservam o primeiro produto inclusive com IDs em texto');
+    ok(api.aplicarRegraProdutoPrateleira(item, indice) && item._foto_produto_id === 1,
+        'modelo indexado recebe a foto do mesmo produto de prateleira');
+    ok(api.idProdutoDoItem({ id_produto_proposta_origem: 999 }, indice) === null,
+        'vínculo ausente não assume o produto de outro modelo');
+    state.produtosPropostaGlobais.pop();
+})();
+
 (function apresentacaoDaFoto() {
     const bloco = new Function('state', fonteBase + '\n' + recortar('blocoDeArteDoModelo')
         + '\nreturn blocoDeArteDoModelo;')(state);
