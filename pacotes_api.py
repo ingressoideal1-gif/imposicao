@@ -101,8 +101,7 @@ class ServicoPacotes:
                 protegidas.add(tuple(self.preparador._ativo[1:]))
             reservar_vaga(con, self.limite_catalogo, protegidas)
 
-    def antecipar(self, item, authorization=None, *, _conferidor=None):
-        """Snapshot limitado do catálogo online. Não recebe credenciais ou aprova impressão."""
+    def validar_antecipacao(self, item, *, permitir_sem_arte=False):
         if not isinstance(item, dict) or item.get('empresa') != self.empresa:
             raise ValueError('Empresa incompatível.')
         modelo = item.get('modelo')
@@ -111,7 +110,7 @@ class ServicoPacotes:
         fontes = item.get('fontes')
         # Pacote sem PDF continua com manifesto/digest. Apenas a selecao
         # conferida na nuvem pode autorizar a ausencia intencional da arte.
-        minimo = 0 if item.get('gabarito_sem_arte_base') is True and _conferidor else 1
+        minimo = 0 if item.get('gabarito_sem_arte_base') is True and permitir_sem_arte else 1
         if not isinstance(fontes, dict) or not minimo <= len(fontes) <= 256:
             raise ValueError('Fontes ausentes ou excessivas.')
         for nome, url in fontes.items():
@@ -127,6 +126,10 @@ class ServicoPacotes:
         if observacao['aprovacao'] not in {'APROVADO', 'APROVADA', 'APROVADA_CLIENTE',
                                          'LIBERADA', 'ARTE_APROVADA', 'ARTE APROVADA'}:
             raise ValueError('Modelo não aprovado na consulta.')
+
+    def antecipar(self, item, authorization=None, *, _conferidor=None):
+        """Snapshot limitado do catálogo online. Não recebe credenciais ou aprova impressão."""
+        self.validar_antecipacao(item, permitir_sem_arte=bool(_conferidor))
         conferidor = _conferidor or self.conferir
         # A rede nao segura a trava usada para abrir outros pedidos. A retencao
         # continua adiada ate a conferencia e a admissao terminarem.

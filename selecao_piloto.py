@@ -3,7 +3,7 @@ import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
-from antecipacao_local import AntecipadorRecursos
+from antecipacao_local import AntecipadorRecursos, conferir_recursos_comuns
 from conferencia_piloto import ConferenciaIndisponivel, ConexaoPilotoIndisponivel, PedidoLocalIndisponivel
 from revisao_pedido_piloto import CacheRevisaoPedido, validar_recibo, versoes_confiaveis
 
@@ -219,7 +219,7 @@ class SelecaoPiloto:
                 else:
                     preparar.append(modelo)
             def preparar_modelo(modelo):
-                reuso = {}
+                reuso = comuns.get(modelo, {})
                 pacote, antigo = antigos_pacotes.get(modelo), antigos_itens.get(modelo)
                 atual = encontrados[modelo]
                 if pacote and antigo and versoes_confiaveis(antigo) and versoes_confiaveis(atual):
@@ -231,10 +231,11 @@ class SelecaoPiloto:
                                 and antigo['versoes_fontes'][n] == atual['versoes_fontes'][nome]), None)
                             if original and manifesto['arquivos'].get(original):
                                 reuso[nome] = (manifesto['arquivos'][original],
-                                    manifesto['configuracao'].get('validadores_http', {}).get(original))
+                                    manifesto['configuracao'].get('validadores_http', {}).get(original), None)
                 return self._preparar_item({'pedido':pedido,'modelo':modelo,'digest':solicitados[modelo]},
                                           encontrados[modelo],conferido_em=recibo['conferido_em'],recursos_anteriores=reuso)
             with ThreadPoolExecutor(max_workers=4,thread_name_prefix='RevisaoPedidoPiloto') as pool:
+                comuns = conferir_recursos_comuns(self.servico, [encontrados[m] for m in preparar], pool)
                 for pacote in pool.map(preparar_modelo, preparar):
                     reutilizados[pacote['modelo']] = pacote
             # Reconfirmar apos transferir arquivos ou um snapshot grande, inclusive
