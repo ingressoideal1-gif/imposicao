@@ -1,12 +1,26 @@
 # Ponte, CorelDRAW e TraceDraw
 
-[Índice geral](../README.md) · Guia de consulta · Revisão de 14/12/2026
+[Índice geral](../README.md) · Guia de consulta · Revisão de 15/12/2026
 
 ## Abrir o documento correto e conferir a publicação
 
 O grupo inicial mantém o documento conjunto. Cada modelo acrescentado recebe um documento próprio no fluxo por modelo. O vínculo segue o ID. Uma retirada preserva o histórico e exclui as faces retiradas da próxima publicação. Confira a capacidade `documentos-arte-v2` na estação e no serviço.
 
 Compare as revisões antes e depois de Atualizar. Verifique o recibo de cada face e o backup do nativo. A abertura no TraceDraw e a abertura no CorelDRAW são aceites distintos. Veja o [resultado da entrega e os testes pendentes](entrega-2026-12-11.md).
+
+## Passar de só frente para frente e verso · 15/12/2026
+
+**Ponte 1.10.46 validada localmente.** No pedido 26698, o CDR da revisão 1 do modelo 1013020 contém uma página de frente. A numeração atual pede duas faces. A prévia do verso não fornece um PDF de arte. O modelo 1013296 foi acrescentado sem originais próprios.
+
+**Como trabalhar.** Salve e feche o documento anterior. Abra o modelo pela Lista de Arte no CorelDRAW ou no TraceDraw. Confira a frente editável na primeira página e o verso sem arte na segunda. As referências de cor e numeração podem aparecer. Desenhe o verso, salve e reabra para conferir. A Ponte recusa **Atualizar** com a nova página ainda sem arte. Quando o verso usa apenas o gabarito, confira a prévia antes de usar **Marcar Pronto**.
+
+**Quando criar a página.** A transição exige um modelo comum de uma folha, de `front` para `duplex`, sem arte de verso vinculada. O mapa precisa confirmar a origem da frente. Na recuperação do CDR do Drive, se o mapa anteceder o link da frente, a Ponte confere o SHA-256 do PDF contra a exportação antes de aproveitar a página nativa. A frente permanece editável em outra cópia. Para o avulso sem arte, a herança exige um único modelo de origem do mesmo pedido e produto. Uma edição local já vinculada ao avulso tem prioridade. Os modos paginados, o verso fixo e as proteções de aprovação e impressão conservam as regras anteriores.
+
+**Validação.** Sete cenários reproduziram o bloqueio na 1.10.45. A regressão cobre disco, Drive simulado, herança, reabertura sem duplicar páginas, divergência de origem, recusa de verso vazio e preparação depois de inserir a arte. Passaram 419 testes da Ponte, incluindo 19 novos casos, 12 testes de cópia e escopo do Drive e a verificação dos cartões. Usamos documentos sintéticos, o conversor local do TraceDraw e automação simulada do CorelDRAW.
+
+**Fonte e recuperação.** O [patch da Ponte](../../ferramentas/ponte-1.10.46/ponte-1.10.46.patch) parte da 1.10.45, painel `5e5e9244`. Aplicar e reverter o patch em cópia isolada reproduziu os doze arquivos do [manifesto](../../ferramentas/ponte-1.10.46/fontes.json) com finais de linha LF. Para recuperar a fonte, inverta o patch e confira os hashes de base. Preserve o documento original, as novas cópias, os mapas e os recibos.
+
+**Aceite pendente.** Após distribuição autorizada e confirmação da versão ativa na estação, conferir os dois modelos do pedido 26698 em cada editor, caso os vínculos permaneçam iguais. Verificar a frente e o verso de cada documento, sem publicar no pedido durante o teste de abertura.
 
 ## Atualizar após a regeneração de prévias · 14/12/2026
 
