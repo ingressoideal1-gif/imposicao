@@ -58,6 +58,12 @@ const fonte = nome => fs.readFileSync(path.join(__dirname,'../frontend',nome),'u
                     if (n==='ve_admin_mapa_config') return {data:{}};
                     if (n==='ve_admin_pedidos_rota_modalidades') return {data:[]};
                     if (n==='ve_acompanhar_modalidades_agendadas') return {data:structuredClone(itens)};
+                    if (n==='ve_admin_atribuir_rota' && window.confirmarAtribuicao) {
+                        const item=itens.find(x=>x.chave===a.p_proposta);
+                        Object.assign(item,{entregador_id:a.p_usuario,entregador:'Lucas',rota_id:'r1'});
+                        rotas.push({id:'r1',usuario:a.p_usuario,paradas:[{...item,entregue:false}]});
+                        return {data:{confirmado:true,id:'r1',usuario:a.p_usuario}};
+                    }
                     if (n==='ve_admin_atribuir_rota') return {error:{message:'Conflito de atribuição'}};
                     if (n==='ve_admin_salvar_rota') return {error:{message:'Rota alterada'}};
                     throw Error('RPC inesperada '+n);
@@ -104,6 +110,9 @@ const fonte = nome => fs.readFileSync(path.join(__dirname,'../frontend',nome),'u
         assert.match(await texto('.ve-parada:nth-child(2)'),/8102.*8103/);
         assert.deepEqual(await p.evaluate(()=>lines.map(l=>!!l.map)),[true,false]);
         assert.equal(await p.evaluate(()=>pins.find(m=>m.title.includes('8102')).content.textContent),'2');
+        const visiveis=()=>p.evaluate(()=>pins.filter(m=>m.map).map(m=>m.title).sort());
+        assert.equal((await visiveis()).length,4,'Somente origem e três pontos do entregador selecionado');
+        assert.ok(!(await visiveis()).some(t=>t.includes('8107')));
         await clicar('#ve-todas');
         assert.deepEqual(await p.evaluate(()=>lines.map(l=>!!l.map)),[true,true]);
         await p.evaluate(async()=>{
@@ -117,12 +126,56 @@ const fonte = nome => fs.readFileSync(path.join(__dirname,'../frontend',nome),'u
         await p.evaluate(async()=>{itens[0].agendada_em=antes;await tick();});
         assert.equal(await contar('.ve-item'),0);
         await p.select('#ve-periodo','todos');
+        // Um endereço tem pedidos de duas rotas diferentes e um sem entregador.
+        await p.evaluate(async()=>{
+            itens.find(p=>p.chave==='p2').endereco='Rua Teste, 90';
+            rotas[1].paradas[0].endereco='Rua Teste, 90';
+            await EntregasPainel.abrir();
+        });
+        const compartilhado=()=>p.evaluate(()=>pins.findLast(m=>m.map && m.position.lat===-30.09)?.click());
+        await clicar('.ve-motorista[data-usuario="2"]');
+        assert.equal((await visiveis()).length,2);
+        assert.match(await texto('#ve-mapa-status'),/1 de 1 pedido no mapa.*1 rota pelas ruas/);
+        assert.equal(await contar('#ve-mapa-erros li'),0);
+        await compartilhado();
+        assert.match(await texto('#ve-revisao-corpo'),/8106/);
+        assert.doesNotMatch(await texto('#ve-revisao-corpo'),/8101|8107/);
+        await clicar('#ve-voltar');
+        await clicar('#ve-sem-rota');
+        assert.deepEqual(await p.evaluate(()=>lines.filter(l=>l.map).length),0);
+        assert.equal((await visiveis()).length,5);
+        assert.match(await texto('#ve-mapa-status'),/4 de 5 pedidos/);
+        assert.doesNotMatch(await texto('#ve-mapa-status'),/pelas ruas/);
+        assert.equal(await contar('#ve-mapa-erros li'),1);
+        await compartilhado();
+        assert.match(await texto('#ve-revisao-corpo'),/8107/);
+        assert.doesNotMatch(await texto('#ve-revisao-corpo'),/8101|8106/);
+        assert.equal(await contar('#ve-revisao select option[value="1"]:enabled'),1);
+        assert.match(await texto('#ve-revisao select option[value="2"]:disabled'),/em rota/i);
+        await clicar('#ve-voltar');
+        await p.select('#ve-filtro-fila','aereo');
+        assert.equal((await visiveis()).length,2);
+        await p.select('#ve-filtro-fila','todas');
+        await p.evaluate(()=>{itens.find(x=>x.chave==='p2').empresa='B';return EntregasPainel.abrir();});
+        await clicar('[data-chave="p2"] .ve-texto');
+        assert.equal(await contar('#ve-revisao select:disabled'),1);
+        assert.match(await texto('#ve-revisao-corpo'),/acesso à empresa/);
+        await clicar('#ve-voltar');
+        await p.evaluate(()=>{itens.find(x=>x.chave==='p2').empresa='A';});
+        await p.evaluate(async()=>{
+            itens.find(p=>p.chave==='p2').endereco='Rua Teste, 2';
+            rotas[1].paradas[0].endereco='Rua Teste, 50';
+            await EntregasPainel.abrir();
+        });
+        assert.equal(await contar('#ve-sem-rota[aria-pressed=true]'),1);
         await clicar('#ve-grupos button:nth-child(2)');
         assert.equal(await contar('.ve-mais'),0);
         await clicar('#ve-grupos button:nth-child(3)');
         assert.match(await texto('#ve-fila-itens'),/8110/);
         await p.type('#ve-localizar input','AV-12'); await p.keyboard.press('Enter');
         await esperar('.ve-av.ve-selecionado');
+        assert.equal(await contar('#ve-sem-rota[aria-pressed=true]'),1);
+        await clicar('.ve-motorista[data-usuario="1"]');
         await clicar('.ve-av .ve-mais');
         assert.equal(await p.evaluate(async()=>{const n=calls.length;await tick();return n===calls.length;}),true);
         await clicar('#ve-voltar');
@@ -164,7 +217,7 @@ const fonte = nome => fs.readFileSync(path.join(__dirname,'../frontend',nome),'u
         await p.select('#ve-periodo','atrasados');
         assert.equal(await contar('.ve-item'),1);
         await p.select('#ve-periodo','todos');
-        await clicar('.ve-motorista:nth-child(2)');
+        await clicar('.ve-motorista[data-usuario="2"]');
         assert.equal(await contar('.ve-mover'),0);
         assert.equal(await contar('.ve-mais:enabled'),0);
         await p.evaluate(()=>{document.querySelector('#ve-localizar input').value='OS 9997';document.getElementById('ve-localizar').requestSubmit();});
@@ -197,7 +250,7 @@ const fonte = nome => fs.readFileSync(path.join(__dirname,'../frontend',nome),'u
         await p.waitForFunction(()=>lines.filter(l=>l.map).length===1);
         assert.equal(await contar('.ve-mais:enabled'),3);
         assert.equal(await contar('.ve-mover:enabled'),4);
-        await clicar('.ve-motorista:nth-child(2)');
+        await clicar('.ve-motorista[data-usuario="2"]');
         assert.match(await texto('#ve-itinerario'),/9999/);
         assert.equal(await contar('.ve-mover,#ve-itinerario .btn-primary,.ve-mais:enabled'),0);
         await p.evaluate(()=>{
@@ -205,11 +258,14 @@ const fonte = nome => fs.readFileSync(path.join(__dirname,'../frontend',nome),'u
             rotas[0].id='outra-sessao';
             return EntregasOperacao.abrirRota(1);
         });
-        await clicar('.ve-motorista:first-child');
+        await clicar('.ve-motorista[data-usuario="1"]');
         assert.match(await texto('#ve-itinerario'),/Conferir/);
         assert.equal(await contar('.ve-mais:enabled,.ve-mover,#ve-itinerario .btn-primary'),0);
         await clicar('.ve-item .ve-texto');
         assert.equal(await contar('#ve-revisao select option[value="1"]:enabled'),0);
+        assert.match(await texto('#ve-revisao-corpo'),/Nenhum entregador disponível/);
+        assert.match(await texto('#ve-revisao-corpo'),/conferir rota/i);
+        assert.equal(await contar('#ve-revisao select:disabled'),1);
         await clicar('#ve-voltar');
         await p.evaluate(()=>{
             rotas[0].id='r1';
@@ -236,6 +292,19 @@ const fonte = nome => fs.readFileSync(path.join(__dirname,'../frontend',nome),'u
         assert.equal(await contar('#ve-revisao option[value="1"]:enabled'),1);
         assert.equal(await contar('#ve-revisao option[value="2"]:enabled'),0);
         await clicar('#ve-voltar');
+        await clicar('#ve-sem-rota');
+        await clicar('[data-chave="p2"] .ve-texto');
+        await p.evaluate(()=>{window.confirmarAtribuicao=true;calls.length=0;});
+        await p.select('#ve-revisao select','1');
+        await p.waitForFunction(()=>document.querySelectorAll('.ve-motorista').length===2);
+        assert.deepEqual(await p.evaluate(()=>calls.filter(([n])=>n==='ve_admin_atribuir_rota')),
+            [['ve_admin_atribuir_rota',{p_proposta:'p2',p_usuario:'1',p_anterior:null}]]);
+        assert.equal(await contar('#ve-fila-itens [data-chave="p2"]'),0);
+        assert.equal(await contar('#ve-sem-rota[aria-pressed=true]'),1);
+        assert.ok(!(await visiveis()).some(t=>t.includes('8107')));
+        await clicar('.ve-motorista[data-usuario="1"]');
+        assert.match(await texto('#ve-itinerario'),/8107/);
+        assert.ok((await visiveis()).some(t=>t.includes('8107')));
         await p.evaluate(async()=>{perm.editar=false;await EntregasAcesso.atualizar();showView('view-entregas');});
         await esperar('.ve-parada');
         assert.equal(await contar('.ve-mais,.ve-mover'),0);

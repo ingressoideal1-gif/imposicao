@@ -6,6 +6,7 @@
     const permitido = () => window.EntregasAcesso?.consultar===true;
     const node = (tag, value, cls) => { const n = document.createElement(tag); n.textContent = value; if (cls) n.className = cls; return n; };
     let geracao = 0, popupGeracao = 0, mapa, api, loader, info, bounds, config = {}, marcadores = [], linhas = [], selecionado = null;
+    let resumoMapa = null;
     const cores = new Map(), locais = new Map(), caminhos = new Map();
     const palette = ['#8b3fd6', '#e8590c', '#00856a', '#ce3067', '#b18200', '#007eaa', '#783f23'];
     const situacao = row => row.entregador_id ? row.entregador || 'Atribuído' : row.status_erp === 'EXPEDICAO' ? 'Pronto para expedir' : row.status_erp === 'EM TRANSITO' ? 'Em deslocamento' : row.status_erp === 'EM PRODUCAO' ? 'Em produção' : 'Em preparação';
@@ -18,7 +19,7 @@
     function apagarDesenho() {
         popupGeracao++;
         marcadores.forEach(m => { m.marker.map = null; }); linhas.forEach(l => l.line.setMap(null));
-        marcadores = []; linhas = []; info?.close(); bounds = null; selecionado = null;
+        resumoMapa = null; marcadores = []; linhas = []; info?.close(); bounds = null; selecionado = null;
     }
     function limpar() {
         geracao++; apagarDesenho(); locais.clear(); caminhos.clear(); cores.clear(); config = {};
@@ -75,31 +76,58 @@
         }
         throw new Error('Endereço sem localização precisa');
     }
-    function enquadrar(id, fixo = false) {
+    // null mostra o conjunto, '' apenas a fila sem entregador e um ID apenas uma rota.
+    function enquadrar(id, fixo = false, pendente = () => true) {
         if (!mapa || !bounds) return;
         selecionado = !fixo && selecionado === id ? null : id;
         const b = new google.maps.LatLngBounds();
+        const incluir = p => selecionado === null || (selecionado === '' ? pendente(p) : p.entregador_id === selecionado);
         for (const m of marcadores) {
+            let visivel = m.origem || selecionado === null || m.id === selecionado || m.ids?.includes(selecionado);
             if (m.grupo) {
-                const itens = m.grupo.filter(p => !selecionado || !p.entregador_id || p.entregador_id === selecionado);
-                const donos = new Set(itens.map(p => p.entregador_id));
-                m.badge.textContent = [...new Set(itens.map(p => p.numero || '•'))].join(' / ');
-                m.badge.style.background = donos.size === 1 ? corPedido(itens[0]) : '#475569';
+                const itens = m.grupo.filter(incluir);
+                m.visiveis = itens;
+                visivel = itens.length > 0;
+                if (visivel) {
+                    const donos = new Set(itens.map(p => p.entregador_id));
+                    m.badge.textContent = [...new Set(itens.map(p => p.numero || '•'))].join(' / ');
+                    m.badge.style.background = donos.size === 1 ? corPedido(itens[0]) : '#475569';
+                    m.marker.title = itens.map(p => 'Pedido '+p.pedido+' · '+situacao(p)).join(' / ');
+                }
             }
-            const visivel = (fixo && (!m.id || m.ids?.includes(''))) || selecionado === null || m.id === selecionado || m.ids?.includes(selecionado) || m.origem;
             m.marker.map = visivel ? mapa : null;
             if (visivel) b.extend(m.pos);
         }
         for (const l of linhas) { const on = selecionado === null || l.id === selecionado; l.line.setMap(on ? mapa : null); if (on) l.path.forEach(p => b.extend(p)); }
         for (const el of $('ve-mapa-legenda').querySelectorAll('[data-entregador]')) el.setAttribute('aria-pressed', String(selecionado === el.dataset.entregador));
+        if (resumoMapa) {
+            const itens=resumoMapa.visiveis.filter(incluir);
+            const encontrados=itens.filter(p=>resumoMapa.posicoes.has(p.chave)).length;
+            const trajetos=linhas.filter(l=>selecionado===null || l.id===selecionado).length;
+            const erros=resumoMapa.erros.filter(e=>incluir(e.item));
+            mostrarErros(erros);
+            $('ve-mapa-status').textContent=itens.length
+                ? [encontrados+' de '+itens.length+(itens.length===1?' pedido':' pedidos')+' no mapa',
+                    selecionado!=='' && trajetos+(trajetos===1?' rota':' rotas')+' pelas ruas',
+                    erros.length?'Confira as pendências.':'Clique em um ponto para ver os pedidos.'].filter(Boolean).join(' · ')
+                : selecionado===''?'Nenhum pedido sem entregador nestes filtros.':'Nenhum ponto disponível nesta seleção.';
+        }
         if (!b.isEmpty()) mapa?.fitBounds(b, 50);
+    }
+    function mostrarErros(erros) {
+        $('ve-mapa-erros').replaceChildren(...erros.map(e=>node('li',e.mensagem)));
+        $('ve-mapa-pendencias').hidden=!erros.length;
+        $('ve-mapa-pendencias-titulo').textContent=`${erros.length} pendência(s) para conferir`;
     }
     function marcar(pos, row, label, color) {
         const badge = node('span', label, 've-map-pin'); badge.style.background = color;
-        const marker = new api.AdvancedMarkerElement({ map: mapa, position: pos, content: badge, title: row ? `Pedido ${row.pedido} · ${situacao(row)}` : 'Ideal · saída das rotas' });
+        const marker = new api.AdvancedMarkerElement({ map: row?.painel ? null : mapa, position: pos, content: badge, title: row ? `Pedido ${row.pedido} · ${situacao(row)}` : 'Ideal · saída das rotas' });
         const abrir = async () => {
             if (!row || !permitido()) return;
-            if (row.painel) { window.EntregasOperacao.abrirPonto(row.grupo.filter(p => !selecionado || !p.entregador_id || p.entregador_id === selecionado)); return; }
+            if (row.painel) {
+                if (marker.map && ponto.visiveis?.length) window.EntregasOperacao.abrirPonto(ponto.visiveis);
+                return;
+            }
             const turno = geracao, popupAtual = ++popupGeracao;
             const box = node('div', '', 've-map-popup');
             box.append(node('strong', row.grupo ? `${row.modalidade==='veppo'?'Veppo':'Aéreo'} · ${row.grupo.length} pedido(s)` : `Pedido ${row.pedido}`), node('p', row.cliente || ''), node('p', row.endereco), node('p', situacao(row)));
@@ -122,7 +150,8 @@
             } catch { if (turno === geracao && popupAtual === popupGeracao && permitido()) mensagem.textContent = 'Não foi possível consultar os entregadores. Feche e abra o pedido para tentar novamente.'; }
         };
         if (row) marker.addListener('click', abrir);
-        marcadores.push({ badge, grupo: row?.painel ? row.grupo : null, ids: row?.grupo?.map(p=>p.entregador_id || ''), marker, pos, abrir, chave: row?.chave, id: row?.entregador_id || '', origem: !row }); bounds.extend(pos);
+        const ponto = { badge, grupo: row?.painel ? row.grupo : null, ids: row?.grupo?.map(p=>p.entregador_id || ''), marker, pos, abrir, chave: row?.chave, id: row?.entregador_id || '', origem: !row };
+        marcadores.push(ponto); bounds.extend(pos);
     }
     function legenda(rows) {
         const grupos = new Map([['', rows]]);
@@ -196,6 +225,7 @@
             marcar(inicio, null, 'IDEAL', '#182b49');
             const falhas = new Set();
             const erros = [], posicoes = new Map(), gruposMarcados = new Set();
+            const registrarErro=(item,mensagem)=>erros.push({item,mensagem});
             for (const row of contexto) {
                 if (!atual()) return;
                 try {
@@ -207,7 +237,7 @@
                     if(['veppo','aereo'].includes(row.modalidade)){
                         if(!gruposMarcados.has(row.modalidade)){gruposMarcados.add(row.modalidade);const grupo=visiveis.filter(p=>p.modalidade===row.modalidade);marcar(pos,{...row,grupo},`${row.modalidade==='veppo'?'Veppo':'Aéreo'} · ${grupo.map(p=>'#'+p.pedido).join(', ')}`,grupo.every(p=>p.entregador_id===row.entregador_id)?corPedido(row):'#64748b');}
                     }else marcar(pos, row, '#' + row.pedido, corPedido(row));
-                } catch { if (!atual()) return; falhas.add(row.chave); erros.push(`Pedido ${row.pedido}: confira o endereço no ERP (${row.endereco || 'não informado'}).`); }
+                } catch { if (!atual()) return; falhas.add(row.chave); registrarErro(row,`Pedido ${row.pedido}: confira o endereço no ERP (${row.endereco || 'não informado'}).`); }
             }
             if (painel) {
                 const pontos = new Map();
@@ -228,40 +258,44 @@
             const rotas = new Map();
             for (const row of contexto) {
                 if (row.rota_id) { if (!rotas.has(row.rota_id)) rotas.set(row.rota_id, []); rotas.get(row.rota_id).push(row); }
-                else if (row.entregador_id) erros.push(`Pedido ${row.pedido}: atribuído, mas sem sequência em uma rota ativa.`);
+                else if (row.entregador_id) registrarErro(row,`Pedido ${row.pedido}: atribuído, mas sem sequência em uma rota ativa.`);
             }
             let desenhadas = 0;
             for (const paradas of rotas.values()) {
                 if (!atual()) return;
                 paradas.sort((a, b) => a.ordem - b.ordem);
                 const d = paradas[0], pontos = paradas.filter((p,i)=>!i||!['veppo','aereo'].includes(p.modalidade)||paradas[i-1].modalidade!==p.modalidade||paradas[i-1].endereco!==p.endereco).map(p => posicoes.get(p.chave));
-                if (pontos.some(p => !p)) { erros.push(`${d.entregador}: rota não desenhada porque há endereço para conferir.`); continue; }
+                if (pontos.some(p => !p)) { registrarErro(d,`${d.entregador}: rota não desenhada porque há endereço para conferir.`); continue; }
                 try {
                     const request = { origin: inicio, destination: d.retorno ? inicio : pontos[pontos.length - 1], intermediates: (d.retorno ? pontos : pontos.slice(0, -1)).map(location => ({ location })), travelMode: 'DRIVING', optimizeWaypointOrder: false, fields: ['path'] };
                     const key = JSON.stringify(request); let path = caminhos.get(key);
                     if (!path) { const { routes } = await api.Route.computeRoutes(request); path = routes?.[0]?.path; if (!path?.length) throw new Error('Sem trajeto'); if (atual()) caminhos.set(key, path); }
                     if (!atual()) return;
-                    const line = new api.Polyline({ map: mapa, path, strokeColor: cor(d.entregador_id), strokeOpacity: .85, strokeWeight: 5 });
+                    const line = new api.Polyline({ map: painel ? null : mapa, path, strokeColor: cor(d.entregador_id), strokeOpacity: .85, strokeWeight: 5 });
                     linhas.push({ line, path, id: d.entregador_id }); path.forEach(p => bounds.extend(p)); desenhadas++;
-                } catch { if (!atual()) return; erros.push(`${d.entregador}: não foi possível calcular o trajeto. A sequência planejada foi preservada.`); }
+                } catch { if (!atual()) return; registrarErro(d,`${d.entregador}: não foi possível calcular o trajeto. A sequência planejada foi preservada.`); }
             }
             if (!atual()) return;
             $('ve-total-rotas').textContent = desenhadas;
-            erros.forEach(e => $('ve-mapa-erros').append(node('li', e))); $('ve-mapa-pendencias').hidden = !erros.length;
-            $('ve-mapa-pendencias-titulo').textContent = `${erros.length} pendência(s) para conferir`;
-            if (painel) painel.enquadrar(); else mapa.fitBounds(bounds, 50);
+            if (painel) {
+                resumoMapa={visiveis,posicoes,erros};
+                painel.enquadrar();
+                return;
+            }
+            mostrarErros(erros);
+            mapa.fitBounds(bounds, 50);
             $('ve-mapa-status').textContent = `${posicoes.size} de ${rows.length} entrega(s) localizada(s) · ${desenhadas} rota(s) pelas ruas · saída na Ideal. ${erros.length ? 'Confira as pendências de endereço.' : 'Clique em uma parada para ver o pedido.'}`;
         } catch (e) { if (atual()) falha(e.message); }
     }
     function iniciar() { if ($('ve-mapa-atualizar') && !window.EntregasOperacao) $('ve-mapa-atualizar').onclick = atualizar; }
     function destacar(chave) {
         for (const m of marcadores) {
-            const ativo = !!chave && m.grupo?.some(p => p.chave === chave);
+            const ativo = !!chave && m.visiveis?.some(p => p.chave === chave);
             m.badge.classList.toggle('ve-pin-ativo', !!ativo);
             if (ativo) mapa?.panTo?.(m.pos);
         }
     }
-    window.EntregasMapa = { atualizar, limpar, consultar, cor, destacar, cancelar() { geracao++; apagarDesenho(); }, focar: id => enquadrar(id, true) };
+    window.EntregasMapa = { atualizar, limpar, consultar, cor, destacar, cancelar() { geracao++; apagarDesenho(); }, focar: (id,pendente) => enquadrar(id, true,pendente) };
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', iniciar); else iniciar();
 })();
 
@@ -472,12 +506,22 @@ window.EntregasMapa.iniciarOperacao = function () {
             if (!atual() || (automatico && !livre())) return;
             indicadores(lista,resumoDia,agendaOk);
             const nova=JSON.stringify([lista,abertas,ctx,agendaOk]);
-            if (automatico && assinatura===nova) { fila(); itinerario(); marcar(focado); restaurarPosicao(); return; }
+            if (automatico && assinatura===nova) {
+                fila(); itinerario();
+                if (usuario==='' && !todas) enquadrar(); else marcar(focado);
+                restaurarPosicao(); return;
+            }
             assinatura=nova;
             if (automatico) { mapa.cancelar(); falhas=new Set(); }
             const restritas = abertas.filter(r => r.conferir);
             const bloqueados = new Set(restritas.map(r => String(r.usuario)));
-            contexto = {...ctx, entregadores:ctx.entregadores.filter(d => !bloqueados.has(String(d.usuario)))};
+            // Mantenha visíveis os nomes indisponíveis e indique o motivo no seletor.
+            contexto = {...ctx, entregadores:ctx.entregadores.map(d=>{
+                const r=abertas.find(x=>String(x.usuario)===String(d.usuario));
+                const impedimento=r?.conferir?'conferir rota':r?.iniciada_em?'em rota':
+                    r?.paradas.length>=20?'rota lotada':'';
+                return {...d,impedimento};
+            })};
             itens = lista.filter(p => !conflitos.has(p.chave));
             const porChave = new Map(itens.map(p => [p.chave,p]));
             rotas = abertas;
@@ -490,7 +534,8 @@ window.EntregasMapa.iniciarOperacao = function () {
                 r.grupos.forEach((g,i) => g.forEach(p => { p.numero = i+1; }));
             }
             const validas = rotas.filter(r => !r.conferir);
-            usuario = validas.find(r => r.usuario === usuario)?.usuario || validas[0]?.usuario || rotas[0]?.usuario || null;
+            if (usuario !== '' && !rotas.some(r => r.usuario === usuario))
+                usuario = validas[0]?.usuario ?? rotas[0]?.usuario ?? '';
             desenhar();
             const rotasVisiveis = new Set(rotas.map(r => r.id));
             const fora = itens.filter(p => !rotasVisiveis.has(p.rota_id) && !bloqueados.has(String(p.entregador_id)));
@@ -538,11 +583,12 @@ window.EntregasMapa.iniciarOperacao = function () {
             if (p.entregue) box.append(no('p',p.tipo_conclusao === 'repasse' ? 'Repassado à transportadora' : 'Concluído'));
             else if (p.status_erp !== 'EXPEDICAO' && !p.entregador_id) box.append(no('p','Aguardando produção'));
             else if (editar()) {
-                const disponiveis=contexto.entregadores.filter(d=>!rotas.some(r=>String(r.usuario)===String(d.usuario) &&
-                    (r.iniciada_em || r.paradas.length>=20) && String(p.entregador_id)!==String(d.usuario)));
-                const select = window.EntregasGestao.seletor(p,{...contexto,entregadores:disponiveis});
+                const select = window.EntregasGestao.seletor(p,contexto);
                 select.addEventListener('change',() => $('ve-revisao').close());
-                box.append(no('small','Selecionar um entregador atribui o item imediatamente.'),select);
+                box.append(no('small',select.disabled ? select.title : 'Selecionar um entregador atribui o item imediatamente.'),select);
+                if (select.disabled && !p.entregador_id) {
+                    box.append(botao('Atualizar disponibilidade',()=>{ $('ve-revisao').close(); atualizar(); }));
+                }
             } else box.append(no('p',p.entregador || 'Sem entregador'));
             if (p.entregador_id) box.append(no('small',p.entregador),botao('Localizar na rota',() => {
                 $('ve-revisao').close(); localizar(p);
@@ -559,7 +605,7 @@ window.EntregasMapa.iniciarOperacao = function () {
         if (!editar() || !r || r.conferir || r.iniciada_em || r.paradas.length >= 20 || p.entregador_id || p.status_erp !== 'EXPEDICAO') return;
         const select = window.EntregasGestao.seletor(p,contexto);
         select.value = r.usuario;
-        if (!select.value || select.disabled) return aviso('Entregador indisponível para este pedido.');
+        if (!select.value || select.disabled || select.selectedOptions[0]?.disabled) return aviso('Entregador indisponível para este pedido.');
         const corpo = modal(`Incluir ${ref(p)}?`,'Confirmar inclusão',() => {
             if (selecionada() === r) select.onchange();
         });
@@ -581,12 +627,17 @@ window.EntregasMapa.iniciarOperacao = function () {
             default: return dia<=hoje;
         }
     }
+    function pendente(p) {
+        const filtro=$('ve-filtro-fila').value;
+        return !p.entregador_id && noPeriodo(p) &&
+            (filtro==='todas' || (filtro==='avulsa' ? p.avulsa : p.modalidade===filtro));
+    }
     function fila() {
-        const filtro = $('ve-filtro-fila').value, r = selecionada();
+        const r = selecionada();
         const alternativa = r && !r.conferir && (r.iniciada_em || r.paradas.length>=20) &&
             !rotas.some(x=>!x.conferir && !x.iniciada_em && x.paradas.length<20) &&
             contexto?.entregadores.some(d=>d.ativo && !rotas.some(x=>String(x.usuario)===String(d.usuario)));
-        const lista = itens.filter(p => !p.entregador_id && noPeriodo(p) && (filtro === 'todas' || (filtro === 'avulsa' ? p.avulsa : p.modalidade === filtro)));
+        const lista = itens.filter(pendente);
         const abas = $('ve-grupos'), box = $('ve-fila-itens');
         abas.replaceChildren(); box.replaceChildren();
         for (const [id,n] of [['prontos','Prontos'],['producao','Produção'],['conferir','Conferir']]) {
@@ -620,18 +671,20 @@ window.EntregasMapa.iniciarOperacao = function () {
             r.paradas.length >= 20 ? 'Limite de 20 itens atingido.' : `Use + para incluir na rota de ${motorista(r)}.`;
     }
     function enquadrar() {
-        const semFoco = todas || selecionada()?.conferir;
-        mapa.focar(semFoco ? null : usuario);
-        $('ve-todas').textContent = todas && usuario ? 'Focar na rota' : 'Ver todas';
-        $('ve-todas').disabled = !!selecionada()?.conferir || rotas.filter(r => !r.conferir).length < 2;
+        mapa.focar(todas ? null : usuario,pendente);
+        for (const b of $('ve-cartoes').querySelectorAll('[data-usuario]')) {
+            b.setAttribute('aria-pressed',String(!todas && b.dataset.usuario===String(usuario)));
+        }
+        $('ve-todas').textContent = todas ? (usuario ? 'Focar na rota' : 'Focar pendentes') : 'Ver todas';
+        $('ve-todas').disabled = !rotas.some(r=>!r.conferir);
         const legenda = $('ve-legenda');
         legenda.replaceChildren();
-        for (const r of rotas.filter(r=>!r.conferir && (semFoco || r.usuario===usuario))) {
+        for (const r of rotas.filter(r=>!r.conferir && (todas || r.usuario===usuario))) {
             const label = no('span',motorista(r));
             label.style.setProperty('--cor',mapa.cor(r.usuario));
             legenda.append(label);
         }
-        for (const [nome,cor] of [['Pronto','#2563eb'],['Em produção','#64748b']]) {
+        if (todas || usuario==='') for (const [nome,cor] of [['Pronto','#2563eb'],['Em produção','#64748b']]) {
             const label = no('span',nome);
             label.style.setProperty('--cor',cor);
             legenda.append(label);
@@ -652,6 +705,7 @@ window.EntregasMapa.iniciarOperacao = function () {
             focado = r.grupos.find(g=>g.some(x=>x.chave===p.chave))[0].chave;
         } else if (p.entregador_id) return navegar('consulta',String(p.pedido),'minha');
         else {
+            usuario=''; todas=false;
             grupo = situacao(p); $('ve-filtro-fila').value = 'todas';
             if (!noPeriodo(p)) $('ve-periodo').value='todos'; focado = p.chave;
         }
@@ -664,7 +718,7 @@ window.EntregasMapa.iniciarOperacao = function () {
         for (const r of rotas) {
             const b = botao('',() => { usuario=r.usuario; todas=false; focado=null; desenhar(); },'ve-motorista');
             b.style.setProperty('--rota',mapa.cor(r.usuario));
-            b.setAttribute('aria-pressed',String(usuario===r.usuario));
+            b.dataset.usuario=r.usuario;
             if (r.conferir) {
                 b.append(no('strong',motorista(r)),no('span','Conferir'),no('small',r.conferir,'ve-conflito'));
                 cartoes.append(b);
@@ -683,17 +737,28 @@ window.EntregasMapa.iniciarOperacao = function () {
             }
             cartoes.append(b);
         }
-        if (!rotas.length) cartoes.append(no('p','Nenhuma rota pendente.','ve-vazio'));
-        const atual = cartoes.querySelector('[aria-pressed=true]');
-        if (atual) cartoes.scrollLeft = atual.offsetLeft - cartoes.offsetLeft;
+        const semRota=botao('',()=>{ usuario=''; todas=false; focado=null; desenhar(); },'ve-pendentes');
+        semRota.id='ve-sem-rota';
+        semRota.append(no('strong','Sem entregador'),no('small','Ver pendentes no mapa'));
+        semRota.dataset.usuario='';
+        cartoes.prepend(semRota);
         fila(); itinerario(); enquadrar();
+        const atual = cartoes.querySelector('[aria-pressed=true]');
+        if (atual) {
+            const esquerda=atual.offsetLeft-cartoes.offsetLeft;
+            if (esquerda<cartoes.scrollLeft) cartoes.scrollLeft=esquerda;
+            else if (esquerda+atual.offsetWidth>cartoes.scrollLeft+cartoes.clientWidth)
+                cartoes.scrollLeft=esquerda+atual.offsetWidth-cartoes.clientWidth;
+        }
     }
 
     function itinerario() {
         const box = $('ve-itinerario'), r = selecionada();
         box.replaceChildren();
         if (!r) {
-            box.append(no('p',editar() ? 'Selecione um entregador na fila ou crie uma rota para planejar a saída.' : 'Não há rotas pendentes para acompanhar.','ve-vazio'));
+            box.append(no('h3','Sem entregador','ve-titulo'),
+                no('p',editar() ? 'Selecione um pedido na fila ou no mapa para escolher o entregador. O botão + também abre a seleção.' :
+                    'Selecione um pedido na fila ou no mapa para conferir os detalhes.','ve-vazio'));
             return;
         }
         if (r.conferir) {
@@ -823,8 +888,10 @@ window.EntregasMapa.iniciarOperacao = function () {
     $('ve-mapa-atualizar').before(alternar);
     $('ve-mapa-atualizar').textContent = 'Atualizar';
     $('ve-mapa-atualizar').onclick = atualizar;
-    $('ve-filtro-fila').onchange = fila;
-    $('ve-periodo').onchange = fila;
+    $('ve-filtro-fila').onchange = $('ve-periodo').onchange = () => {
+        fila();
+        if(usuario==='' && !todas){focado=null;enquadrar();}
+    };
     setInterval(()=>atualizar(true),60000);
     $('ve-voltar').onclick = () => $('ve-revisao').close();
     $('ve-revisao').addEventListener('close',()=>{ $('ve-aplicar').onclick=null; });
