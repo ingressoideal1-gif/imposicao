@@ -90,16 +90,16 @@
         });
 
         const pedidosVistos = new Set();
-        const pedidos = (entrada.ordens || []).filter(os => {
-            if (!os || os.ignorado) return false;
+        const pedidos = [];
+        for (const os of entrada.ordens || []) {
+            if (!os || os.ignorado) continue;
             const identidade = String(os.numero ?? os.id);
-            if (pedidosVistos.has(identidade)) return false;
+            if (pedidosVistos.has(identidade)) continue;
             pedidosVistos.add(identidade);
             const designer = nomeDesigner(os, artesPorPedido, entrada.obterDesigner);
             const atendente = nomeAtendente(os, entrada.obterAtendente);
-            return (!filtroDesigner || designer === filtroDesigner)
-                && (!filtroAtendente || atendente === filtroAtendente);
-        }).map(os => {
+            if ((filtroDesigner && designer !== filtroDesigner)
+                || (filtroAtendente && atendente !== filtroAtendente)) continue;
             const chave = String(os.numero);
             const reg = tempos[chave] || tempos[parseInt(chave, 10)] || null;
             const fila = os._fila_arte || 'fila';
@@ -111,8 +111,8 @@
                 chave,
                 fila,
                 cancelado,
-                designer: nomeDesigner(os, artesPorPedido, entrada.obterDesigner),
-                atendente: nomeAtendente(os, entrada.obterAtendente),
+                designer,
+                atendente,
                 produtos: listaProdutos,
                 // Conta identidades, não passagens por Pronto/Reprovado.
                 modelos: new Set((entrada.modelos?.[chave] || [])
@@ -127,8 +127,8 @@
             const prontoEm = pedidoTemArtePronta(pedido) && carimboPronto
                 ? new Date(carimboPronto) : null;
             pedido.prontoEm = prontoEm && Number.isFinite(prontoEm.getTime()) ? prontoEm : null;
-            return pedido;
-        });
+            pedidos.push(pedido);
+        }
 
         const dentro = data => data && data >= inicio && data <= agora;
         const noAnterior = data => data && data >= inicioAnterior && data < fimAnterior;
@@ -339,7 +339,7 @@
             </tr>`).join('')}</tbody></table></div>`;
     }
 
-    function renderDashboardArte() {
+    function renderDashboardArte(indices) {
         // Filtros e cliques também chegam aqui durante a atualização automática.
         // Manter a última tela completa até todas as fontes terminarem.
         if (typeof _cargaOrdensEmAndamento !== 'undefined' && _cargaOrdensEmAndamento) return;
@@ -348,8 +348,9 @@
         const filtroDesigner = document.getElementById('os-filter-designer')?.value || '';
         const filtroAtendente = document.getElementById('os-filter-atendente')?.value || '';
         const buscaArtePronta = document.getElementById('os-search-arte')?.value || '';
+        if (!indices && typeof criarIndicesDaListaArte === 'function') indices = criarIndicesDaListaArte();
         const ordens = (state.ordens || []).map(os => Object.assign({}, os, {
-            ignorado: typeof pedidoIgnoradoNosPaineis === 'function' && pedidoIgnoradoNosPaineis(os)
+            ignorado: typeof pedidoIgnoradoNosPaineis === 'function' && pedidoIgnoradoNosPaineis(os, indices)
         }));
         const metricas = calcularMetricasDashboardArte({
             ordens,
@@ -364,8 +365,8 @@
             filtroAtendente,
             buscaArtePronta,
             agora: new Date(),
-            obterDesigner: os => typeof getOSDesigner === 'function' ? getOSDesigner(os.id, os.numero) : '',
-            obterAtendente: os => typeof getOSVendedor === 'function' ? getOSVendedor(os.id) : (os.vendedor || '')
+            obterDesigner: os => typeof getOSDesigner === 'function' ? getOSDesigner(os.id, os.numero, indices) : '',
+            obterAtendente: os => typeof getOSVendedor === 'function' ? getOSVendedor(os.id, indices) : (os.vendedor || '')
         });
 
         document.querySelectorAll('.dashboard-arte-periodo').forEach(botao => {

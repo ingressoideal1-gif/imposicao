@@ -1,12 +1,16 @@
 # Lista de Arte
 
-[Índice geral](../README.md) · Guia de consulta · Revisão de 14/12/2026
+[Índice geral](../README.md) · Guia de consulta · Revisão de 15/12/2026
 
 ## Entender o cartão, as correções e as prévias
 
 Compare o status de `pedidos_artes`, os modelos e a etapa do link ativo. Identifique a ação de correção e sua origem registrada. O rótulo `REPROVADA_CLIENTE` sozinho não identifica quem pediu a mudança. Uma recarga deve recuperar o que foi salvo.
 
 Confira o ID, a cor, a numeração e as referências de frente e verso. Uma amostra renderizada pode existir sem o PDF da face. Para arte nativa, confira a [Ponte](../09-Ponte-Corel-TraceDraw/README.md). Se houver conflito de revisão, reabra o pedido e confira os modelos antes de repetir a ação.
+
+## Conferir a demora na abertura
+
+Separe a espera pelas consultas do tempo de montagem no navegador. Na Lista, confira a fila ativa, os pedidos que voltaram para correção e as prévias. No Dashboard, compare o mesmo período e os mesmos filtros após terminar a carga do histórico. A [revisão de 15/12](abertura-lista-dashboard-2026-12-15.md) descreve a medição local, os limites e o roteiro de aceite.
 
 ## Onde conferir
 
@@ -23,6 +27,7 @@ A data vem do nome do arquivo. O traço indica que o nome não informa a data co
 
 | Data | Uso | Documento |
 |---|---|---|
+| 2026-12-15 | Revisão local | [Abertura da Lista e do Dashboard da Arte](abertura-lista-dashboard-2026-12-15.md) |
 | 2026-11-12 | Histórico | [Arte pronta e concorrência entre telas](../arte-transicao-concorrente-20261112.md) |
 | 2026-11-11 | Histórico | [Copiar e colar modelos — correção local de 11/11/2026](../correcao-copiar-colar-modelos-20261111.md) |
 | 2026-10-31 | Histórico | [Dashboard de Arte — modelos e reprovações](../dashboard-arte-modelos-reprovacoes-20261031.md) |

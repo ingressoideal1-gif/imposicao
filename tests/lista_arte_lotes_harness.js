@@ -9,7 +9,7 @@ function extract(name) {
 }
 const tick = () => new Promise(resolve => setImmediate(resolve));
 (async () => {
-    const c = { console };
+    const c = { console, window: {} };
     vm.createContext(c); vm.runInContext(extract('lerLotesDaLista'), c);
     const ids = Array.from({ length: 650 }, (_, i) => i + 1);
     let active = 0, max = 0, sizes = [], releases = [];

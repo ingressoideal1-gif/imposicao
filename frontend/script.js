@@ -27157,12 +27157,19 @@ async function carregarDadosDoRecorteGrafica(recorte) {
     const numeros = [...new Set(propostas.map(p => p.id_int).filter(n => n != null))];
     // Descobrir a fila antes dos produtos. Paginar cada lote evita perder modelos
     // de pedidos que tenham muitos produtos; nenhuma leitura global é necessária.
-    const data = await lerLotesDaLista(numeros, async ids => {
+    return { data: await carregarProdutosDaFila(numeros), propostas };
+}
+
+async function carregarProdutosDaFila(numeros, porCriacao = false) {
+    return lerLotesDaLista(numeros, async ids => {
         const produtos = [];
         for (let inicio = 0; ; inicio += 500) {
-            const resposta = await lerDadosLista(vibeClient.from('produtos_proposta')
+            const consulta = vibeClient.from('produtos_proposta')
                 .select('id, id_int, id_produto, nome_produto, modelo_descri, qtd, created_at, updated_at, amostra_cor_id, amostra_num_id, amostra_status, amostra_obs, amostra_arte_base64, arte_url')
-                .in('id_int', ids).order('id', { ascending: true }).range(inicio, inicio + 499), 'produtos da fila');
+                .in('id_int', ids);
+            if (porCriacao) consulta.order('created_at', { ascending: false });
+            const resposta = await lerDadosLista(consulta.order('id', { ascending: !porCriacao })
+                .range(inicio, inicio + 499), 'produtos da fila');
             if (resposta.error) throw resposta.error;
             const pagina = resposta.data || [];
             produtos.push(...pagina);
@@ -27170,7 +27177,30 @@ async function carregarDadosDoRecorteGrafica(recorte) {
         }
         return produtos;
     });
-    return { data, propostas };
+}
+
+// Na web, produto sozinho não coloca um pedido na fila. Os que já saíram
+// só voltam por correção, inclusive sem arte ou produto. A busca e o histórico
+// continuam com suas próprias leituras. No NewProd a regra de entrada é outra.
+async function carregarDadosDaFilaArte(artes, links, retrabalho) {
+    const [, correcoes] = await Promise.all([artes, retrabalho]);
+    const numeros = [...new Set([
+        ...(state.todasArtes || []).filter(arteFoiLancada).map(a => Number(a.id_int)),
+        ...Array.from(correcoes, Number)
+    ])].filter(n => Number.isSafeInteger(n) && n > 0);
+    if (!numeros.length) return { data: [], propostas: [], correcoes };
+
+    const { data, error } = await lerDadosLista(sinal => consultarPropostas(
+        { tipo: 'numeros', numeros }, undefined, 'consultar', sinal), 'propostas da arte', 90000);
+    if (error) throw error;
+    await links;
+    const porNumero = new Map((data || []).map(p => [String(p.id_int), p]));
+    const ativos = numeros.filter(numero => {
+        const proposta = porNumero.get(String(numero));
+        // A arte com produto ainda é válida se o ERP não devolver a proposta.
+        return !proposta || propostaAtivaNaListaArte(proposta, correcoes);
+    });
+    return { data: await carregarProdutosDaFila(ativos, true), propostas: data || [], correcoes };
 }
 
 async function carregarPedidoPesquisado(numero) {
@@ -27300,9 +27330,10 @@ async function carregarOrdensDados(opcoes = {}) {
         state.hasPedidosComerciais = false;
 
         // Disparar buscas iniciais em paralelo (incluindo loadUsuarios para não bloquear o início)
+        const artes = carregarArtesGlobais(true);
+        const links = carregarLinksExistentes(true);
         const promises = [
-            carregarArtesGlobais(true),
-            carregarLinksExistentes(true),
+            artes, links,
             // O desenho registra transições: precisa da fotografia atual dos relógios.
             carregarTemposNoCard(),
             opcoes.dashboardArte ? carregarReprovacoesDashboardArte() : Promise.resolve(),
@@ -27312,11 +27343,22 @@ async function carregarOrdensDados(opcoes = {}) {
         // Se o Vibecode estiver ativo, carregamos os produtos em paralelo (excluindo campos de imagem base64 pesados que causavam travamentos)
         let vibeProdutosPromise = null;
         if (typeof vibeClient !== 'undefined' && vibeClient) {
-            vibeProdutosPromise = opcoes.recorteGrafica ? carregarDadosDoRecorteGrafica(opcoes.recorteGrafica) : (async () => {
+            const filaWeb = opcoes.somenteArteAtiva && typeof SERVIDA_PELA_NUVEM !== 'undefined'
+                && SERVIDA_PELA_NUVEM && !['localhost', '127.0.0.1'].includes(window.location.hostname)
+                && window.location.protocol !== 'file:';
+            if (opcoes.recorteGrafica) {
+                vibeProdutosPromise = carregarDadosDoRecorteGrafica(opcoes.recorteGrafica);
+            } else if (filaWeb) {
+                const retrabalho = pedidosComCorrecaoDeArte();
+                promises.push(retrabalho);
+                vibeProdutosPromise = carregarDadosDaFilaArte(artes, links, retrabalho);
+            } else vibeProdutosPromise = (async () => {
+                // O Dashboard usa os produtos no cálculo, sem exibir suas prévias.
+                const campos = 'id, id_int, id_produto, nome_produto, modelo_descri, qtd, created_at, updated_at, amostra_cor_id, amostra_num_id, amostra_status, amostra_obs';
                 const produtos = [];
                 for (let inicio = 0; ; inicio += 500) {
                     const { data, error } = await lerDadosLista(vibeClient.from('produtos_proposta')
-                        .select('id, id_int, id_produto, nome_produto, modelo_descri, qtd, created_at, updated_at, amostra_cor_id, amostra_num_id, amostra_status, amostra_obs, amostra_arte_base64, arte_url')
+                        .select(opcoes.dashboardArte ? campos : campos + ', amostra_arte_base64, arte_url')
                         .order('created_at', { ascending: false }).order('id', { ascending: false })
                         .range(inicio, inicio + 499), 'produtos');
                     if (error) throw error;
@@ -27344,7 +27386,8 @@ async function carregarOrdensDados(opcoes = {}) {
                 console.log('[OS] Carregando do Vibecode...');
                 // Passamos os produtos já carregados em paralelo para o loadOrdensFromVibecode
                 const loaded = await loadOrdensFromVibecode(pedidosComerciais, produtos,
-                    { ...opcoes, propostasPreloaded: produtosResult.propostas, propagarErro: true });
+                    { ...opcoes, propostasPreloaded: produtosResult.propostas,
+                        correcoes: produtosResult.correcoes, propagarErro: true });
                 if (loaded) {
                     await carregarModelosGlobais(true);
                     state.listaArteSomenteAtivos = !!opcoes.somenteArteAtiva || !!opcoes.recorteGrafica;
@@ -27744,6 +27787,7 @@ async function carregarModelosGlobais(exigirSucesso = false, numerosDaPesquisa =
         const todosModelos = lotes.flat();
         
         const modelosPorPedido = {};
+        const produtosPorOrigem = new Map();
         todosModelos.forEach(m => {
             if (!modelosPorPedido[m.id_int]) modelosPorPedido[m.id_int] = [];
             m.impressao = normalizarStatusImpressao(m.status_impressao || m.status_producao);
@@ -27753,7 +27797,7 @@ async function carregarModelosGlobais(exigirSucesso = false, numerosDaPesquisa =
             m.arte_url = m.arte_url || '';
             m.ordem = m.ordem !== undefined ? m.ordem : null;
             m.modelo = m.nome_modelo || '';
-            aplicarRegraProdutoPrateleira(m);
+            aplicarRegraProdutoPrateleira(m, produtosPorOrigem);
             modelosPorPedido[m.id_int].push(m);
         });
         if (numerosDaPesquisa) return modelosPorPedido;
@@ -27956,10 +28000,12 @@ async function loadOrdensFromVibecode(pedidosComerciais = [], produtosPreloaded 
         }
 
         if (!produtos || (!produtos.length && !opcoes.somenteArteAtiva && !opcoes.numeroPedido && !opcoes.recorteGrafica)) return false;
-        const artesDaConsulta = opcoes.artes || state.todasArtes;
+        // Um mesmo pedido pode ter vários produtos. Conferir os lançamentos uma vez.
+        const artesDaConsulta = new Set((opcoes.artes || state.todasArtes || [])
+            .filter(arteFoiLancada).map(a => String(a.id_int)));
         const correcoes = opcoes.numeroPedido
             ? new Set((opcoes.modelos || []).filter(modeloEmCorrecaoDeArte).map(m => String(m.id_int)))
-            : opcoes.somenteArteAtiva ? await pedidosComCorrecaoDeArte() : new Set();
+            : opcoes.somenteArteAtiva ? (opcoes.correcoes || await pedidosComCorrecaoDeArte()) : new Set();
 
 
         // Buscar propostas (tabela pai) se existir e for acessível
@@ -28404,14 +28450,21 @@ function repararSetoresDosItens() {
 window.repararSetoresDosItens = repararSetoresDosItens;
 
 /** Resolve o codigo comercial do produto de qualquer representacao de modelo. */
-function idProdutoDoItem(item) {
+function idProdutoDoItem(item, produtosPorOrigem) {
     if (!item) return null;
     const direto = item._vibe_id_produto ?? item.id_produto ?? item.produto_id;
     if (direto !== null && direto !== undefined && direto !== '') return direto;
     const origem = item.id_produto_proposta_origem;
     if (origem === null || origem === undefined || origem === '') return null;
-    const proposta = (state.produtosPropostaGlobais || [])
-        .find(p => String(p.id) === String(origem));
+    // Índice restrito ao lote síncrono. Conservar o primeiro vínculo do find.
+    if (produtosPorOrigem && !produtosPorOrigem.size) {
+        for (const p of state.produtosPropostaGlobais || []) {
+            const chave = String(p.id);
+            if (!produtosPorOrigem.has(chave)) produtosPorOrigem.set(chave, p);
+        }
+    }
+    const proposta = produtosPorOrigem ? produtosPorOrigem.get(String(origem))
+        : (state.produtosPropostaGlobais || []).find(p => String(p.id) === String(origem));
     return proposta ? proposta.id_produto : null;
 }
 
@@ -28426,8 +28479,8 @@ function fotoPrincipalDoProduto(idProduto) {
  * persistida como amostra_arte_base64 para o portal, sem virar arte editavel
  * em arte_url.
  */
-function aplicarRegraProdutoPrateleira(item) {
-    const idProduto = idProdutoDoItem(item);
+function aplicarRegraProdutoPrateleira(item, produtosPorOrigem) {
+    const idProduto = idProdutoDoItem(item, produtosPorOrigem);
     if (idProduto === null || idProduto === undefined || idProduto === '') return false;
     const produto = (state.produtosGlobais || [])
         .find(p => String(p.id_produto) === String(idProduto));
@@ -28471,8 +28524,9 @@ async function sincronizarAprovacaoProdutosPrateleira(modelos) {
     if (typeof supabaseClient === 'undefined' || !supabaseClient) return { atualizados: 0, falhas: 0 };
     if (!await temSessaoDoSupabase()) return { atualizados: 0, falhas: 0 };
 
+    const produtosPorOrigem = new Map();
     const pendentes = (modelos || []).filter(modelo => {
-        aplicarRegraProdutoPrateleira(modelo);
+        aplicarRegraProdutoPrateleira(modelo, produtosPorOrigem);
         if (!modelo || !modelo._produto_prateleira) return false;
         const statusPendente = String(modelo._status_arte_persistido || '').trim().toUpperCase() !== 'APROVADA';
         const impressaoPendente = String(modelo._status_impressao_persistido || '').trim().toUpperCase() !== 'IMPRESSO';
@@ -29608,17 +29662,18 @@ async function loadUsuarios(exigirSucesso = false) {
 /**
  * Obtém o designer atribuído a uma OS (salvo em localStorage)
  */
-function getOSDesigner(osId, osNumero) {
+function getOSDesigner(osId, osNumero, indices) {
     if (window.ArteDistribuicao?.ativo()) {
-        const osFila = (state.ordens || []).find(o => o.id === osId);
+        const osFila = osNumero ? null : indices ? indices.porId(osId) : (state.ordens || []).find(o => o.id === osId);
         const nomeFila = window.ArteDistribuicao.nome(osNumero || osFila?.numero || osId);
         if (nomeFila !== undefined) return nomeFila;
     }
-    const overrides = JSON.parse(localStorage.getItem('vibe_designer_overrides') || '{}');
+    const overrides = indices ? indices.designers() : JSON.parse(localStorage.getItem('vibe_designer_overrides') || '{}');
     if (osId && overrides[osId]) return overrides[osId];
     if (osNumero && overrides[osNumero]) return overrides[osNumero];
 
-    const os = state.ordens ? state.ordens.find(o => o.id === osId || String(o.id_int) === String(osId) || String(o.numero) === String(osId) || String(o.numero) === String(osNumero)) : null;
+    const os = indices ? indices.ordemDoDesigner(osId, osNumero)
+        : state.ordens ? state.ordens.find(o => o.id === osId || String(o.id_int) === String(osId) || String(o.numero) === String(osId) || String(o.numero) === String(osNumero)) : null;
     const numToUse = osNumero || (os ? os.numero : null) || osId;
     const osNumeroInt = parseInt(numToUse);
 
@@ -29634,7 +29689,7 @@ function getOSDesigner(osId, osNumero) {
 
         // 2. Checar em state.todasArtes
         if (state.todasArtes) {
-            const artes = state.todasArtes.filter(a => a.id_int === osNumeroInt);
+            const artes = indices ? indices.artes(osNumeroInt) : state.todasArtes.filter(a => a.id_int === osNumeroInt);
             const arteComDesigner = artes.find(a => a.designer_nome);
             if (arteComDesigner && arteComDesigner.designer_nome) {
                 return arteComDesigner.designer_nome;
@@ -30108,12 +30163,12 @@ function renderDesignerSelect(osId, osNumero) {
 /**
  * Obtém o vendedor atribuído a uma OS (salvo em localStorage ou nativo da OS)
  */
-function getOSVendedor(osId) {
-    const overrides = JSON.parse(localStorage.getItem('vibe_vendedor_overrides') || '{}');
+function getOSVendedor(osId, indices) {
+    const overrides = indices ? indices.vendedores() : JSON.parse(localStorage.getItem('vibe_vendedor_overrides') || '{}');
     if (overrides[osId]) {
         return overrides[osId];
     }
-    const os = state.ordens.find(o => o.id === osId);
+    const os = indices ? indices.porId(osId) : state.ordens.find(o => o.id === osId);
     return os ? (os.vendedor || '') : '';
 }
 
@@ -30998,7 +31053,7 @@ function pedidoSaiuDaArte(os) {
  * não pode aparecer na Lista de Arte, Produção ou Acabamento. A comparação é
  * tolerante a caixa e espaços para não depender da grafia exata do banco.
  */
-function pedidoIgnoradoNosPaineis(osOuNumero) {
+function pedidoIgnoradoNosPaineis(osOuNumero, indices) {
     const numero = parseInt(
         osOuNumero && typeof osOuNumero === 'object'
             ? (osOuNumero.numero ?? osOuNumero.id_int)
@@ -31006,6 +31061,7 @@ function pedidoIgnoradoNosPaineis(osOuNumero) {
         10
     );
     if (isNaN(numero)) return false;
+    if (indices) return indices.ignorados.has(numero);
     return (state.todasArtes || []).some(arte =>
         parseInt(arte && arte.id_int, 10) === numero
         && String(arte.status || '').trim().toUpperCase() === 'IGNORAR');
@@ -31249,7 +31305,8 @@ window.arteFoiLancada = arteFoiLancada;
 function pedidoEntraNoPainel(numero, comercial, artes, naGrafica) {
     const n = String(numero);
     if ((comercial || []).some(ped => String(ped.id_int) === n)) return true;
-    if ((artes || []).some(a => String(a.id_int) === n && arteFoiLancada(a))) return true;
+    if (artes instanceof Set ? artes.has(n)
+        : (artes || []).some(a => String(a.id_int) === n && arteFoiLancada(a))) return true;
     return !!(naGrafica && naGrafica.has(n));
 }
 window.pedidoEntraNoPainel = pedidoEntraNoPainel;
@@ -31469,11 +31526,11 @@ const ARTE_COM_O_DESIGNER = ['AGUARDANDO', 'EM ARTE', 'ARTE_EM_ANDAMENTO'];
  * gravado que o grave, como o `renderOrdens` faz para o badge da Lista de
  * Impressão.
  */
-function classificarPedidoNaArte(os) {
+function classificarPedidoNaArte(os, indices) {
     if (!os) return { statusCalculado: '', fila: 'fila' };
 
     const osNumeroInt = parseInt(os.numero);
-    const artesDaOS = (state.todasArtes || []).filter(a => a.id_int === osNumeroInt);
+    const artesDaOS = indices ? indices.artes(osNumeroInt) : (state.todasArtes || []).filter(a => a.id_int === osNumeroInt);
     const modelosGlobaisOS = (state.modelosGlobais && state.modelosGlobais[osNumeroInt]) ? state.modelosGlobais[osNumeroInt] : (state.osItens[os.id] || []);
 
     // Status da OS / Registro Global de Artes
@@ -32096,6 +32153,38 @@ async function alternarSomListaArte() {
     atualizarBotaoSomArte();
 }
 
+// Recriar a cada desenho síncrono para refletir até edições no mesmo array.
+function criarIndicesDaListaArte() {
+    const ordens = state.ordens || [];
+    const porId = new Map(), porNumero = new Map(), porIdInt = new Map();
+    const porArte = new Map(), primeiraArte = new Map(), ignorados = new Set();
+    ordens.forEach((os, i) => {
+        if (!porId.has(os.id)) porId.set(os.id, i);
+        const numero = String(os.numero), idInt = String(os.id_int);
+        if (!porNumero.has(numero)) porNumero.set(numero, i);
+        if (!porIdInt.has(idInt)) porIdInt.set(idInt, i);
+    });
+    for (const arte of state.todasArtes || []) {
+        const id = arte.id_int;
+        if (!porArte.has(id)) porArte.set(id, []);
+        porArte.get(id).push(arte);
+        if (!primeiraArte.has(String(id))) primeiraArte.set(String(id), arte);
+        if (String(arte.status || '').trim().toUpperCase() === 'IGNORAR') ignorados.add(parseInt(id, 10));
+    }
+    let designers, vendedores;
+    return {
+        ignorados, primeiraArte,
+        artes: numero => porArte.get(numero) || [],
+        porId: id => ordens[porId.get(id)],
+        // Mesma primeira correspondência do find, mesmo com chaves ambíguas.
+        ordemDoDesigner: (id, numero) => ordens[Math.min(porId.get(id) ?? Infinity,
+            porIdInt.get(String(id)) ?? Infinity, porNumero.get(String(id)) ?? Infinity,
+            porNumero.get(String(numero)) ?? Infinity)],
+        designers: () => designers ??= JSON.parse(localStorage.getItem('vibe_designer_overrides') || '{}'),
+        vendedores: () => vendedores ??= JSON.parse(localStorage.getItem('vibe_vendedor_overrides') || '{}')
+    };
+}
+
 function conferirNovosPedidosDoUsuario() {
     try {
         atualizarBotaoSomArte();
@@ -32103,11 +32192,12 @@ function conferirNovosPedidosDoUsuario() {
         const lista = document.getElementById('view-lista-arte');
         if (!usuario || document.hidden || !lista || !lista.classList.contains('active')) return;
         const aviso = estadoDoAvisoDeArte(usuario);
+        const indices = criarIndicesDaListaArte();
         const statusAtendimento = new Map();
         const pedidos = (state.ordens || []).filter(os => {
-            const classificacao = classificarPedidoNaArte(os);
+            const classificacao = classificarPedidoNaArte(os, indices);
             const doAtendente = usuario.atendente
-                && (getOSVendedor(os.id) === usuario.atendente || os.vendedor === usuario.atendente);
+                && (getOSVendedor(os.id, indices) === usuario.atendente || os.vendedor === usuario.atendente);
             // Guardar também os concluídos: enviar à produção ou cancelar é
             // uma mudança de status que interessa ao atendente do pedido.
             if (doAtendente) {
@@ -32116,7 +32206,7 @@ function conferirNovosPedidosDoUsuario() {
                 statusAtendimento.set(String(os.numero || os.id), JSON.stringify(status));
             }
             if (classificacao.fila === 'concluidos') return false;
-            return (usuario.designer && getOSDesigner(os.id, os.numero) === usuario.designer)
+            return (usuario.designer && getOSDesigner(os.id, os.numero, indices) === usuario.designer)
                 || doAtendente;
         });
         const numeros = [...new Set(pedidos.map(os => String(os.numero || os.id)).filter(Boolean))];
@@ -32311,6 +32401,7 @@ function renderOrdens() {
     // inteira antes de encolher).
     aplicarFiltroPadraoDoUsuario();
 
+    const indices = criarIndicesDaListaArte();
     const filterDesigner = (document.getElementById('os-filter-designer')?.value || '');
 
     // Fila 1: quem está na gráfica — `pedidoNaGrafica` (EM PRODUCAO, EM
@@ -32322,7 +32413,7 @@ function renderOrdens() {
     // saem da tela inicial — fica dita aqui, e não dependendo de ninguém
     // lembrar dela ao acrescentar um status novo à lista.
     let ordensImpressao = state.ordens.filter(os => {
-        if (typeof pedidoIgnoradoNosPaineis === 'function' && pedidoIgnoradoNosPaineis(os)) return false;
+        if (typeof pedidoIgnoradoNosPaineis === 'function' && pedidoIgnoradoNosPaineis(os, indices)) return false;
         if (pedidoJaPassouDaGrafica(os)) return false;
         return pedidoNaGrafica(os);
     });
@@ -32384,7 +32475,7 @@ function renderOrdens() {
     const listaEhDosImpressos = (state.filtroPrazo || 'geral') === 'impressos';
     const baseImpressao = listaEhDosImpressos
         ? state.ordens.filter(os =>
-            !(typeof pedidoIgnoradoNosPaineis === 'function' && pedidoIgnoradoNosPaineis(os))
+            !(typeof pedidoIgnoradoNosPaineis === 'function' && pedidoIgnoradoNosPaineis(os, indices))
             && pedidoTotalmenteImpresso(os))
         : ordensImpressao;
 
@@ -32398,11 +32489,11 @@ function renderOrdens() {
         if (searchImpressao) {
             const num = String(os.numero || '');
             const cli = rotuloDoCliente(os).toLowerCase();
-            const vend = getOSVendedor(os.id).toLowerCase();
-            const des = getOSDesigner(os.id).toLowerCase();
+            const vend = getOSVendedor(os.id, indices).toLowerCase();
+            const des = getOSDesigner(os.id, undefined, indices).toLowerCase();
             
             const osNumeroInt = parseInt(os.numero);
-            const artesDaOS = (state.todasArtes || []).filter(a => a.id_int === osNumeroInt);
+            const artesDaOS = indices.artes(osNumeroInt);
             const arteComEvento = artesDaOS.find(a => a.nome_evento);
             const evento = arteComEvento && arteComEvento.nome_evento ? arteComEvento.nome_evento.toLowerCase() : '';
 
@@ -32441,8 +32532,8 @@ function renderOrdens() {
     let ordensConcluidosArte = [];
 
     state.ordens.forEach(os => {
-        if (typeof pedidoIgnoradoNosPaineis === 'function' && pedidoIgnoradoNosPaineis(os)) return;
-        const c = classificarPedidoNaArte(os);
+        if (typeof pedidoIgnoradoNosPaineis === 'function' && pedidoIgnoradoNosPaineis(os, indices)) return;
+        const c = classificarPedidoNaArte(os, indices);
 
         // O status_calculado é gravado no pedido porque a tabela da Lista de
         // Impressão usa esse campo para o badge — inclusive nos que já saíram
@@ -32597,7 +32688,7 @@ function renderOrdens() {
     if (tabelaArteCardEl) tabelaArteCardEl.style.display = dashboardAtivo ? 'none' : '';
     if (detalheArteEl && dashboardAtivo) detalheArteEl.style.display = 'none';
     if (dashboardAtivo && typeof window.renderDashboardArte === 'function') {
-        window.renderDashboardArte();
+        window.renderDashboardArte(indices);
     }
 
     // --- Aplicar Filtros (Busca, Designer, Setor e Status) ---
@@ -32608,11 +32699,11 @@ function renderOrdens() {
         if (searchArte) {
             const num = String(os.numero || '');
             const cli = rotuloDoCliente(os).toLowerCase();
-            const vend = getOSVendedor(os.id).toLowerCase();
-            const des = getOSDesigner(os.id).toLowerCase();
+            const vend = getOSVendedor(os.id, indices).toLowerCase();
+            const des = getOSDesigner(os.id, undefined, indices).toLowerCase();
             
             const osNumeroInt = parseInt(os.numero);
-            const artesDaOS = (state.todasArtes || []).filter(a => a.id_int === osNumeroInt);
+            const artesDaOS = indices.artes(osNumeroInt);
             const arteComEvento = artesDaOS.find(a => a.nome_evento);
             const evento = arteComEvento && arteComEvento.nome_evento ? arteComEvento.nome_evento.toLowerCase() : '';
 
@@ -32622,14 +32713,14 @@ function renderOrdens() {
 
         // 2. Filtro de Designer
         if (filterDesigner) {
-            const matchDesigner = getOSDesigner(os.id, os.numero) === filterDesigner;
+            const matchDesigner = getOSDesigner(os.id, os.numero, indices) === filterDesigner;
             if (!matchDesigner) return false;
         }
 
         // 2b. Filtro de Atendente
         const filterAtendente = (document.getElementById('os-filter-atendente')?.value || '');
         if (filterAtendente) {
-            const osVend = getOSVendedor(os.id);
+            const osVend = getOSVendedor(os.id, indices);
             const matchAtendente = (osVend === filterAtendente) || (os.vendedor === filterAtendente);
             if (!matchAtendente) return false;
         }
@@ -32878,7 +32969,7 @@ function renderOrdens() {
                 const prazoBadgeHtml = formatPrazoBadge(os);
                 let nomeEventoHtml = '';
                 const osNumeroInt = parseInt(os.numero);
-                const artesDaOS = (state.todasArtes || []).filter(a => a.id_int === osNumeroInt);
+                const artesDaOS = indices.artes(osNumeroInt);
                 const arteComEvento = artesDaOS.find(a => a.nome_evento);
                 if (arteComEvento) {
                     nomeEventoHtml = `<br><span style="font-size: 0.82rem; color: #f97316;">${escapeHtml(arteComEvento.nome_evento)}</span>`;
@@ -32953,7 +33044,7 @@ function renderOrdens() {
                 const itensCount = itensReais.length > 0 ? itensReais.length : (os._itens_count || 0);
                 
                 // Entrega / Faturamento
-                const arteGlobal = (state.todasArtes || []).find(a => String(a.id_int) === String(os.numero));
+                const arteGlobal = indices.primeiraArte.get(String(os.numero));
                 const entregaStatus = (arteGlobal && arteGlobal.entrega_dados) ? arteGlobal.entrega_dados.toUpperCase() : '----';
                 // O `----` de um pedido que ainda está em arte é normal: o cliente
                 // nem foi perguntado. O `----` de um pedido cuja arte JÁ FOI
@@ -32978,7 +33069,7 @@ function renderOrdens() {
                 
                 // Progresso das artes
                 const osNumeroInt = parseInt(os.numero);
-                const artesDaOS = (state.todasArtes || []).filter(a => a.id_int === osNumeroInt);
+                const artesDaOS = indices.artes(osNumeroInt);
                 const itensList = state.osItens[os.id] || [];
                 
                 let isAllApproved = false;
@@ -33025,7 +33116,7 @@ function renderOrdens() {
                 }
 
                 let nomeDesignerHtml = '';
-                const desigDaOS = getOSDesigner(os.id, os.numero);
+                const desigDaOS = getOSDesigner(os.id, os.numero, indices);
                 if (desigDaOS) {
                     nomeDesignerHtml = `<br><span style="font-size: 0.82rem; color: #3b82f6;">${escapeHtml(desigDaOS)}</span>`;
                 }
