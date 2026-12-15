@@ -14,7 +14,7 @@ const inicio = source.indexOf('        let prazosPorPedido = {};');
 const fim = source.indexOf('        // pedidosComerciais ignorado', inicio);
 assert.ok(inicio > 0 && fim > inicio);
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
-const carregar = new AsyncFunction('vibeClient', 'produtos', 'propostas', 'console',
+const carregar = new AsyncFunction('vibeClient', 'produtos', 'propostas', 'console', 'opcoes = {}',
     names.map(extract).join('\n') + source.slice(inicio, fim) + '\nreturn prazosPorPedido;');
 
 function client(os, setores, error = null) {

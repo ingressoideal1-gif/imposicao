@@ -8,6 +8,44 @@ Localize o pedido pela OS. Nas entregas e coletas avulsas, preserve o identifica
 
 Separe as decisões do portal das ações do entregador. Confira o lote e o histórico do comprovante antes de repetir uma entrega ou repasse. As operações comerciais de frete pertencem à integração com o Vibe.
 
+## Filtrar o período na Fila pendente · 15/12/2026
+
+O período e a modalidade combinam-se nas abas **Prontos**, **Produção** e **Conferir**. Quando não há resultados na aba selecionada, o painel indica se outras abas têm pedidos. No mapa, **Sem entregador** e **Ver todas** respeitam o período das pendências. As rotas dos entregadores permanecem completas.
+
+| Opção | Pedidos sem entregador incluídos |
+|---|---|
+| Até hoje e sem horário | Prazos anteriores, de hoje ou sem data definida |
+| Atrasados | Prazos vencidos, inclusive os de hoje com hora ultrapassada |
+| Hoje | Todos os prazos de hoje, mesmo os vencidos |
+| Próximos dias | Datas posteriores a hoje |
+| Todas as datas | Toda a fila disponível, inclusive os pedidos sem prazo |
+
+**Evidência.** Na base `1f8bffbf`, as OS sem agendamento de avulsa eram tratadas como sem data. O teste de navegador combina OS e avulsas, mudança de período pelo teclado, modalidade, recebimento tardio dos prazos, contagens das abas e mapa com várias rotas. A validação é local. A recuperação acompanha a versão da fila descrita abaixo.
+
+**Limite da consulta.** No contrato publicado de `ve_admin_mapa_modalidades`, a condição `ve_expedicao_hoje` limita OS em produção às previstas para hoje. O filtro local só consegue exibir os pedidos recebidos. Em uma base sintética com quatro OS em produção e quatro na expedição, a consulta retornou uma em produção e as quatro da expedição.
+
+## Prazos na Fila pendente · 15/12/2026
+
+**Operação.** As abas **Prontos**, **Produção** e **Conferir** ordenam os itens do prazo mais antigo para o mais recente. O vencimento aparece em vermelho com a etiqueta **ATRASADA**. O horário segue Brasília. Uma data sem hora fica depois dos horários daquele dia e só vence no dia seguinte. Meia-noite informada pelo ERP vale como horário. Itens sem previsão ficam no fim.
+
+**Fontes.** Para uma OS sem entregador, a tela combina a data de `propostas_os.data_termino` com a primeira hora preenchida em `propostas_os_setores.hora`, conforme o [contrato do prazo do ERP](../registro-2026-09-16-prazo-hora-erp.md). Se faltar a data do ERP, a tela usa a previsão já recebida da entrega, quando disponível. Entregas e coletas avulsas usam o agendamento. A ordem da fila não altera as sequências salvas nem recalcula a previsão de chegada das rotas.
+
+**Atualização.** A fila abre enquanto os prazos são consultados em lotes de até cem OS. Após a leitura, os filtros de data e a ordem refletem o prazo exibido. O indicador **Atrasados** soma as OS vencidas da fila e as avulsas com agendamento vencido, inclusive em rota. Se a consulta falhar, o indicador mostra um traço e a fila avisa sobre os prazos incompletos. A falha das horas preserva as datas. Use **Atualizar** para tentar de novo.
+
+**Validação e recuperação.** Em Chromium com serviços simulados, `tests/entregas_operacao_browser_harness.cjs` cobre OS e avulsas, prazos sem hora, filtros, atualização automática, falhas, resposta antiga e 101 OS em dois lotes por tabela. Em três aberturas no cenário descrito abaixo, com mais 1,5 s de espera simulada nas duas leituras do ERP em paralelo, as medianas desde a abertura foram 438 ms para visualizar a fila, 692 ms para liberar os controles e 1.946 ms para mostrar os prazos. A publicação e o aceite na estação são etapas separadas. Confira uma OS com hora conhecida e uma avulsa no filtro **Todas as datas**. Para reverter, volte as mudanças da fila em `frontend/entregas-mapa.js` e `frontend/style.css` e as referências de cache pela Entrega Segura. As consultas são de leitura e não exigem migração.
+
+## Recarregar Entregas com F5 · 15/12/2026
+
+**Uso.** F5 consulta os dados novamente e mantém a aba **Operação**, **Pedidos** ou **Histórico**. A página espera a confirmação de acesso antes de restaurar Entregas. Se a conta mudar ou a consulta for negada, vale a tela inicial permitida. Escolher outra tela durante a espera cancela a restauração. A aba fica no histórico desta janela. Filtros, busca, rota selecionada, comprovantes e formulários não são gravados para a recarga.
+
+**Carregamento.** Os indicadores, as rotas e a fila aparecem conforme as respostas chegam. Durante a conferência, as prévias são somente para leitura. As avulsas da fila aguardam a validação dos agendamentos. A edição das rotas depende da conferência das atribuições e do acesso do operador. Em **Pedidos** e **Histórico**, os registros aparecem antes dos seletores de entregador.
+
+**Decisão e evidência.** Na base `1f8bffbf`, a navegação descartava Entregas antes da resposta da permissão. O teste `tests/entregas_operacao_browser_harness.cjs` reproduziu o retorno à tela inicial nessa base. A correção aguarda a mesma consulta e evita reabrir Entregas quando o catálogo geral fica pronto. O teste recarrega as três abas no Chromium, confere a leitura única das rotas, a troca de tela e de conta, a negativa de acesso e as prévias sem ações de edição.
+
+Em três aberturas simuladas, as medianas até a primeira rota, a fila e os controles da operação passaram de 939 ms para 129, 435 e 700 ms, respectivamente. O cenário usou 90 ms para as rotas, 400 ms para a fila, 650 ms para o cadastro de entregadores, 240 ms para cada consulta de agenda e 40 ms para os demais serviços. O tempo na estação depende das respostas reais.
+
+**Limites e recuperação.** Validação local com dados sintéticos. O teste geral `tests/navegacao_seguranca_harness.js` já falhava na base por não carregar `preencherFaixaDoModelo` no simulador. Também pressupõe a mensagem anterior para um modelo removido. Esse teste de modelos permanece pendente. Confira integração e publicação no registro da Entrega Segura. Após publicar, recarregue cada aba na estação e compare a primeira informação visível com a liberação dos controles. Para reverter, volte em conjunto `frontend/navegacao-painel.js`, `frontend/entregas-mapa.js`, `frontend/script.js`, `frontend/style.css` e as referências de cache pelo fluxo protegido. Não há migração de dados.
+
 ## Em deslocamento — horário e foto · 15/12/2026
 
 **Operação.** Em **Entregas → Operação**, selecione uma rota em andamento. Cada entrega, coleta ou repasse concluído mostra a data e o horário de conclusão no fuso de São Paulo. Em paradas agrupadas, confira a OS ao lado do horário. Clique na câmera para abrir o comprovante daquele pedido. **Sem foto** indica um registro sem imagem. Se aparecer **Horário indisponível**, use **Tentar novamente**. A previsão e o status do ERP não comprovam a conclusão.
@@ -46,9 +84,9 @@ O teste funcional cobre espera do histórico, AV, repasse agrupado, virada de di
 
 **Situação.** Implementação local sobre `a0b481b3`. A orientação abaixo atualiza os passos de busca, planejamento e acompanhamento de 14/12. A adoção depende da implantação conjunta e da atualização das estações e do aplicativo.
 
-- Em **Operação**, a fila sem entregador abre em **Até hoje e sem horário**. Use **Atrasados** para agendamentos já vencidos, **Hoje** para todo o dia de Brasília, **Próximos dias** para datas futuras ou **Todas as datas**. As datas afetam a fila. A rota permanece inteira. A busca também revela uma AV futura.
+- Em **Operação**, a fila sem entregador abre em **Até hoje e sem horário**. Use **Atrasados** para prazos de OS e agendamentos já vencidos, **Hoje** para todo o dia de Brasília, **Próximos dias** para datas futuras ou **Todas as datas**. As datas afetam a fila. A rota permanece inteira. A busca também revela OS e avulsas com prazo futuro.
 - Use a busca do cabeçalho com o número da OS ou `AV-123`. Em Operação, ela destaca o item carregado. Se estiver fora do painel ou se a pesquisa partir das outras abas, consulta **Pedidos** em todas as datas e situações das modalidades atendidas. A tabela continua com filtros próprios para consultas por período e situação.
-- Os indicadores consideram toda a operação disponível, inclusive avulsas futuras. **Pendentes** exclui os itens em rota. **Atrasados** conta avulsas pendentes de conclusão com horário vencido e pode se sobrepor a **Em rota**. **Concluídas hoje** inclui repasses e coletas. **Tentativas hoje** conta registros de tentativa. O dia segue Brasília. Um traço sinaliza dado indisponível.
+- Os indicadores consideram toda a operação disponível, inclusive avulsas futuras. **Pendentes** exclui os itens em rota. **Atrasados** conta OS vencidas sem entregador e avulsas pendentes de conclusão com horário vencido. Pode se sobrepor a **Em rota**. **Concluídas hoje** inclui repasses e coletas. **Tentativas hoje** conta registros de tentativa. O dia segue Brasília. Um traço sinaliza dado indisponível.
 - A consulta automática roda a cada minuto na aba Operação visível e pausa em edição ou atribuição. A hora indica a última leitura. A atualização manual continua disponível. Se só houver rotas em andamento ou lotadas, o **+** permite selecionar um entregador livre. A escolha direta confirma a atribuição.
 - **Otimizar rota** compara o percurso atual com alternativas pelo Google Routes, usando trânsito, cinco minutos de atendimento entre paradas e retorno quando marcado. Dá prioridade a menos agendamentos perdidos, depois ao menor atraso acumulado e ao menor tempo. O cálculo assume saída agora e considera o agendamento como prazo de chegada. A proposta depende de revisão e salvamento no editor. Uma falha preserva a ordem. Há duas ou três consultas ao Google por clique, com recálculo se paradas de repasse forem combinadas. A comparação é limitada às alternativas avaliadas.
 - No **Vibe Entregas**, o entregador vê o tipo e o horário nas avulsas disponíveis. Após atribuição, também recebe solicitante e instruções. Ao coletar, informe quem entregou os volumes, confirme a quantidade e faça a foto. O registro usa o contrato atual de comprovante. Quando a agenda da rota está incompleta, atualize antes de sair. Avulsas antigas com horário explicitamente vazio continuam permitidas.
