@@ -40,10 +40,15 @@ window.VibeEntregas = (() => {
     async sair() { if (client) { const {error} = await client.auth.signOut({scope:'local'}); if(error) throw new Error('Não foi possível encerrar a sessão.'); } },
     async iniciarRota(id) { const {data,error}=await conectar().functions.invoke('vibe-entregas-previsoes',{body:{id,acao:'iniciar'}});if(error||data?.confirmado!==true||!data.iniciada_em)throw new Error(data?.erro || 'Não foi possível calcular os prazos e iniciar a rota. Tente novamente.');return data; },
     async assumir(chave) { const r=await rpc('ve_assumir',{p_proposta:chave});if(r?.confirmado!==true)throw new Error('Atribuição não confirmada. Atualize a lista.');return r; },
-    listar(busca, offset, filtro, modalidade = 'motoboy') { return rpc('ve_listar_modalidades', { p_busca: busca, p_offset: offset, p_filtro: filtro, p_modalidade: modalidade }); },
+    listar(busca, offset, filtro, modalidade = 'motoboy') { return rpc('ve_listar_agendadas', { p_busca: busca, p_offset: offset, p_filtro: filtro, p_modalidade: modalidade }); },
     async minhas(busca, modalidade = 'motoboy') {
       const rows=[]; let offset=0;
-      while(true){const pagina=await rpc('ve_listar_modalidades',{p_busca:busca,p_offset:offset,p_filtro:'minha',p_modalidade:modalidade});rows.push(...pagina.slice(0,50));if(pagina.length<=50)return rows;offset+=50;}
+      while(true){
+        const pagina=await rpc('ve_listar_agendadas',{p_busca:busca,p_offset:offset,p_filtro:'minha',p_modalidade:modalidade});
+        rows.push(...pagina.slice(0,50));
+        if(pagina.length<=50)return rows;
+        offset+=50;
+      }
     },
     async rotasAtivas() { let rows=await rpc('ve_rotas_status',{});const r=rows.find(r=>r.minha&&r.previsao_pendente);if(r){try{await recalcular(r.id);rows=await rpc('ve_rotas_status',{});}catch{/* Flag persistida no servidor; próxima atualização tenta novamente. */}}return rows; },
     async registrar(p, registro, foto) {

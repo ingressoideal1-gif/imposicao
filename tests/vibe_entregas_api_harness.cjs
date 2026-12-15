@@ -28,5 +28,11 @@ function ambiente(ativar=false){
   a.state.upload={statusCode:409};a.state.download=new Blob(['outra']);await assert.rejects(()=>a.api.registrar(pedido,registro,new Blob(['foto'])),/mudou/);
   a.state.download=new Blob(['foto']);a.state.rpc={data:{confirmada:true},error:null};assert.equal((await a.api.registrar(pedido,registro,new Blob(['foto']))).confirmada,true);
   a.state.upload={statusCode:503};const before=a.calls.length;await assert.rejects(()=>a.api.registrar(pedido,registro,new Blob(['foto'])),/Falha/);assert.equal(a.calls.length,before);
+  a=ambiente(true);
+  a.state.rpc={data:[{id:'AV-42',tipo:'coleta',informacoes:'Balcão'}],error:null};
+  assert.equal((await a.api.minhas('','todas'))[0].informacoes,'Balcão');
+  assert.equal((await a.api.listar('AV-42',0,'disponivel','motoboy'))[0].tipo,'coleta');
+  assert.ok(a.calls.every(c=>c.n==='ve_listar_agendadas'));
+  assert.deepEqual(a.calls.map(c=>c.args.p_filtro),['minha','disponivel']);
   console.log('PASS: integracao desativada, login recusado, retorno persistido, erro de upload e hash de reenvio. Transporte simulado.');
 })().catch(e=>{console.error(e);process.exitCode=1});

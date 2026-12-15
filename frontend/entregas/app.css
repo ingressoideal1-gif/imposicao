@@ -23,3 +23,6 @@ header{flex-wrap:wrap}header>div{flex:1;min-width:140px}header #instalar{font-si
 #observacao-bloco summary{cursor:pointer;min-height:44px;padding:12px 0;color:#527266}
 #revisar-registro{position:sticky;bottom:0;box-shadow:0 -5px 16px #fff}
 #confirmacao h2{margin-top:0}#confirmar-resumo{font-size:17px;font-weight:600;line-height:1.6}
+
+.agenda-av,#resumo{white-space:pre-wrap;overflow-wrap:anywhere}
+.agenda-av{padding:10px 12px;border-left:4px solid #08775e;background:#e2f6ee;color:#134537;border-radius:6px}

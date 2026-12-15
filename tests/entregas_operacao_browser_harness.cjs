@@ -17,6 +17,7 @@ const fonte = nome => fs.readFileSync(path.join(__dirname,'../frontend',nome),'u
         await p.evaluate(() => {
             window.showView = id => document.getElementById(id).classList.add('active');
             Object.defineProperty(window,'crypto',{value:{randomUUID:()=> 'nova-rota'}});
+            window.setInterval=(fn,ms)=>{if(ms===60000)window.tick=fn;};
             window.perm = {consultar:true,editar:true};
             window.calls = []; window.pins = []; window.lines = [];
             const motorista = ['Lucas','Bia'];
@@ -43,6 +44,9 @@ const fonte = nome => fs.readFileSync(path.join(__dirname,'../frontend',nome),'u
                 auth:{getSession:async()=>({data:{session:{}}})},
                 rpc:async(n,a)=>{
                     calls.push([n,a]);
+                    if (n==='ve_resumo_dia')return {data:{tentativas:4,concluidas:8}};
+                    if (n==='ve_buscar_referencia')return {data:[{pedido:a.p_busca,status_erp:'CANCELADO',cliente:'Anterior'}]};
+                    if (n==='ve_acompanhar_modalidades_agendadas' && window.falhaAgenda)return {error:{}};
                     if (n==='ve_entregas_permissoes') return {data:perm};
                     if (n==='ve_admin_contexto') return {data:{editar:perm.editar,entregadores:[1,2].map(usuario=>({usuario:String(usuario),ativo:true,nome:motorista[usuario-1],empresas:['A']}))}};
                     if (n==='ve_admin_rotas') {
@@ -60,6 +64,10 @@ const fonte = nome => fs.readFileSync(path.join(__dirname,'../frontend',nome),'u
                 },
                 functions:{invoke:async(n,{body})=>{
                     calls.push([n,body]);
+                    if(body.acao==='otimizar')return {data:{confirmado:true,
+                        atual:{ordem:['p90','p15','p16','p42'],segundos:3600,atrasados:1},
+                        melhor:{ordem:['p15','p16','p42','p90'],segundos:3200,atrasados:0,
+                            previsoes:Object.fromEntries(itens.map(p=>[p.chave,'2030-01-18T17:00:00Z']))}}};
                     return {data:{confirmado:true,previsoes:Object.fromEntries(itens.map(p=>[p.chave,'2030-01-18T18:00:00Z']))}};
                 }}
             };
@@ -84,6 +92,11 @@ const fonte = nome => fs.readFileSync(path.join(__dirname,'../frontend',nome),'u
         await esperar('.ve-parada');
         await p.waitForFunction(()=>lines.length===2);
         assert.deepEqual(erros,[]);
+        assert.equal(await contar('.ve-item'),2);
+        assert.match(await texto('#ve-indicadores'),/9Pendentes.*1Em rota.*8Concluídas hoje.*4Tentativas hoje/);
+        await p.select('#ve-periodo','futuro');
+        assert.equal(await contar('.ve-item'),1);
+        await p.select('#ve-periodo','todos');
         assert.equal(await contar('.ve-item'),3);
         assert.match(await texto('#ve-grupos'),/Prontos3Produção1Conferir1/);
         assert.match(await texto('.ve-av'),/AV-12.*Coleta.*arte.demo.*14:45/);
@@ -93,13 +106,26 @@ const fonte = nome => fs.readFileSync(path.join(__dirname,'../frontend',nome),'u
         assert.equal(await p.evaluate(()=>pins.find(m=>m.title.includes('8102')).content.textContent),'2');
         await clicar('#ve-todas');
         assert.deepEqual(await p.evaluate(()=>lines.map(l=>!!l.map)),[true,true]);
+        await p.evaluate(async()=>{
+            const now=new Date();
+            window.antes=itens[0].agendada_em;
+            itens[0].agendada_em=now.toISOString();
+            await tick();
+        });
+        await p.select('#ve-periodo','hoje');
+        assert.equal(await contar('.ve-item'),1);
+        await p.evaluate(async()=>{itens[0].agendada_em=antes;await tick();});
+        assert.equal(await contar('.ve-item'),0);
+        await p.select('#ve-periodo','todos');
         await clicar('#ve-grupos button:nth-child(2)');
         assert.equal(await contar('.ve-mais'),0);
         await clicar('#ve-grupos button:nth-child(3)');
         assert.match(await texto('#ve-fila-itens'),/8110/);
         await p.type('#ve-localizar input','AV-12'); await p.keyboard.press('Enter');
         await esperar('.ve-av.ve-selecionado');
-        await clicar('.ve-av .ve-mais'); await clicar('#ve-voltar');
+        await clicar('.ve-av .ve-mais');
+        assert.equal(await p.evaluate(async()=>{const n=calls.length;await tick();return n===calls.length;}),true);
+        await clicar('#ve-voltar');
         assert.equal(await p.evaluate(()=>calls.some(([n])=>n==='ve_admin_atribuir_rota')),false);
         await clicar('.ve-av .ve-mais'); await clicar('#ve-aplicar');
         assert.match(await texto('#ve-mensagem'),/Conflito/);
@@ -107,7 +133,8 @@ const fonte = nome => fs.readFileSync(path.join(__dirname,'../frontend',nome),'u
         assert.match(await texto('#ve-revisao li'),/8102.*8103/);
         await clicar('#ve-voltar');
         await clicar('#ve-itinerario .ve-rodape .btn-ghost:nth-of-type(2)');
-        assert.match(await texto('#ve-revisao'),/linha reta/);
+        await esperar('#ve-revisao[open]');
+        assert.match(await texto('#ve-revisao'),/trânsito.*60 min.*54 min/s);
         await clicar('#ve-aplicar');
         await esperar('#ve-rota-editor[open]');
         assert.match(await texto('#ve-rota-sequencia li'),/8102/);
@@ -121,9 +148,28 @@ const fonte = nome => fs.readFileSync(path.join(__dirname,'../frontend',nome),'u
         assert.match(await texto('#ve-previsoes'),/Previsão após o agendamento/);
         assert.equal(await p.evaluate(()=>calls.some(([,a])=>a?.acao==='iniciar')),false);
         await clicar('[data-ve-fechar="ve-deslocamento"]');
+        await p.evaluate(async()=>{
+            window.falhaAgenda=true;
+            await tick();
+        });
+        assert.match(await texto('#ve-mensagem'),/Agenda indisponível/);
+        assert.equal(await contar('#ve-itinerario .btn-primary:enabled'),0);
+        await p.evaluate(async()=>{
+            window.falhaAgenda=false;
+            itens[0].agendada_em='2020-01-01T17:00:00Z';
+            await tick();
+        });
+        assert.equal(await contar('#ve-itinerario .btn-primary:enabled'),1);
+        assert.match(await texto('#ve-indicadores'),/1Atrasados/);
+        await p.select('#ve-periodo','atrasados');
+        assert.equal(await contar('.ve-item'),1);
+        await p.select('#ve-periodo','todos');
         await clicar('.ve-motorista:nth-child(2)');
         assert.equal(await contar('.ve-mover'),0);
         assert.equal(await contar('.ve-mais:enabled'),0);
+        await p.evaluate(()=>{document.querySelector('#ve-localizar input').value='OS 9997';document.getElementById('ve-localizar').requestSubmit();});
+        await p.waitForFunction(()=>document.getElementById('ve-linhas').textContent.includes('CANCELADO'));
+        assert.deepEqual(await p.evaluate(()=>calls.find(([n])=>n==='ve_buscar_referencia')[1]),{p_busca:'9997'});
         await clicar('[data-area="historico"]');
         assert.equal(await p.$eval('#ve-status',e=>e.value),'concluida');
         assert.equal(await p.$eval('#ve-operacao',e=>e.checkVisibility()),false);
@@ -181,6 +227,15 @@ const fonte = nome => fs.readFileSync(path.join(__dirname,'../frontend',nome),'u
         assert.equal(await p.evaluate(()=>calls.filter(([n])=>n==='ve_admin_rotas').length),2);
         assert.equal(await contar('.ve-mover:enabled'),4);
         assert.doesNotMatch(await texto('#ve-mensagem'),/8101/);
+        await p.evaluate(async()=>{
+            rotas.splice(0,1); itens=itens.filter(x=>x.entregador_id!==1);
+            await EntregasPainel.abrir();
+        });
+        assert.equal(await contar('.ve-mais:enabled'),3);
+        await clicar('.ve-item .ve-mais');
+        assert.equal(await contar('#ve-revisao option[value="1"]:enabled'),1);
+        assert.equal(await contar('#ve-revisao option[value="2"]:enabled'),0);
+        await clicar('#ve-voltar');
         await p.evaluate(async()=>{perm.editar=false;await EntregasAcesso.atualizar();showView('view-entregas');});
         await esperar('.ve-parada');
         assert.equal(await contar('.ve-mais,.ve-mover'),0);

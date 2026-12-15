@@ -50009,7 +50009,7 @@ window.EntregasAcesso = { consultar:false, editar:false, geracao:0,
         limparFoto(); const turno = fotoGeracao;
         el('ve-detalhe-titulo').textContent = row.avulsa ? tituloAvulsa(row) : `Pedido ${row.pedido}`;
         const acao = row.tipo_conclusao === 'repasse' ? 'Repasse à transportadora' : tipoAvulsa(row);
-        el('ve-detalhe-texto').textContent = `Entregador: ${row.entregador || 'Não atribuído'} · Recebedor: ${row.recebedor || 'Não informado'} · ${acao}: ${data(row.concluida_em)}`;
+        el('ve-detalhe-texto').textContent = `Entregador: ${row.entregador || 'Não atribuído'} · ${row.tipo==='coleta'?'Entregue por':'Recebedor'}: ${row.recebedor || 'Não informado'} · ${acao}: ${data(row.concluida_em)}`;
         el('ve-historico').replaceChildren();
         if (row.avulsa) {
             el('ve-historico').append(texto('p', `${row.pedido} · ${row.cliente}`));
@@ -50062,7 +50062,8 @@ window.EntregasAcesso = { consultar:false, editar:false, geracao:0,
             entregador.append(excluida ? texto('span', '—')
                 : window.EntregasGestao?.seletor(row, contextoLinhas) || texto('span', row.entregador || 'Ainda disponível'));
             const concluida = row.tipo_conclusao === 'repasse' ? 'Repassado à transportadora' : row.tipo === 'coleta' ? 'Coletado' : 'Entregue';
-            const situacao = excluida ? 'Excluída' : row.concluida_em ? concluida
+            const situacao = el('ve-status').value==='global' && !row.avulsa && !row.concluida_em
+                ? row.status_erp || 'Sem situação' : excluida ? 'Excluída' : row.concluida_em ? concluida
                 : row.status_erp === 'EM TRANSITO' ? 'Em deslocamento' : row.entregador ? 'Planejado'
                     : row.status_erp === 'EXPEDICAO' ? 'Pronto para Expedir' : 'Expedição do dia · aguardando produção';
             tr.append(pedido, envio, entregador, texto('td', data(row.assumida_em)), texto('td', situacao), texto('td', data(row.prevista_em)));
@@ -50091,7 +50092,17 @@ window.EntregasAcesso = { consultar:false, editar:false, geracao:0,
                 const { data: sessao, error: erroSessao } = await c.auth.getSession();
                 if (erroSessao || !sessao?.session) throw new Error('Entre com sua conta Vibe para consultar.');
                 const filtros = { p_modalidade: window.EntregasModalidade.atual, p_busca: el('ve-busca').value.trim(), p_filtro: el('ve-status').value, p_de: de, p_ate: ate, p_offset: pagina * 50 };
-                let { data: resultado, error } = await c.rpc('ve_acompanhar_modalidades_agendadas', filtros);
+                const global = filtros.p_filtro === 'global';
+                if (global && !filtros.p_busca) {
+                    el('ve-status').value='disponivel';
+                    el('ve-localizar').reset();
+                    return carregar(0);
+                }
+                if (global && !/^(AV-)?[0-9]{1,24}$/i.test(filtros.p_busca)) throw Error('Informe o número da OS ou AV.');
+                let { data: resultado, error } = global
+                    ? await c.rpc('ve_buscar_referencia',{p_busca:filtros.p_busca})
+                    : await c.rpc('ve_acompanhar_modalidades_agendadas', filtros);
+                if (global && error) throw Error('Busca global indisponível. Confira a implantação e o acesso.');
                 if (rpcAusente(error)) ({ data: resultado, error } = await c.rpc('ve_acompanhar_modalidades', filtros));
                 if (error) throw new Error(rpcAusente(error) ? 'Integração Entregas ainda não implantada. Você pode visualizar a demonstração.' : 'Não foi possível consultar. Confira sua autorização de gestor e tente novamente.');
                 if (!Array.isArray(resultado)) throw new Error('Resposta de consulta inválida.'); rows = resultado;
@@ -50138,10 +50149,14 @@ window.EntregasAcesso = { consultar:false, editar:false, geracao:0,
             document.querySelectorAll('[data-ve-modalidade]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));
             el('ve-modalidade-info').textContent=['todas','motoboy'].includes(b.dataset.veModalidade)?'Expedição do dia + Prontos para Expedir. Rotas em deslocamento permanecem visíveis.':
                 (b.dataset.veModalidade==='veppo'?'Veppo · CEP 90035-040, nº 70.':'Aéreo · CEP 92020-400, nº 45.')+' Inclua cada pedido na rota desejada, junto com Motoboy. No repasse, o ERP permanece Em trânsito.';
+            if(el('ve-status').value==='global')el('ve-status').value='disponivel';
             geracao++;ocupado=false;el('ve-linhas').replaceChildren();el('ve-busca').value='';
             window.EntregasGestao?.limpar();carregar(0);if(!window.EntregasOperacao)window.EntregasMapa?.atualizar();
         });
-        el('ve-status').onchange = () => carregar(0);
+        el('ve-status').onchange = () => {
+            el('ve-status').querySelector('[value="global"]').hidden = true;
+            carregar(0);
+        };
         el('ve-anterior').onclick = () => { if(!ocupado) carregar(Math.max(0,pagina-1)); };
         el('ve-proxima').onclick = () => { if(!ocupado) carregar(pagina+1); };
         el('ve-fechar').onclick = () => el('ve-detalhe').close();
@@ -50279,6 +50294,8 @@ window.EntregasAcesso = { consultar:false, editar:false, geracao:0,
             const rotas=await rpc('ve_admin_rotas');if(turno!==geracao)return;
             const r=rotas.find(x=>x.id===id);if(!r||r.iniciada_em)throw new Error('Rota alterada ou já em deslocamento. Atualize a consulta.');
             paradasPrevisao=r.paradas.filter(p=>!p.entregue);if(!paradasPrevisao.length)throw new Error('Não há pedidos pendentes nesta rota.');
+            if (window.EntregasOperacao && !window.EntregasOperacao.agendaDisponivel(r))
+                throw Error('Agenda incompleta. Atualize a operação antes de iniciar esta rota.');
             window.EntregasOperacao?.resumoSaida(r);
             rotaDeslocamento=id;previsaoPronta=false;el('ve-deslocamento').showModal();await atualizarPrevisoes();
         }catch(e){if(turno===geracao)el('ve-mensagem').textContent=e.message;}
@@ -50316,7 +50333,7 @@ window.EntregasAcesso = { consultar:false, editar:false, geracao:0,
         }catch(e){if(turno===geracao)el('ve-rota-msg').textContent=e.message;}finally{salvando=false;el('ve-rota-salvar').disabled=false;}};
         cliente()?.auth?.onAuthStateChange?.(e=>{if(e==='SIGNED_OUT')limpar();});
     }
-    window.EntregasGestao={limpar,editarRota:abrirRota,iniciarDeslocamento,seletor,contextoLinhas:()=>rpc('ve_admin_contexto')};if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',iniciar);else iniciar();
+    window.EntregasGestao={ocupada:()=>atribuindo||salvando,limpar,editarRota:abrirRota,iniciarDeslocamento,seletor,contextoLinhas:()=>rpc('ve_admin_contexto')};if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',iniciar);else iniciar();
 })();
 // FIM GESTAO ENTREGAS
 
