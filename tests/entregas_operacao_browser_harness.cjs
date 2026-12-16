@@ -392,7 +392,7 @@ const fonte = nome => fs.readFileSync(path.join(__dirname,'../frontend',nome),'u
                 endereco:'Rua Teste, 12',entregue:true,...extra});
             const repasse={modalidade:'veppo',tipo_conclusao:'repasse'};
             const realizadas=[parada('av','AV-19',{avulsa:true}),parada('a','8123',repasse),
-                parada('b','8124',repasse),parada('c','8125')];
+                parada('b','8124',{modalidade:'veppo',tipo_conclusao:'entrega',status_erp:'ENTREGUE'}),parada('c','8125')];
             itens=[pendente];
             rotas=[{usuario:1,id:'r3',iniciada_em:'2026-12-14T16:00:00Z',paradas:[pendente,...realizadas]}];
             const registros=realizadas.map(p=>({...p,entregador_id:1,concluida_em:'2026-12-15T20:43:00Z',
@@ -427,7 +427,7 @@ const fonte = nome => fs.readFileSync(path.join(__dirname,'../frontend',nome),'u
         await esperar('.ve-repetir');
         assert.match(await texto('#ve-indicadores'),/12Concluídas/);
         assert.match(await texto('[data-chave="av"] .ve-conclusao'),/Concluído.*15\/12\/2026, 17:43/);
-        assert.match(await texto('[data-chave="a"]'),/OS 8123.*Repassado.*17:43.*OS 8124.*Sem foto/s);
+        assert.match(await texto('[data-chave="a"]'),/2\/2 concluídos.*OS 8123.*Repassado.*17:43.*OS 8124.*Entregue no ERP.*Sem foto/s);
         assert.match(await texto('[data-chave="c"]'),/Horário indisponível/);
         assert.equal(await contar('.ve-camera'),2);
         assert.deepEqual(await p.evaluate(()=>[buscas,fotos]),[['concluida','8125'],[]]);

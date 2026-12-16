@@ -17,8 +17,18 @@ window.VibeEntregas = (() => {
     const {data,error}=await conectar().functions.invoke('vibe-entregas-previsoes',{body:{id,acao:'atualizar'}});
     if(error || data?.confirmado!==true)throw new Error('Previsões aguardando atualização.');
   }
+  function avisaComprador(p, resultado) {
+    return resultado==='entregue' && p.modalidade==='motoboy' && !p.grupo && !p.avulsa &&
+      p.tipo!=='coleta' && /^[1-9]\d*$/.test(p.id);
+  }
+  async function avisarComprador(proposta, operacao) {
+    try {
+      const {data,error}=await conectar().functions.invoke('vibe-entregas-chatguru',{body:{proposta,operacao}});
+      return !error && typeof data?.estado==='string' ? data.estado : 'desconhecido';
+    } catch { return 'desconhecido'; }
+  }
   return {
-    ativo,
+    ativo, avisaComprador,
     async restaurarSessao() {
       if(!ativo)return null;
       const c=conectar();
@@ -70,6 +80,8 @@ window.VibeEntregas = (() => {
       }
       const data = p.grupo ? await rpc('ve_registrar_repasse', {p_rota:p.rota_id,p_pedidos:p.grupo.map(x=>x.chave),p_operacao:registro.operacao,p_recebedor:registro.recebedor,p_foto:caminho,p_observacao:registro.observacao,p_volumes:registro.volumes}) : await rpc('ve_registrar', { p_proposta: p.chave, p_operacao: registro.operacao, p_resultado: registro.resultado, p_recebedor: registro.recebedor, p_foto: caminho, p_observacao: registro.observacao, p_volumes: registro.volumes });
       if (data.confirmada !== true) throw new Error('Entrega não confirmada pelo servidor.');
+      // O aviso só começa após a baixa e não bloqueia a próxima parada.
+      if(avisaComprador(p,registro.resultado)) data.avisoComprador=avisarComprador(p.chave,registro.operacao);
       if(registro.resultado==='entregue') {
         try{const rows=await rpc('ve_pwa_rotas',{});const rota=rows.find(r=>r.minha&&!r.conferir&&r.previsao_pendente);if(rota)await recalcular(rota.id);}
         catch{data.previsoes_pendentes=true;}

@@ -1,12 +1,30 @@
 # ChatGuru e atendimento
 
-[Índice geral](../README.md) · Guia de consulta · Revisão de 14/12/2026
+[Índice geral](../README.md) · Guia de consulta · Revisão de 16/12/2026
 
 ## Conferir o comprador e evitar envio duplicado
 
 Confirme o comprador do pedido no Vibe e a conversa correspondente. Um contato mostrado no painel serve para conferência. O envio requer a conversa validada. Evite divulgar números, diálogos privados ou links individuais nos registros.
 
 Em falha, compare reserva, tentativa e retorno do provedor antes de repetir. Verifique a fila compartilhada e a identidade do envio. Diferencie o diálogo de aprovação de um envio de texto e de uma confirmação de entrega.
+
+## Diálogo Motoboy
+
+Integração de 16/12/2026 para o [PWA v15](../11-Entregas/README.md). A [função de nuvem](../../supabase/functions/vibe-entregas-chatguru/index.ts) recebe apenas a proposta e a operação. Valida a sessão e usa o remetente 3478 para executar o diálogo Motoboy `6b22821c42721fb8a250a4a9`. O modelo dispensa variáveis e a integração preserva os campos personalizados da conversa.
+
+A [função SQL privada](../../sql/vibe_entregas_chatguru.sql) exige o entregador ativo da baixa, acesso à empresa, OS entregue por Motoboy e comprovante da mesma operação. O cliente deve estar ativo com recebimento de WhatsApp habilitado. Uma baixa importada do ERP não tem operação do celular e não dispara o diálogo. A janela de dez minutos evita disparos sobre entregas antigas. A rota pode ter acabado. A [consulta de comprador](../../sql/lista_arte_contatos_guru_contato_pedido.sql) confere a conversa do Vibe com o cliente da OS. Sem seleção no Vibe, exige uma única conversa válida do mesmo cliente com o telefone do contato do pedido. Uma seleção inválida bloqueia o envio.
+
+A reserva confere novamente a baixa e o destinatário e compartilha a trava da conversa com a Lista de Arte. Após a reserva, a única chamada ao ChatGuru é `dialog_execute`. Em `imposition_whatsapp_artes`, a referência começa por `entrega:` e identifica proposta e operação. Confira o estado e a conversa antes de qualquer intervenção. O estado `aguardando` indica aceite pelo ChatGuru. Em `preparando` ou `desconhecido`, consulte o histórico no CRM. A mesma operação reservada não é disparada de novo.
+
+**Teste isolado em 16/12/2026.** O ChatGuru aceitou o diálogo Motoboy sem variáveis às 09h35 e dois reenvios solicitados às 09h40 e às 09h43 de Brasília. A conferência mostrou três tentativas, dois registros anteriores arquivados, reserva liberada e funções temporárias removidas. O teste preservou pedidos, rotas e comprovantes.
+
+**Recebimento confirmado.** Após o último reenvio, o usuário confirmou que recebeu a mensagem no WhatsApp. O registro técnico permaneceu em `aguardando` com `dialogo_executado=true`. A confirmação foi feita pelo usuário e vale para o teste isolado.
+
+**Servidor em produção em 16/12/2026.** Após o [PR 412](https://github.com/ingressoideal1-gif/imposicao/pull/412), a função SQL privada foi aplicada em transação. O servidor tem permissão de execução e os perfis do celular não têm. A função de nuvem [vibe-entregas-chatguru](https://github.com/ingressoideal1-gif/imposicao/pull/413) ficou ativa com verificação de JWT. Os dois arquivos publicados coincidiram com os arquivos do commit `d0464df4`. A verificação de origem retornou HTTP 204 para os dois domínios e a chamada sem sessão retornou HTTP 401.
+
+**Aceite no aparelho.** Na primeira baixa real elegível, conferir a versão v15, a entrega registrada, uma única execução no CRM e o recebimento pelo comprador. Atualizar o aplicativo não solicita mensagens para entregas anteriores.
+
+**Recuperação.** Para suspender os disparos, desativar a função de nuvem em uma intervenção autorizada e voltar ao PWA anterior com uma nova versão do cache. Preservar baixas, comprovantes, histórico e reservas. Não modificar as funções compartilhadas com a aprovação de arte.
 
 ## Onde conferir
 

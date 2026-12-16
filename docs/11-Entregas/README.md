@@ -1,12 +1,32 @@
 # Entregas e coletas
 
-[Índice geral](../README.md) · Guia de consulta · Revisão de 15/12/2026
+**Conferência em produção.** Em 16/12/2026, após a integração do [PR 412](https://github.com/ingressoideal1-gif/imposicao/pull/412), os dois gatilhos ficaram ativos no Vibe. O acerto autorizado de cinco OS Veppo em uma rota preservou os cinco horários de entrega do ERP de 15/12 e encerrou a rota. A releitura confirmou cinco baixas, sem gerar repasses, comprovantes ou avisos do PWA. A migração versionada não executa o acerto retroativo.
+
+[Índice geral](../README.md) · Guia de consulta · Revisão de 16/12/2026
 
 ## Identificar uma OS, uma avulsa e sua rota
 
 Localize o pedido pela OS. Nas entregas e coletas avulsas, preserve o identificador AV pesquisável e a identificação do solicitante. Confira modalidade, categoria, atribuição e rota antes de interpretar a fila.
 
 Separe as decisões do portal das ações do entregador. Confira o lote e o histórico do comprovante antes de repetir uma entrega ou repasse. As operações comerciais de frete pertencem à integração com o Vibe.
+
+## Confirmação de entrega pelo ERP · 16/12/2026
+
+**Decisão.** Quando a OS vinculada a uma entrega atribuída tem status `ENTREGUE` e a expedição correspondente possui `data_entrega`, o Imposition usa esse horário para concluir a parada. A [sincronização](../../sql/vibe_entregas_confirmacao_erp.sql) funciona tanto quando o ERP grava primeiro a data quanto quando grava primeiro o status. Uma confirmação parcial preserva as outras paradas. Uma rota concluída sai da fila. Em um grupo Veppo ou Aéreo, a indicação **Entregue no ERP** diferencia essa confirmação de um repasse à transportadora.
+
+**Limites.** A sincronização exige vínculo único da proposta e da expedição. Não cria entregas para pedidos sem atribuição, não altera avulsas, baixas anteriores, repasses, comprovantes ou operações do celular. Não atribui recebedor ou foto e não envia WhatsApp. Em caso de divergência, confira a OS no ERP e no Histórico antes de intervir. A busca pelo número da OS também mostra entregas de outros dias.
+
+**Validação e recuperação.** Os [testes de banco](../../tests/vibe_entregas_confirmacao_erp_cases.cjs) conferem a ordem das gravações, duplicidade, foto, repasse, horário, encerramento e histórico. O [teste de Operação](../../tests/entregas_operacao_browser_harness.cjs) verifica a distinção entre repasse e confirmação pelo ERP. Em incidente, suspender os dois gatilhos em ação autorizada. Conferir o histórico privado `vibe_entregas_baixas_erp` antes de qualquer reversão. Ele guarda o vínculo anterior, a previsão, o horário e a rota encerrada. Não reabrir rota com nova atribuição ou desfazer baixas com movimentação posterior.
+
+## Vibe Entregas v15 · Aviso ao comprador · 16/12/2026
+
+**Versão.** A v15 parte da versão web v20261220. No teste isolado de 16/12/2026, o usuário confirmou o recebimento da mensagem do diálogo Motoboy sem variáveis pelo WhatsApp. Falta confirmar o disparo automático na primeira baixa real elegível com o PWA atualizado.
+
+**Uso.** Em uma OS de Motoboy, a revisão informa que o aplicativo tentará avisar o comprador pelo WhatsApp. O cliente deve estar ativo, com recebimento por WhatsApp habilitado no Vibe e conversa validada. Ao confirmar a entrega, o [PWA](../../frontend/entregas/api.js) aguarda a baixa com comprovante e solicita o diálogo **Motoboy**. O entregador não precisa tocar em outro botão. Simulações, tentativas, coletas, avulsas e repasses à transportadora ficam fora desse fluxo.
+
+**Resultado.** A tela identifica a OS e mostra o retorno do aviso separado da confirmação da entrega. O aceite do ChatGuru ainda depende da entrega da mensagem pelo WhatsApp. Se faltar contato, houver recusa ou o resultado for incerto, informe a expedição. Não refaça a baixa. O envio parte do aparelho logo após o retorno de `ve_registrar`. Se ele perder a conexão ou fechar antes de solicitar o aviso, a entrega pode ficar sem mensagem. Não há fila de reenvio automático.
+
+**Validação.** Os testes locais de [banco](../../tests/vibe_entregas_chatguru_cases.cjs), [API](../../tests/vibe_entregas_api_harness.cjs), [função de nuvem](../../supabase/functions/vibe-entregas-chatguru/index_test.ts) e [navegador móvel](../../tests/vibe_entregas_browser_harness.cjs) usam dados sintéticos. Conferem a baixa, a identificação do comprador, o conflito de conversa, a repetição da operação e falhas de comunicação. Veja a [implantação, o aceite e a recuperação](../16-ChatGuru/README.md#diálogo-motoboy).
 
 ## Vibe Entregas v14 · Prazos e saída · 16/12/2026
 

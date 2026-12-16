@@ -3,7 +3,7 @@ const source=fs.readFileSync(require('node:path').join(__dirname,'../frontend/en
 assert.match(source,/const ativo = true;/, 'Integracao implantada deve estar ativa');
 function ambiente(ativar=false){
   const calls=[];const state={rpc:{data:{confirmada:true,hora:'2026-10-17T15:00:00Z'},error:null},session:null,userError:null,authorized:true,options:null,routes:[],edgeError:false,upload:null,download:new Blob(['foto']),signout:0};
-  const client={functions:{invoke:async(n,args)=>{calls.push({n,args});if(state.edgeError)return{error:{message:'Google indisponivel'}};state.routes.forEach(r=>r.previsao_pendente=false);return{data:{confirmado:true}};}},auth:{getSession:async()=>({data:{session:state.session}}),getUser:async()=>({data:{user:{id:'usuario'}},error:state.userError}),signInWithPassword:async()=>({data:{user:{id:'usuario'}}}),signOut:async()=>{state.signout++;return{error:null};}},rpc:async(n,args)=>{calls.push({n,args});if(n==='ve_pwa_rotas')return{data:state.routes};return n==='ve_entregador_autorizar'&&!state.rpc.error?{data:state.authorized}:state.rpc;},storage:{from:()=>({upload:async()=>({error:state.upload}),download:async()=>({data:state.download,error:null})})}};
+  const client={functions:{invoke:async(n,args)=>{calls.push({n,args});if(n==='vibe-entregas-chatguru'){if(state.erroGuru)throw Error('Simulação');return{data:{estado:'aguardando'}};}if(state.edgeError)return{error:{message:'Google indisponivel'}};state.routes.forEach(r=>r.previsao_pendente=false);return{data:{confirmado:true}};}},auth:{getSession:async()=>({data:{session:state.session}}),getUser:async()=>({data:{user:{id:'usuario'}},error:state.userError}),signInWithPassword:async()=>({data:{user:{id:'usuario'}}}),signOut:async()=>{state.signout++;return{error:null};}},rpc:async(n,args)=>{calls.push({n,args});if(n==='ve_pwa_rotas')return{data:state.routes};return n==='ve_entregador_autorizar'&&!state.rpc.error?{data:state.authorized}:state.rpc;},storage:{from:()=>({upload:async()=>({error:state.upload}),download:async()=>({data:state.download,error:null})})}};
   const ctx={window:{},supabase:{createClient:(url,key,opts)=>{state.options=opts;return client;}},localStorage:{},sessionStorage:{},VIBECODE_SUPABASE_URL:'https://example.invalid',VIBECODE_ANON_KEY:'fake',crypto:require('node:crypto').webcrypto,Uint8Array};
   vm.runInNewContext(source.replace(/const ativo = (true|false);/, 'const ativo = '+ativar+';'),ctx);
   return{api:ctx.window.VibeEntregas,calls,state};
@@ -37,5 +37,24 @@ function ambiente(ativar=false){
   assert.deepEqual(a.calls.map(c=>c.args.p_periodo),['todos','dia']);
   await a.api.listar('',50,'disponivel','todas','futuro');
   assert.equal(a.calls.at(-1).args.p_periodo,'futuro');
+  const motoboy={...pedido,id:'1004',modalidade:'motoboy'};
+  for(const extra of [{avulsa:true},{tipo:'coleta'},{modalidade:'aereo'},{modalidade:'veppo'},{grupo:[pedido]},{id:'AV-1'}]){
+    assert.equal(a.api.avisaComprador({...motoboy,...extra},'entregue'),false);
+  }
+  a=ambiente(true);
+  await a.api.registrar(motoboy,{...registro,resultado:'ausente'});
+  a.state.rpc={data:{confirmada:false}};
+  await assert.rejects(()=>a.api.registrar(motoboy,registro,new Blob(['foto'])),/não confirmada/);
+  assert.ok(!a.calls.some(c=>c.n==='vibe-entregas-chatguru'));
+  a=ambiente(true);
+  const baixa=await a.api.registrar(motoboy,registro,new Blob(['foto']));
+  assert.equal(await baixa.avisoComprador,'aguardando');
+  assert.equal(a.calls[0].n,'ve_registrar');
+  assert.equal(a.calls[1].n,'vibe-entregas-chatguru');
+  assert.deepEqual({...a.calls[1].args.body},{proposta:'proposta',operacao:'op'});
+  a.state.erroGuru=true;
+  const falha=await a.api.registrar(motoboy,registro,new Blob(['foto']));
+  assert.equal(falha.confirmada,true);
+  assert.equal(await falha.avisoComprador,'desconhecido');
   console.log('PASS: integracao desativada, login recusado, retorno persistido, erro de upload e hash de reenvio. Transporte simulado.');
 })().catch(e=>{console.error(e);process.exitCode=1});
