@@ -57,6 +57,7 @@ const uuid = n => `00000000-0000-0000-0000-${String(n).padStart(12,'0')}`;
       INSERT INTO expedicoes(id,id_int) VALUES(1,1001),(2,1002);
       SELECT set_config('request.jwt.claim.sub','${uuid(91)}',false); SET ROLE authenticated;`);
     const query=async(sql,args=[]) => (await db.query(sql,args)).rows[0].dados;
+    await require('./vibe_entregas_chatguru_cases.cjs')({db,query,uuid});
     await require('./vibe_entregas_pwa_cases.cjs')({db,query,uuid});
     await require('./vibe_entregas_categoria_aereo_cases.cjs')({db,query,uuid});
     if(process.env.TEST_AVULSAS)await require('./vibe_entregas_avulsas_cases.cjs')({db,query,uuid});
