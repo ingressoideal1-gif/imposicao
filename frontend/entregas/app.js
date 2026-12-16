@@ -71,7 +71,7 @@
     modalidade=b.dataset.modalidade;offset=0;consulta++;pedidos=[];
     document.querySelectorAll('[data-modalidade]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));
     $('busca').value='';$('modalidade-info').textContent=['todas','motoboy'].includes(modalidade)?'Expedição do dia + Prontos para Expedir.':
-      (modalidade==='veppo'?'Veppo · CEP 90035-040, nº 70.':'Aéreo · CEP 92020-400, nº 45.')+' Pedidos incluídos individualmente na sua rota, junto com Motoboy.';
+      (modalidade==='veppo'?'Veppo · CEP 90035-040, nº 70.':'Aéreo · Avenida Protásio Alves, 3908, Três Figueiras, Porto Alegre – RS, CEP 91310-000.')+' Pedidos incluídos individualmente na sua rota, junto com Motoboy.';
     render();carregar();
   });
   document.querySelectorAll('[data-filtro]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.filtro === filtro)));

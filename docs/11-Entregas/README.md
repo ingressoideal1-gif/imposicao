@@ -14,6 +14,8 @@ Separe as decisões do portal das ações do entregador. Confira o lote e o hist
 
 O ponto de entrega de Aéreo é **Avenida Protásio Alves, 3908, Três Figueiras, Porto Alegre – RS, CEP 91310-000**. A [função de destino fixo](../../sql/vibe_entregas_destino_aereo.sql) atende a categoria Aéreo do ERP e os fretes Aéreo e Aéreo Expresso. O ponto de Veppo e os endereços individuais de Motoboy permanecem iguais. O repasse não confirma a entrega final do cliente nem dispara o diálogo Motoboy.
 
+**Imposition e Vibe Entregas v16.** Em Pedidos, selecione Aéreo. No celular, termine o registro em andamento, toque em **Verificar atualização** no rodapé e confira a v16. Selecione Aéreo e verifique o destino no cartão antes de usar **Navegar agora**. Reinicie a navegação se o mapa externo ainda exibir o endereço anterior. O [teste móvel](../../tests/vibe_entregas_browser_harness.cjs) confere o aviso e o endereço enviado ao Maps, sem testar o trajeto físico.
+
 **Validação e recuperação.** A [simulação de Aéreo](../../tests/vibe_entregas_categoria_aereo_cases.cjs) confere o endereço completo na consulta do mapa, no aplicativo e na previsão de rota. Na publicação, conferir a função e as permissões no Vibe e atualizar o aplicativo. A alteração vale nas novas consultas, sem regravar pedidos ou comprovantes. Para reverter, restaurar em transação a definição anterior de `ve_destino_fixo(text)` e os avisos correspondentes do painel e do aplicativo.
 
 ## Confirmação de entrega pelo ERP · 16/12/2026

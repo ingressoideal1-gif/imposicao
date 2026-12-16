@@ -89,7 +89,7 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
  await p.click('[data-ve-modalidade="veppo"]');await p.waitForFunction(()=>calls.some(c=>c.n==='ve_acompanhar_modalidades_agendadas'&&c.a.p_modalidade==='veppo'));
  assert.match(await p.$eval('#ve-modalidade-info',e=>e.textContent),/90035-040/);
  await p.click('[data-ve-modalidade="aereo"]');await p.waitForFunction(()=>calls.some(c=>c.n==='ve_acompanhar_modalidades_agendadas'&&c.a.p_modalidade==='aereo'));
- assert.match(await p.$eval('#ve-modalidade-info',e=>e.textContent),/92020-400/);
+ assert.match(await p.$eval('#ve-modalidade-info',e=>e.textContent),/Avenida Protásio Alves, 3908, Três Figueiras, Porto Alegre – RS, CEP 91310-000/);
  await p.evaluate(()=>{role='operador';return EntregasAcesso.atualizar()});assert.equal(await p.$$eval('#ve-linhas tr',e=>e.length),0);assert.deepEqual(errors,[]);
  console.log('PASS: seletor por empresa, atribuicao automatica, conflito, concluidas bloqueadas, previsoes automaticas, deslocamento, horario real e ADM leitura.');
 }finally{await browser.close()}})().catch(e=>{console.error(e);process.exitCode=1});

@@ -50266,7 +50266,7 @@ window.EntregasAcesso = { consultar:false, editar:false, geracao:0,
             window.EntregasModalidade.atual=b.dataset.veModalidade;
             document.querySelectorAll('[data-ve-modalidade]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));
             el('ve-modalidade-info').textContent=['todas','motoboy'].includes(b.dataset.veModalidade)?'Expedição do dia + Prontos para Expedir. Rotas em deslocamento permanecem visíveis.':
-                (b.dataset.veModalidade==='veppo'?'Veppo · CEP 90035-040, nº 70.':'Aéreo · CEP 92020-400, nº 45.')+' Inclua cada pedido na rota desejada, junto com Motoboy. No repasse, o ERP permanece Em trânsito.';
+                (b.dataset.veModalidade==='veppo'?'Veppo · CEP 90035-040, nº 70.':'Aéreo · Avenida Protásio Alves, 3908, Três Figueiras, Porto Alegre – RS, CEP 91310-000.')+' Inclua cada pedido na rota desejada, junto com Motoboy. No repasse, o ERP permanece Em trânsito.';
             if(el('ve-status').value==='global')el('ve-status').value='disponivel';
             geracao++;ocupado=false;el('ve-linhas').replaceChildren();el('ve-busca').value='';
             window.EntregasGestao?.limpar();carregar(0);if(!window.EntregasOperacao)window.EntregasMapa?.atualizar();
