@@ -46,6 +46,10 @@ Separe as decisões do portal das ações do entregador. Confira o lote e o hist
 
 ## Filtrar o período na Fila pendente · 15/12/2026
 
+**Identificação na Operação · 16/12/2026.** Na fila, a referência da OS ou AV aparece em amarelo e negrito, com 150% do tamanho anterior. No mapa, confira os números na etiqueta do ponto. A sequência da parada aparece separada, na cor da rota. Se vários pedidos têm a mesma localização, a etiqueta acompanha os filtros e o clique abre apenas as referências visíveis.
+
+**Validação e recuperação.** Sobre a base web `v20261221`, o [teste de navegador](../../tests/entregas_operacao_browser_harness.cjs) confere a tipografia da fila, o número da parada e as referências nos pontos individuais e compartilhados com o mapa simulado. No aceite no mapa real, confira a leitura em pontos próximos e alterne entre as rotas e as pendências. Para reverter a apresentação, volte o JS do mapa e o CSS com as respectivas versões de cache.
+
 O período e a modalidade combinam-se nas abas **Prontos**, **Produção** e **Conferir**. Quando não há resultados na aba selecionada, o painel indica se outras abas têm pedidos. No mapa, **Sem entregador** e **Ver todas** respeitam o período das pendências. As rotas dos entregadores permanecem completas.
 
 | Opção | Pedidos sem entregador incluídos |

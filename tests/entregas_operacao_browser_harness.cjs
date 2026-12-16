@@ -130,12 +130,22 @@ const fonte = nome => fs.readFileSync(path.join(__dirname,'../frontend',nome),'u
         assert.equal(await contar('.ve-parada'),3);
         assert.match(await texto('.ve-parada:nth-child(2)'),/8102.*8103/);
         assert.deepEqual(await p.evaluate(()=>lines.map(l=>!!l.map)),[true,false]);
-        assert.equal(await p.evaluate(()=>pins.find(m=>m.title.includes('8102')).content.textContent),'2');
+        const rotulo = pedido => p.evaluate(id=>{
+            const m = pins.findLast(pin=>pin.map && pin.title.includes(id));
+            return ['.ve-pin-ordem','.ve-pin-pedidos'].map(sel=>m.content.querySelector(sel)?.textContent || '');
+        }, pedido);
+        assert.deepEqual(await rotulo('8102'),['2','8102 · 8103']);
+        assert.deepEqual(await p.$eval('[data-chave="p2"] .ve-ref-fila', el=>{
+            const estilo=getComputedStyle(el);
+            return [el.textContent,estilo.fontSize,estilo.fontWeight,estilo.color];
+        }),['OS 8107','18px','700','rgb(255, 223, 84)']);
         const visiveis=()=>p.evaluate(()=>pins.filter(m=>m.map).map(m=>m.title).sort());
         assert.equal((await visiveis()).length,4,'Somente origem e três pontos do entregador selecionado');
         assert.ok(!(await visiveis()).some(t=>t.includes('8107')));
         await clicar('#ve-todas');
         assert.deepEqual(await p.evaluate(()=>lines.map(l=>!!l.map)),[true,true]);
+        assert.deepEqual(await rotulo('8107'),['','8107']);
+        assert.deepEqual(await rotulo('AV-12'),['','AV-12']);
         await p.evaluate(async()=>{
             const now=new Date();
             window.antes=itens[0].agendada_em;
@@ -170,6 +180,7 @@ const fonte = nome => fs.readFileSync(path.join(__dirname,'../frontend',nome),'u
         assert.deepEqual(await p.evaluate(()=>lines.filter(l=>l.map).length),0);
         assert.equal((await visiveis()).length,5);
         assert.match(await texto('#ve-mapa-status'),/4 de 5 pedidos/);
+        assert.deepEqual(await rotulo('8107'),['','8107']);
         assert.doesNotMatch(await texto('#ve-mapa-status'),/pelas ruas/);
         assert.equal(await contar('#ve-mapa-erros li'),1);
         await compartilhado();
