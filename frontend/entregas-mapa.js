@@ -92,7 +92,11 @@
                 visivel = itens.length > 0;
                 if (visivel) {
                     const donos = new Set(itens.map(p => p.entregador_id));
-                    m.badge.textContent = [...new Set(itens.map(p => p.numero || '•'))].join(' / ');
+                    const ordem = [...new Set(itens.map(p => p.numero).filter(Boolean))];
+                    const pedidos = itens.map(p => p.pedido).join(' · ');
+                    m.badge.replaceChildren();
+                    if (ordem.length) m.badge.append(node('span', ordem.join(' / '), 've-pin-ordem'));
+                    m.badge.append(node('span', pedidos, 've-pin-pedidos'));
                     m.badge.style.background = donos.size === 1 ? corPedido(itens[0]) : '#475569';
                     m.marker.title = itens.map(p => 'Pedido '+p.pedido+' · '+situacao(p)).join(' / ');
                 }
@@ -289,7 +293,7 @@
                 for (const grupo of pontos.values()) {
                     grupo.sort((a,b) => Number(!a.entregador_id) - Number(!b.entregador_id));
                     const p = grupo[0];
-                    marcar(posicoes.get(p.chave), { ...p, painel: true, grupo }, p.numero || '•', corPedido(p));
+                    marcar(posicoes.get(p.chave), { ...p, painel: true, grupo }, '', corPedido(p));
                 }
                 painel.localizados(inicio, posicoes, falhas);
             }
@@ -571,12 +575,17 @@ window.EntregasMapa.iniciarOperacao = function () {
         }
         $('ve-itinerario').replaceChildren(no('h3',motorista(r) + ' · Conferindo rota…','ve-titulo'),lista);
     }
+    function referenciaFila(p) {
+        return no('b', ref(p), 've-ref-fila');
+    }
     function previaFila(lista) {
         const box = $('ve-fila-itens');
         box.replaceChildren();
         for (const p of ordenarFila(lista.filter(p=>!p.avulsa && pendente(p) && situacao(p)===grupo))) {
             const item = no('div',null,'ve-local');
-            item.append(no('strong',ref(p) + ' · ' + nome(p)),no('small',detalhe(p)));
+            const titulo = no('small');
+            titulo.append(referenciaFila(p), ' · ' + nome(p));
+            item.append(titulo,no('small',detalhe(p)));
             mostrarPrazo(item,item,p);
             box.append(item);
         }
@@ -859,7 +868,9 @@ window.EntregasMapa.iniciarOperacao = function () {
         for (const p of ordenarFila(lista.filter(p=>situacao(p)===grupo))) {
             const item = no('div',null,'ve-item' + (p.avulsa ? ' ve-av' : ''));
             const b = botao('',()=>abrirPonto([p]),'ve-texto');
-            b.append(no('small',`${ref(p)} · ${p.avulsa ? 'Avulsa' : frete(p)}`));
+            const titulo = no('small');
+            titulo.append(referenciaFila(p), ' · ' + (p.avulsa ? 'Avulsa' : frete(p)));
+            b.append(titulo);
             b.append(no('strong',nome(p)),no('small',detalhe(p)));
             mostrarPrazo(item,b,p);
             item.dataset.chave = p.chave;

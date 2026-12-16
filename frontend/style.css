@@ -6688,6 +6688,11 @@ tr.linha-da-janela:hover { opacity: 1 !important; }
 #ve-operacao #ve-mapa-status{font-size:11px;padding:10px 12px;margin:0;line-height:1.5;color:#acbcd3}
 #ve-operacao #ve-mapa-pendencias{max-height:25%;overflow:auto;padding:8px 12px;margin:0;font-size:12px;color:#ffcb84}
 .ve-novo .ve-pin-ativo{outline:5px solid #60a5fa99;box-shadow:0 0 12px #18243e}
+.ve-map-pin:has(.ve-pin-pedidos){position:relative;display:flex;align-items:center;padding:3px;border-radius:13px;transform:translateY(-6px);line-height:1.25}
+.ve-map-pin:has(.ve-pin-pedidos)::after{content:"";position:absolute;top:100%;left:50%;transform:translateX(-50%);border:7px solid transparent;border-bottom:0;border-top-color:white}
+.ve-pin-ordem{padding:0 6px;max-width:72px;white-space:normal}
+.ve-pin-pedidos{padding:3px 7px;background:#101c30;color:#ffdf54;border-radius:9px;max-width:152px;white-space:normal;font-variant-numeric:tabular-nums}
+#ve-fila-itens .ve-ref-fila{color:#ffdf54;font-size:150%;font-weight:700}
 #ve-cartoes .ve-motorista{display:grid;grid-template-columns:1fr auto;text-align:left;align-items:center;flex:1 0 225px;gap:6px;padding:12px 14px;background:#121c2c;border-radius:12px;border:1px solid var(--border);border-left:5px solid var(--rota);font-size:14px;overflow-wrap:anywhere}
 #ve-cartoes .ve-motorista[aria-pressed=true]{border-color:var(--rota);background:color-mix(in srgb,var(--rota) 16%,#142035)}
 #ve-cartoes small{grid-column:1/-1}
