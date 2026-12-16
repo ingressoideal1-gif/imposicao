@@ -10,7 +10,7 @@ module.exports=async({db,query,uuid})=>{
  INSERT INTO propostas_os VALUES(2002,(now() AT TIME ZONE 'America/Sao_Paulo')::date),(2004,(now() AT TIME ZONE 'America/Sao_Paulo')::date+1);
  SET ROLE authenticated;`);
  const mapa=await query("SELECT ve_admin_mapa_modalidades(NULL,'aereo') dados");
- assert.deepEqual(mapa.map(p=>p.pedido),[1003,2001,2002]);
+ assert.deepEqual(mapa.map(p=>p.pedido),[1003,2001,2002,2004]);
  assert.match(mapa.find(p=>p.pedido===2001).endereco,/92020-400/);
  const pwa=await query("SELECT ve_listar_modalidades('',0,'disponivel','aereo') dados");
  assert.deepEqual(pwa.map(p=>p.id),['1003','2001','2002']);

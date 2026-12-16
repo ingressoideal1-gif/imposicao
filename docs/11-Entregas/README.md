@@ -58,7 +58,9 @@ O período e a modalidade combinam-se nas abas **Prontos**, **Produção** e **C
 
 **Evidência.** Na base `1f8bffbf`, as OS sem agendamento de avulsa eram tratadas como sem data. O teste de navegador combina OS e avulsas, mudança de período pelo teclado, modalidade, recebimento tardio dos prazos, contagens das abas e mapa com várias rotas. A validação é local. A recuperação acompanha a versão da fila descrita abaixo.
 
-**Limite da consulta.** No contrato publicado de `ve_admin_mapa_modalidades`, a condição `ve_expedicao_hoje` limita OS em produção às previstas para hoje. O filtro local só consegue exibir os pedidos recebidos. Em uma base sintética com quatro OS em produção e quatro na expedição, a consulta retornou uma em produção e as quatro da expedição.
+**Correção de 16/12/2026.** Na base web `v20261221`, a consulta administrativa restringia a produção à data de hoje antes do filtro da tela. A [migração de períodos](../../sql/vibe_entregas_mapa_periodos.sql) permite que a fila receba também as OS sem entregador com prazo anterior, futuro ou sem data. Em Novo, Aguardando e Em produção exige o vínculo com `propostas_os` para evitar propostas sem OS aberta. A regra de expedição, as atribuições, a saída pelo PWA e a confirmação de entrega permanecem iguais.
+
+**Validação e recuperação.** O [teste da consulta](../../tests/vibe_entregas_mapa_periodos_cases.cjs) verifica períodos, paginação, acesso administrativo, propostas sem OS, expedição duplicada e baixa no ERP. No aceite, conferir a soma das três abas por período e comparar com as pendências sem entregador no Vibe. Uma falha de localização pode deslocar a OS de Produção para Conferir. Para reverter, restaurar em transação a definição anterior de `ve_admin_mapa_modalidades(uuid,text)` e conferir os totais e as permissões. A migração não grava pedidos nem rotas.
 
 ## Prazos na Fila pendente · 15/12/2026
 
