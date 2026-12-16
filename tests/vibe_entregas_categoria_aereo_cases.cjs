@@ -11,9 +11,11 @@ module.exports=async({db,query,uuid})=>{
  SET ROLE authenticated;`);
  const mapa=await query("SELECT ve_admin_mapa_modalidades(NULL,'aereo') dados");
  assert.deepEqual(mapa.map(p=>p.pedido),[1003,2001,2002,2004]);
- assert.match(mapa.find(p=>p.pedido===2001).endereco,/92020-400/);
+ const destino='Avenida Protásio Alves, 3908, Três Figueiras, Porto Alegre, RS, 91310-000, Brasil';
+ for(const pedido of mapa) assert.equal(pedido.endereco,destino);
  const pwa=await query("SELECT ve_listar_modalidades('',0,'disponivel','aereo') dados");
  assert.deepEqual(pwa.map(p=>p.id),['1003','2001','2002']);
+ for(const pedido of pwa) assert.equal(pedido.endereco,destino);
  const lista=await query("SELECT ve_acompanhar_modalidades('','disponivel',current_date,current_date,0,'aereo') dados");
  assert.deepEqual(lista.map(p=>p.pedido),[1003,2001,2002]);
  const selecao=await query("SELECT ve_admin_pedidos_rota_modalidades($1,'',0,'aereo') dados",[uuid(91)]);
@@ -25,7 +27,7 @@ module.exports=async({db,query,uuid})=>{
  const rota=(await query('SELECT ve_rotas_status() dados'))[0];
  assert.equal(rota.paradas[0].modalidade,'aereo');
  const contexto=await query('SELECT ve_previsao_contexto($1,true) dados',[rota.id]);
- assert.match(contexto.paradas[0].endereco,/92020-400/);
+ assert.equal(contexto.paradas[0].endereco,destino);
  await db.query('SELECT ve_admin_iniciar_deslocamento($1,$2)',[rota.id,{[uuid(31)]:new Date(Date.now()+3600000).toISOString()}]);
  const op=uuid(81),foto=`${uuid(91)}/${uuid(31)}/${op}.jpg`;
  await db.query(`INSERT INTO storage.objects VALUES('vibe-entregas-comprovantes',$1,'{"size":100,"mimetype":"image/jpeg"}')`,[foto]);
