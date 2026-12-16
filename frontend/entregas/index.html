@@ -19,10 +19,22 @@
       <p id="modalidade-info">Expedição do dia + Prontos para Expedir.</p>
       <nav aria-label="Filtrar entregas"><button data-filtro="disponivel" aria-pressed="false">Disponíveis</button><button data-filtro="minha" aria-pressed="true">Minha rota</button><button data-filtro="concluida" aria-pressed="false">Concluídas hoje</button><button id="atualizar" type="button">Atualizar</button></nav>
       <section id="rota-ativa"><p id="rota-progresso" role="status"></p><button id="iniciar-rota" type="button" hidden>Iniciar minha rota</button></section>
+      <div id="periodo-bloco" hidden>
+        <label for="periodo">Prazo dos disponíveis · Brasília</label>
+        <select id="periodo">
+          <option value="dia">Até hoje e sem horário</option>
+          <option value="atrasados">Atrasados</option>
+          <option value="hoje">Hoje</option>
+          <option value="futuro">Próximos dias</option>
+          <option value="todos">Todas as datas</option>
+        </select>
+      </div>
       <section id="navegacao-atalho" hidden aria-label="Destino em navegação"><strong id="navegacao-pedido"></strong><p>Ao voltar do Maps, registre a parada aqui.</p><div class="actions"><button id="navegacao-entregar" type="button">Informar entrega</button><button id="navegacao-voltar" type="button">Voltar à lista</button></div></section>
       <div class="list-heading"><h1 id="titulo">Minha rota</h1><span id="contador"></span></div><div id="lista"></div><div id="paginacao" hidden><button id="anterior">Anterior</button><button id="proxima">Próxima página</button></div>
     </section>
     <p id="mensagem" role="status" aria-live="polite"></p>
+    <footer><span>Vibe Entregas · v14</span><button type="button" id="versao">Verificar atualização</button></footer>
+    <small id="versao-status" role="status"></small>
   </main>
   <dialog id="formulario" aria-labelledby="form-titulo"><form id="registro">
     <div class="dialog-heading"><h2 id="form-titulo">Informar entrega</h2><button type="button" id="fechar" aria-label="Fechar">×</button></div>

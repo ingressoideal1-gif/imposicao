@@ -7,17 +7,19 @@
   let pedidos = [], filtro = 'minha', atual = null, foto = null, fotoURL = '', carregandoFoto = false, enviando = false, instalacao;
   let usuario = null, modalidade = 'todas', destinoNavegacao = null;
   let demo = true, offset = 0, consulta = 0, operacao = null, debounce, fotoLeitura = 0;
+  $('periodo').onchange = () => { offset=0; carregar(); };
   async function carregar() {
     if (demo) { render(); return; }
     const sequencia = ++consulta;
+    $('periodo-bloco').hidden = filtro !== 'disponivel';
     try {
-      const [rows] = await Promise.all([filtro === 'minha' ? VibeEntregas.minhas('', modalidade) : VibeEntregas.listar($('busca').value.trim(), offset, filtro, modalidade), RotasEntregas.carregar()]);
+      const [rows] = await Promise.all([filtro === 'minha' ? VibeEntregas.minhas('', modalidade) : VibeEntregas.listar($('busca').value.trim(), offset, filtro, modalidade, $('periodo').value), RotasEntregas.carregar()]);
       if (sequencia !== consulta) return;
       pedidos = filtro === 'minha' ? rows : rows.slice(0, 50); $('paginacao').hidden=filtro === 'minha'; $('proxima').disabled = rows.length <= 50; $('anterior').disabled = offset === 0; render();
-    } catch (e) { if(sequencia === consulta) { pedidos = []; render(); aviso(e.message); } }
+    } catch (e) { if(sequencia === consulta) { pedidos = []; RotasEntregas.limpar(); render(); aviso(e.message); } }
   }
   async function abrirSessao(conta) {
-    usuario=conta;demo=false;offset=0;filtro='minha';
+    usuario=conta;demo=false;offset=0;filtro='minha';$('periodo').value='dia';
     $('inicio').hidden=true;$('login').hidden=true;$('operacao').hidden=false;$('aviso-demo').hidden=true;
     $('identidade').textContent=usuario.email||'Entregador';$('paginacao').hidden=false;await carregar();
   }
@@ -40,9 +42,29 @@
     return [p.solicitante_login && 'Solicitante · '+p.solicitante_login,
       p.agendada_em && 'Agendamento · '+horario(p.agendada_em)+' (Brasília)',p.informacoes].filter(Boolean).join('\n');
   }
+  const repasse = p => ['veppo','aereo'].includes(p.modalidade);
+  const tipo = p => coleta(p) ? 'Coleta' : repasse(p) ? 'Repasse' : 'Entrega';
+  function prazo(p) {
+    if (!p.prazo) return '';
+    const [dia,hora]=p.prazo.split('T');
+    return dia.split('-').reverse().join('/') + (hora ? ' · '+hora.slice(0,5) : ' · sem horário');
+  }
+  function mostrarPrazo(card,p) {
+    if(p.estado==='concluida')return;
+    const titulo = {futuro:'Próximos dias',hoje:'Hoje',atrasados:'Atrasada'}[p.periodo];
+    if (titulo) card.append(text('strong',titulo,'periodo '+p.periodo));
+    if (!p.avulsa) card.append(text('p',prazo(p)?'Prazo solicitado · '+prazo(p)+' (Brasília)':'Sem prazo informado','prazo'));
+    if (p.periodo==='futuro' && p.estado==='disponivel') {
+      card.append(text('p','Só a expedição pode antecipar esta parada.','orientacao'));
+    }
+  }
   function render() {
     window.RotasEntregas?.atualizar();
     const rotaAtiva = RotasEntregas.atual();
+    const proxima = rotaAtiva?.paradas?.find(p=>!p.entregue)?.chave;
+    const impedimento=rotaAtiva?.conferir ? 'Confira a rota com a expedição.' :
+      rotaAtiva?.iniciada_em && proxima ? 'Finalize a rota atual antes de assumir outra parada.' :
+      proxima && rotaAtiva.paradas.length>=20 ? 'A rota atingiu o limite de 20 paradas.' : '';
     const ordem = new Map((rotaAtiva?.paradas || []).map((p,i)=>[p.chave,i]));
     $('titulo').textContent = labels[filtro];
     document.querySelectorAll('[data-modalidade]').forEach(b=>b.onclick=()=>{
@@ -57,17 +79,20 @@
     const rows = pedidos.filter(p => p.estado === filtro && String(p.id).toLowerCase().includes(busca)).sort((a,b)=>(ordem.get(a.chave) ?? 999)-(ordem.get(b.chave) ?? 999));
     $('contador').textContent = `${rows.length} pedido${rows.length === 1 ? '' : 's'}`;
     $('lista').replaceChildren();
+    if (impedimento && !rotaAtiva.conferir && filtro==='disponivel') $('lista').append(text('p',impedimento,'notice'));
+    if (!rows.length && filtro==='disponivel') $('lista').append(text('p','Nenhuma parada disponível com estes filtros.','empty'));
     for (const p of rows) {
       const card = text('article', '', 'card');
       const liberada = !!rotaAtiva?.iniciada_em && ordem.has(p.chave) && p.status_erp === 'EM TRANSITO';
-      if (p.estado === 'minha' && p === rows.find(x=>ordem.has(x.chave) && x.status_erp === 'EM TRANSITO') && liberada) { card.classList.add('proxima-entrega'); card.append(text('p', coleta(p)?'PRÓXIMA COLETA':'PRÓXIMA ENTREGA', 'eyebrow')); }
+      if (p.estado === 'minha' && p.chave === proxima && liberada) { card.classList.add('proxima-entrega'); card.append(text('p', coleta(p)?'PRÓXIMA COLETA':repasse(p)?'PRÓXIMO REPASSE':'PRÓXIMA ENTREGA', 'eyebrow')); }
       if (['NOVO','AGUARDANDO','EM PRODUCAO'].includes(p.status_erp)) { card.classList.add('aguardando'); card.append(text('p','Aguardando produção')); }
-      card.append(text('span', p.estado === 'concluida' ? (p.registro?.resultado==='repasse'?'Repasse confirmado':demo ? 'Entrega simulada' : coleta(p)?'Coleta confirmada':'Entrega confirmada') : p.estado === 'minha' ? (p.status_erp === 'EM TRANSITO' ? 'Em deslocamento' : 'Aguardando início da rota') : (p.status_erp==='EXPEDICAO'?'Pronto para Expedir':'Expedição do dia · aguardando produção'), 'tag'), text('h2', `${coleta(p)?'Coleta':String(p.id).startsWith('AV-')?'Entrega':'Pedido'} ${p.id}`), text('p', p.nome), text('p', p.endereco), text('p', `${p.volumes ?? 'Não informado'} volume${p.volumes === 1 ? '' : 's'}`), text('p', p.nota));
+      card.append(text('span', p.estado === 'concluida' ? (p.registro?.resultado==='repasse'?'Repasse confirmado':demo ? 'Entrega simulada' : coleta(p)?'Coleta confirmada':'Entrega confirmada') : p.estado === 'minha' ? (p.status_erp === 'EM TRANSITO' ? 'Em deslocamento' : 'Aguardando início da rota') : (p.status_erp==='EXPEDICAO'?'Pronto para Expedir':'Expedição do dia · aguardando produção'), 'tag'), text('h2', `${coleta(p)?'Coleta':String(p.id).startsWith('AV-')?'Entrega':'Pedido'} ${p.id}`), text('p', p.nome), text('p', p.endereco), text('p', p.volumes == null ? 'Volumes não informados' : `${p.volumes} volume${p.volumes === 1 ? '' : 's'}`), text('p', p.nota));
+      mostrarPrazo(card,p);
       if (instrucoes(p)) card.append(text('p',instrucoes(p),'agenda-av'));
       const envio = text('div', '', 'card-envio'), nomeEnvio = p.modalidade==='veppo'?'Veppo':p.modalidade==='aereo'?'Aéreo · Azul':'Motoboy';
       const logo = document.createElement('img'); logo.src = p.modalidade==='veppo'?'logo-veppo.png':p.modalidade==='aereo'?'logo-azul.png':'logo-motoboy.png'; logo.alt='';
-      logo.onerror=()=>{logo.hidden=true;};envio.append(logo,text('span',nomeEnvio));card.prepend(envio);
-      if (p.prevista_em) card.append(text('p', (coleta(p)?'Previsão de coleta · ':'Previsão de entrega · ')+horario(p.prevista_em)));
+      logo.onerror=()=>{logo.hidden=true;};envio.append(logo,text('span',nomeEnvio),text('span',tipo(p),'tipo '+(coleta(p)?'coleta':repasse(p)?'repasse':'entrega')));card.prepend(envio);
+      if (p.prevista_em) card.append(text('p', 'Chegada prevista · '+horario(p.prevista_em)+' (Brasília)'));
       if (p.registro) card.append(text('p', `${coleta(p)&&p.registro.resultado==='entregue'?'Coletado':reasons[p.registro.resultado]} · ${p.registro.recebedor || 'Tentativa registrada'} · ${new Date(p.registro.hora).toLocaleString('pt-BR')}`));
       const actions = text('div', '', 'actions');
       const rota = text('a', 'Navegar agora', 'route'); rota.href = 'https://www.google.com/maps/dir/?api=1&dir_action=navigate&travelmode=driving&destination=' + encodeURIComponent(p.endereco); rota.target = '_blank'; rota.rel = 'noopener noreferrer';
@@ -84,7 +109,11 @@
           actions.append(botao(coleta(p)?'Informar coleta':'Informar entrega', () => abrir(p))); actions.append(botao(coleta(p)?'Não consegui coletar':'Não consegui entregar', () => abrir(p, 'ausente')));
         }
       }
-      if(p.estado==='disponivel' && p.status_erp==='EXPEDICAO' && !demo){const b=botao(coleta(p)?'Assumir coleta':'Assumir entrega',()=>assumir(p,b));b.disabled=enviando;actions.append(b);}
+      if(p.estado==='disponivel' && p.status_erp==='EXPEDICAO' && !demo && p.periodo!=='futuro'){
+        const b=botao('Assumir '+tipo(p).toLowerCase(),()=>assumir(p,b));
+        b.disabled=enviando || !!impedimento;
+        actions.append(b);
+      }
       card.append(actions); $('lista').append(card);
     }
     atualizarAtalho();
@@ -93,7 +122,7 @@
   function atualizarAtalho(){
     const p=pedidos.find(x=>x.chave===destinoNavegacao && x.estado==='minha' && x.status_erp==='EM TRANSITO');
     $('navegacao-atalho').hidden=!p;
-    $('navegacao-entregar').textContent=coleta(p)?'Informar coleta':'Informar entrega';
+    $('navegacao-entregar').textContent=p?'Informar '+tipo(p).toLowerCase():'Informar entrega';
     if(p)$('navegacao-pedido').textContent=`Destino: ${p.id} · ${p.nome || ''}`;
   }
   $('navegacao-voltar').onclick=()=>{destinoNavegacao=null;atualizarAtalho();$('lista').scrollIntoView({block:'start'});};
@@ -103,31 +132,39 @@
     abrir(['veppo','aereo'].includes(p.modalidade)?{...p,grupo:[p],rota_id:r.id}:p);
   };
   async function assumir(p, b) {
-    if(enviando || demo)return;
-    if(!confirm(`Assumir a ${coleta(p)?'coleta':'entrega'} do pedido ${p.id}? O pedido será incluído na sua rota.`))return;
+    if(enviando || demo || p.periodo==='futuro' || RotasEntregas.atual()?.conferir)return;
+    if(!confirm(`Assumir ${tipo(p).toLowerCase()} · ${p.id}? A parada será incluída na sua rota.`))return;
     enviando=true;b.disabled=true;const dono=usuario?.id;
-    try{await VibeEntregas.assumir(p.chave);if(usuario?.id!==dono)return;filtro='minha';offset=0;await carregar();aviso(coleta(p)?'Coleta atribuída a você. Confira sua rota antes de iniciar.':'Entrega atribuída a você. Confira sua rota antes de iniciar.');}
+    try{await VibeEntregas.assumir(p.chave);if(usuario?.id!==dono)return;filtro='minha';offset=0;await carregar();aviso(coleta(p)?'Coleta atribuída a você. Confira sua rota antes de iniciar.':repasse(p)?'Repasse atribuído a você. Confira sua rota antes de iniciar.':'Entrega atribuída a você. Confira sua rota antes de iniciar.');}
     catch(e){if(usuario?.id===dono){await carregar();aviso(e.message);}}
     finally{enviando=false;b.disabled=false;if(usuario?.id===dono)render();}
   }
   $('iniciar-rota').onclick=async()=>{
-    const rota=RotasEntregas.atual();if(enviando||demo||!rota||rota.iniciada_em)return;
+    const rota=RotasEntregas.atual();if(enviando||demo||!rota||rota.iniciada_em||rota.conferir)return;
 
     enviando=true;$('iniciar-rota').disabled=true;const dono=usuario?.id;aviso('Calculando previsões e iniciando a rota…');
     try{
-      const av=rota.paradas.filter(p=>!p.entregue && (p.avulsa || String(p.pedido).startsWith('AV-')));
-      let agenda='';
-      if(av.length){
-        const itens=await VibeEntregas.minhas('','todas');
-        if(usuario?.id!==dono || RotasEntregas.atual()?.id!==rota.id)return;
-        agenda=av.map(p=>{
-          const item=itens.find(x=>x.chave===p.chave);
-          if(!item || !Object.hasOwn(item,'agendada_em'))throw Error('Confira a agenda com a expedição antes da saída.');
-          return [coleta(item)?'Coleta':'Entrega',item.id,item.agendada_em?horario(item.agendada_em):'Sem horário'].join(' · ');
-        }).join('\n');
+      // Revalidar inclusive as modalidades ocultas antes de confirmar a saída.
+      const [itens,rotas]=await Promise.all([VibeEntregas.minhas('','todas'),VibeEntregas.rotasAtivas()]);
+      if(usuario?.id!==dono || RotasEntregas.atual()?.id!==rota.id)return;
+      const atualizada=rotas.find(r=>r.minha && r.id===rota.id);
+      if(!atualizada || atualizada.iniciada_em || atualizada.conferir) {
+        await carregar();
+        throw Error('A rota mudou ou está em conferência. Confira com a expedição antes de sair.');
       }
-      if(!confirm(['Iniciar sua rota? Os pedidos passarão para em deslocamento.',agenda].filter(Boolean).join('\n'))) {aviso('Saída cancelada.');return;}
-      await VibeEntregas.iniciarRota(rota.id);if(usuario?.id!==dono)return;await carregar();aviso('Rota iniciada. Siga para a próxima entrega.');}
+      const agenda=[], futuras=[];
+      for(const parada of atualizada.paradas.filter(p=>!p.entregue)){
+        const item=itens.find(x=>x.chave===parada.chave);
+        const av=parada.avulsa || String(parada.pedido).startsWith('AV-');
+        if(!item || (av && !Object.hasOwn(item,'agendada_em')))throw Error('Confira a agenda com a expedição antes da saída.');
+        const data=av && item.agendada_em ? horario(item.agendada_em) : prazo(item) || 'Sem horário';
+        const linha=[tipo(item),item.id,data].join(' · ');
+        if(item.periodo==='futuro') futuras.push(linha);
+        else if(av) agenda.push(linha);
+      }
+      const alerta=futuras.length ? ['A expedição antecipou estas paradas. Confira os prazos de Brasília.',...futuras].join('\n') : '';
+      if(!confirm(['Iniciar sua rota? Os pedidos passarão para em deslocamento.',alerta,agenda.join('\n')].filter(Boolean).join('\n\n'))) {aviso('Saída cancelada.');return;}
+      await VibeEntregas.iniciarRota(rota.id);if(usuario?.id!==dono)return;await carregar();aviso('Rota iniciada. Siga para a próxima parada.');}
     catch(e){if(usuario?.id===dono)aviso(e.message);}
     finally{enviando=false;$('iniciar-rota').disabled=false;}
   };
@@ -221,5 +258,42 @@
     finally{b.disabled=false;$('login').hidden=!!usuario;}
   }
   restaurarEntrada();
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => aviso('Instalação offline indisponível neste navegador.'));
+  const versao=$('versao'), status=$('versao-status');
+  const ocupado=()=>enviando || carregandoFoto || !!document.querySelector('dialog[open]');
+  if ('serviceWorker' in navigator) {
+    const registrar=()=>navigator.serviceWorker.register('./sw.js', {scope:'./',updateViaCache:'none'}).catch(()=>{
+      status.textContent='Atualização indisponível. Verifique sua conexão.';
+    });
+    const registro=registrar();
+    versao.onclick=async()=>{
+      if(ocupado())return;
+      versao.disabled=true;
+      try {
+        const reg=await registro || await registrar();
+        if(!reg || !navigator.onLine) throw Error();
+        if(!reg.waiting) await reg.update();
+        if(reg.installing){
+          status.textContent='Baixando atualização…';
+          const sw=reg.installing;
+          await new Promise(resolve=>sw.addEventListener('statechange',()=>{
+            if(['installed','activated','redundant'].includes(sw.state))resolve();
+          }));
+          if(sw.state==='redundant')throw Error();
+        }
+        if(!reg.waiting){status.textContent='Aplicativo atualizado.';return;}
+        if(ocupado() || !confirm('Atualização disponível. Reabrir o aplicativo agora?')){
+          status.textContent='Atualização pronta. Toque em Verificar atualização quando terminar.';return;
+        }
+        const sw=reg.waiting;
+        sw.addEventListener('statechange',()=>{
+          if(sw.state==='activated'){
+            if(!ocupado()) location.reload();
+            else status.textContent='Reabra o aplicativo após finalizar o registro.';
+          }
+        });
+        sw.postMessage('ativar');
+      } catch {status.textContent='Não foi possível verificar. Confira a conexão e tente novamente.';}
+      finally {versao.disabled=false;}
+    };
+  } else versao.hidden=true;
 })();
