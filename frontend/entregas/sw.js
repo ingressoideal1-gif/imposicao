@@ -1,5 +1,5 @@
 'use strict';
-const CACHE = 'vibe-entregas-v15';
+const CACHE = 'vibe-entregas-v16';
 const FILES = ['./', './index.html', './app.js', './api.js', './rotas.js', './rascunhos.js', './public-config.js', './icon-192.png', './icon-512.png', './app.css', './logo-veppo.png', './logo-azul.png', './logo-motoboy.png', './app.webmanifest', '../logo-ideal-2026.png', '../supabase-js.min.js'];
 self.addEventListener('message', event => {
   if (event.data === 'ativar') event.waitUntil(self.skipWaiting());
