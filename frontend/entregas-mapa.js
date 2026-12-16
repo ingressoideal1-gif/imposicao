@@ -773,6 +773,7 @@ window.EntregasMapa.iniciarOperacao = function () {
         if (hora) el.append(hora);
     }
     function estadoConsulta(p) {
+        if (p.entregue && p.tipo_conclusao==='entrega' && p.status_erp==='ENTREGUE' && ['veppo','aereo'].includes(p.modalidade)) return 'Entregue no ERP';
         if (p.entregue) return p.tipo_conclusao==='repasse' ? 'Repassado à transportadora' : 'Concluído';
         return p.status_erp==='ENTREGUE' ? 'Entregue no ERP' : 'Conferir vínculo';
     }
@@ -785,7 +786,7 @@ window.EntregasMapa.iniciarOperacao = function () {
             inserir(box,p);
             if (p.informacoes) box.append(no('p',p.informacoes));
             if (p.somenteConsulta) box.append(no('p',estadoConsulta(p)+' · Somente consulta'));
-            else if (p.entregue) box.append(no('p',p.tipo_conclusao === 'repasse' ? 'Repassado à transportadora' : 'Concluído'));
+            else if (p.entregue) box.append(no('p',estadoConsulta(p)));
             else if (p.status_erp !== 'EXPEDICAO' && !p.entregador_id) box.append(no('p','Aguardando produção'));
             else if (editar()) {
                 const select = window.EntregasGestao.seletor(p,contexto);
@@ -1054,7 +1055,11 @@ window.EntregasMapa.iniciarOperacao = function () {
             const b = botao('',()=>abrirPonto(g),'ve-texto');
             b.append(no('strong',p.modalidade==='motoboy'?(nome(p)||frete(p)):frete(p)+' · Repasse'),
                 no('small',g.map(ref).join(' · ')),no('small',detalhe(p)));
-            if (g.length > 1) b.append(no('small',`${g.filter(x=>x.entregue).length}/${g.length} repassados`));
+            if (g.length > 1) {
+                const feitos = g.filter(x=>x.entregue);
+                const rotulo = feitos.some(x=>x.tipo_conclusao==='entrega') ? 'concluídos' : 'repassados';
+                b.append(no('small',`${feitos.length}/${g.length} ${rotulo}`));
+            }
             const pendente = g.find(x=>!x.entregue);
             if (r.conferir && pendente) b.append(no('small',[...new Set(g.filter(x=>!x.entregue).map(estadoConsulta))].join(' · '),'ve-conflito'));
             else if (pendente && r.iniciada_em) b.append(no('small',r.previsao_pendente?'Aguardando atualização':data(pendente.prevista_em),'ve-hora'));

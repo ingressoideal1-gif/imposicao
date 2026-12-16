@@ -42,7 +42,7 @@
     return [p.solicitante_login && 'Solicitante · '+p.solicitante_login,
       p.agendada_em && 'Agendamento · '+horario(p.agendada_em)+' (Brasília)',p.informacoes].filter(Boolean).join('\n');
   }
-  const repasse = p => ['veppo','aereo'].includes(p.modalidade);
+  const repasse = p => ['veppo','aereo'].includes(p.modalidade) && p.registro?.resultado!=='entregue';
   const tipo = p => coleta(p) ? 'Coleta' : repasse(p) ? 'Repasse' : 'Entrega';
   function prazo(p) {
     if (!p.prazo) return '';
@@ -93,7 +93,7 @@
       const logo = document.createElement('img'); logo.src = p.modalidade==='veppo'?'logo-veppo.png':p.modalidade==='aereo'?'logo-azul.png':'logo-motoboy.png'; logo.alt='';
       logo.onerror=()=>{logo.hidden=true;};envio.append(logo,text('span',nomeEnvio),text('span',tipo(p),'tipo '+(coleta(p)?'coleta':repasse(p)?'repasse':'entrega')));card.prepend(envio);
       if (p.prevista_em) card.append(text('p', 'Chegada prevista · '+horario(p.prevista_em)+' (Brasília)'));
-      if (p.registro) card.append(text('p', `${coleta(p)&&p.registro.resultado==='entregue'?'Coletado':reasons[p.registro.resultado]} · ${p.registro.recebedor || 'Tentativa registrada'} · ${new Date(p.registro.hora).toLocaleString('pt-BR')}`));
+      if (p.registro) card.append(text('p', `${coleta(p)&&p.registro.resultado==='entregue'?'Coletado':reasons[p.registro.resultado]} · ${p.registro.recebedor || (p.registro.resultado==='entregue' && !p.avulsa && p.status_erp==='ENTREGUE' ? 'Confirmação do ERP' : 'Tentativa registrada')} · ${new Date(p.registro.hora).toLocaleString('pt-BR')}`));
       const actions = text('div', '', 'actions');
       const rota = text('a', 'Navegar agora', 'route'); rota.href = 'https://www.google.com/maps/dir/?api=1&dir_action=navigate&travelmode=driving&destination=' + encodeURIComponent(p.endereco); rota.target = '_blank'; rota.rel = 'noopener noreferrer';
       rota.onclick=()=>{destinoNavegacao=p.chave;atualizarAtalho();};
@@ -119,6 +119,27 @@
     atualizarAtalho();
     if (!rows.length) $('lista').append(text('p', busca ? 'Nenhum pedido encontrado para esse número.' : 'Nenhum pedido nesta lista.', 'empty'));
   }
+  let ultimoAviso;
+  async function acompanharAviso(pedido, envio) {
+    const painel=$('aviso-comprador'), dono=usuario;
+    if(!painel)return;
+    ultimoAviso=envio;
+    const titulo='OS '+pedido+' · Entrega confirmada. ';
+    painel.textContent=titulo+'Solicitando aviso ao comprador…';
+    painel.hidden=false;
+    const estado=await envio;
+    if(usuario!==dono || ultimoAviso!==envio)return;
+    const respostas={
+      aguardando:'O ChatGuru aceitou o aviso. Recebimento ainda não confirmado.',
+      enviado:'Aviso enviado pelo ChatGuru.',
+      sem_contato:'Aviso não enviado. Peça à expedição para conferir o comprador no Vibe.',
+      ocupado:'Conversa ocupada. Avise a expedição.',
+      falhou:'O ChatGuru recusou o aviso. Avise a expedição.',
+      indisponivel:'Aviso indisponível. Peça à expedição para conferir a entrega e a autorização de WhatsApp no Vibe.'
+    };
+    painel.textContent=titulo+(respostas[estado] || 'Aviso sem confirmação. Consulte a expedição. Não repita a entrega.');
+  }
+
   function atualizarAtalho(){
     const p=pedidos.find(x=>x.chave===destinoNavegacao && x.estado==='minha' && x.status_erp==='EM TRANSITO');
     $('navegacao-atalho').hidden=!p;
@@ -215,6 +236,9 @@
     $('confirmar-titulo').textContent = atual.grupo ? 'Confirmar repasse do grupo?' : $('resultado').value === 'entregue' ? confirmarAcao+'?' : 'Registrar tentativa?';
     $('confirmar-resumo').textContent = `${atual.id} · ${atual.grupo?'Repasse à transportadora':$('resultado').selectedOptions[0].textContent}${$('resultado').value === 'entregue' ? (atual.grupo?' · Transportadora recebeu: ':coleta(atual)?' · Entregue por ':' · Recebido por ') + $('recebedor').value.trim() : ''}`;
     $('confirmar-aviso').textContent = demo ? 'Simulação: este registro não altera o ERP.' : atual.grupo ? 'Confirme os pedidos acima. O repasse à transportadora não conclui a entrega ao cliente.' : coleta(atual)?'Confira a coleta e o nome de quem entregou os volumes.':'Confira o pedido e o nome de quem recebeu.';
+    if(!demo && VibeEntregas.avisaComprador?.(atual,$('resultado').value)){
+      $('confirmar-aviso').textContent+=' Após a confirmação, o ChatGuru tentará avisar o comprador pelo WhatsApp.';
+    }
     $('confirmar').textContent = demo ? 'Confirmar simulação' : atual.grupo ? 'Confirmar repasse' : $('resultado').value==='entregue' ? confirmarAcao : 'Registrar tentativa'; $('envio-erro').textContent = '';
     $('formulario').close(); $('confirmacao').showModal();
   };
@@ -224,7 +248,12 @@
     const registro = { operacao, volumes: $('volumes').checked, resultado: $('resultado').value, recebedor: $('resultado').value === 'entregue' ? $('recebedor').value.trim() : '', hora: new Date().toISOString(), observacao: $('observacao').value.trim() };
     $('voltar').disabled = true;
     try {
-      if (!demo) { if (!navigator.onLine) throw new Error('Sem conexão. Mantenha esta tela aberta e tente novamente quando o sinal voltar.'); const r = await VibeEntregas.registrar(atual, registro, foto); registro.hora = r.hora || registro.hora; }
+      if (!demo) {
+        if (!navigator.onLine) throw new Error('Sem conexão. Mantenha esta tela aberta e tente novamente quando o sinal voltar.');
+        const r = await VibeEntregas.registrar(atual, registro, foto);
+        registro.hora = r.hora || registro.hora;
+        if(r.avisoComprador)acompanharAviso(atual.id,r.avisoComprador);
+      }
       if(atual.grupo)registro.resultado='repasse';
       atual.registro = registro;
     if (['entregue','repasse'].includes(atual.registro.resultado)) { atual.estado = 'concluida'; filtro = 'minha'; }
@@ -237,7 +266,7 @@
   $('confirmacao').addEventListener('cancel', event => { event.preventDefault(); $('voltar').click(); });
   $('fechar').onclick = () => $('formulario').close();
   $('formulario').addEventListener('close', () => { /* Foto preservada ao revisar a confirmação. */ });
-  $('sair').onclick = async () => { try { if(!demo) { await VibeEntregas.sair(); await RascunhosEntregas.limpar(usuario.id); } usuario=null; destinoNavegacao=null; $('navegacao-atalho').hidden=true; consulta++; window.RotasEntregas?.limpar(); pedidos = []; atual = null; limparFoto(); $('busca').value = ''; $('lista').replaceChildren(); $('operacao').hidden = true; $('inicio').hidden = false; $('login').hidden = !VibeEntregas.ativo; aviso(''); } catch(e) { aviso(e.message); } };
+  $('sair').onclick = async () => { try { if(!demo) { await VibeEntregas.sair(); await RascunhosEntregas.limpar(usuario.id); } usuario=null; if($('aviso-comprador')){ $('aviso-comprador').hidden=true; $('aviso-comprador').textContent=''; } destinoNavegacao=null; $('navegacao-atalho').hidden=true; consulta++; window.RotasEntregas?.limpar(); pedidos = []; atual = null; limparFoto(); $('busca').value = ''; $('lista').replaceChildren(); $('operacao').hidden = true; $('inicio').hidden = false; $('login').hidden = !VibeEntregas.ativo; aviso(''); } catch(e) { aviso(e.message); } };
   $('busca').oninput = () => { if(demo) render(); else { clearTimeout(debounce); consulta++; offset=0; debounce=setTimeout(carregar,300); } };
   document.querySelectorAll('[data-filtro]').forEach(b => b.onclick = () => { filtro = b.dataset.filtro; offset=0; carregar(); });
   function conexao() { $('conexao').textContent = navigator.onLine ? '' : 'Sem conexão. Você pode preencher o comprovante; tente enviar quando o sinal voltar.'; }
