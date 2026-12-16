@@ -10,6 +10,14 @@ Localize o pedido pela OS. Nas entregas e coletas avulsas, preserve o identifica
 
 Separe as decisões do portal das ações do entregador. Confira o lote e o histórico do comprovante antes de repetir uma entrega ou repasse. As operações comerciais de frete pertencem à integração com o Vibe.
 
+## Histórico por horário de confirmação · 16/12/2026
+
+Em **Entregas → Histórico → Concluídas**, a primeira linha é a confirmação mais recente do período. Entregas, repasses e coletas avulsas ficam na mesma sequência. Para horários idênticos, o desempate é pelo número da OS e pela chave do registro. O filtro de tentativas e a aba Pedidos mantêm a ordem anterior.
+
+**Decisão e evidência.** Na base `32f28be1`, a consulta separava as páginas pelo número da OS. A [migração do Histórico](../../sql/vibe_entregas_historico_ordem.sql) usa `concluida_em` antes do limite da página e na montagem da resposta. O [teste em PostgreSQL local](../../tests/vibe_entregas_historico_ordem_cases.cjs) confere 53 registros em dois dias, empate entre páginas, modalidade, coleta e acesso restrito.
+
+**Aceite e recuperação.** Ao consultar o período, compare os horários confirmados inclusive entre a última linha de uma página e a primeira da próxima. Se houver novas confirmações durante a consulta, atualize a primeira página. Para reverter, restaure em transação a definição anterior de `ve_acompanhar_modalidades(text,text,date,date,integer,text)` e confira as permissões. Nenhum pedido ou comprovante precisa ser alterado.
+
 ## Destino de repasse Aéreo · 16/12/2026
 
 O ponto de entrega de Aéreo é **Avenida Protásio Alves, 3908, Três Figueiras, Porto Alegre – RS, CEP 91310-000**. A [função de destino fixo](../../sql/vibe_entregas_destino_aereo.sql) atende a categoria Aéreo do ERP e os fretes Aéreo e Aéreo Expresso. O ponto de Veppo e os endereços individuais de Motoboy permanecem iguais. O repasse não confirma a entrega final do cliente nem dispara o diálogo Motoboy.
