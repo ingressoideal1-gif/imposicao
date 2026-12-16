@@ -26,3 +26,22 @@ header{flex-wrap:wrap}header>div{flex:1;min-width:140px}header #instalar{font-si
 
 .agenda-av,#resumo{white-space:pre-wrap;overflow-wrap:anywhere}
 .agenda-av{padding:10px 12px;border-left:4px solid #08775e;background:#e2f6ee;color:#134537;border-radius:6px}
+#rota-ativa.conferir{background:#fff2d5;color:#734707;border:1px solid #e8ce98}
+.tipo,.periodo{display:inline-block;border-radius:8px;font-size:12px;font-weight:700;padding:5px 9px}
+.tipo{margin-left:auto;background:#e9f5ed;color:#14684f}
+.tipo.coleta,.periodo.futuro{color:#224c88;background:#e6effc}
+.tipo.repasse{color:#674083;background:#f3e9fc}
+.periodo.hoje{color:#135943;background:#e2f6ee}
+.periodo.atrasados{color:#982722;background:#ffe9e7}
+.card .prazo,.card .orientacao{font-weight:600}
+.card .orientacao{color:#224c88}
+.card-envio{flex-wrap:wrap;gap:8px}
+.card,.identity{overflow-wrap:anywhere}
+footer{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;color:#526966;font-size:13px;padding:12px 0}
+#versao{font-size:13px;padding:10px}
+#versao-status{display:block;margin-bottom:16px}
+nav[aria-label="Filtrar entregas"]{display:flex;flex-wrap:wrap}
+nav[aria-label="Filtrar entregas"] button{flex:1 0 auto}
+@media(max-width:440px){nav[aria-label="Filtrar entregas"] button{flex-basis:45%}}
+.actions button:disabled{cursor:not-allowed}
+#paginacao:not([hidden]){display:flex;gap:8px;flex-wrap:wrap}

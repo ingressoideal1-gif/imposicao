@@ -40,17 +40,17 @@ window.VibeEntregas = (() => {
     async sair() { if (client) { const {error} = await client.auth.signOut({scope:'local'}); if(error) throw new Error('Não foi possível encerrar a sessão.'); } },
     async iniciarRota(id) { const {data,error}=await conectar().functions.invoke('vibe-entregas-previsoes',{body:{id,acao:'iniciar'}});if(error||data?.confirmado!==true||!data.iniciada_em)throw new Error(data?.erro || 'Não foi possível calcular os prazos e iniciar a rota. Tente novamente.');return data; },
     async assumir(chave) { const r=await rpc('ve_assumir',{p_proposta:chave});if(r?.confirmado!==true)throw new Error('Atribuição não confirmada. Atualize a lista.');return r; },
-    listar(busca, offset, filtro, modalidade = 'motoboy') { return rpc('ve_listar_agendadas', { p_busca: busca, p_offset: offset, p_filtro: filtro, p_modalidade: modalidade }); },
+    listar(busca, offset, filtro, modalidade = 'motoboy', periodo = 'dia') { return rpc('ve_pwa_listar', { p_periodo: periodo, p_busca: busca, p_offset: offset, p_filtro: filtro, p_modalidade: modalidade }); },
     async minhas(busca, modalidade = 'motoboy') {
       const rows=[]; let offset=0;
       while(true){
-        const pagina=await rpc('ve_listar_agendadas',{p_busca:busca,p_offset:offset,p_filtro:'minha',p_modalidade:modalidade});
+        const pagina=await rpc('ve_pwa_listar',{p_periodo:'todos',p_busca:busca,p_offset:offset,p_filtro:'minha',p_modalidade:modalidade});
         rows.push(...pagina.slice(0,50));
         if(pagina.length<=50)return rows;
         offset+=50;
       }
     },
-    async rotasAtivas() { let rows=await rpc('ve_rotas_status',{});const r=rows.find(r=>r.minha&&r.previsao_pendente);if(r){try{await recalcular(r.id);rows=await rpc('ve_rotas_status',{});}catch{/* Flag persistida no servidor; próxima atualização tenta novamente. */}}return rows; },
+    async rotasAtivas() { let rows=await rpc('ve_pwa_rotas',{});const r=rows.find(r=>r.minha&&!r.conferir&&r.previsao_pendente);if(r){try{await recalcular(r.id);rows=await rpc('ve_pwa_rotas',{});}catch{/* Flag persistida no servidor; próxima atualização tenta novamente. */}}return rows; },
     async registrar(p, registro, foto) {
       const c = conectar(); const { data: { user }, error } = await c.auth.getUser();
       if (error || !user) throw new Error('Sua sessão expirou. Entre novamente.');
@@ -71,7 +71,7 @@ window.VibeEntregas = (() => {
       const data = p.grupo ? await rpc('ve_registrar_repasse', {p_rota:p.rota_id,p_pedidos:p.grupo.map(x=>x.chave),p_operacao:registro.operacao,p_recebedor:registro.recebedor,p_foto:caminho,p_observacao:registro.observacao,p_volumes:registro.volumes}) : await rpc('ve_registrar', { p_proposta: p.chave, p_operacao: registro.operacao, p_resultado: registro.resultado, p_recebedor: registro.recebedor, p_foto: caminho, p_observacao: registro.observacao, p_volumes: registro.volumes });
       if (data.confirmada !== true) throw new Error('Entrega não confirmada pelo servidor.');
       if(registro.resultado==='entregue') {
-        try{const rows=await rpc('ve_rotas_status',{});const rota=rows.find(r=>r.minha&&r.previsao_pendente);if(rota)await recalcular(rota.id);}
+        try{const rows=await rpc('ve_pwa_rotas',{});const rota=rows.find(r=>r.minha&&!r.conferir&&r.previsao_pendente);if(rota)await recalcular(rota.id);}
         catch{data.previsoes_pendentes=true;}
       }
       return data;
