@@ -10,6 +10,12 @@ Localize o pedido pela OS. Nas entregas e coletas avulsas, preserve o identifica
 
 Separe as decisões do portal das ações do entregador. Confira o lote e o histórico do comprovante antes de repetir uma entrega ou repasse. As operações comerciais de frete pertencem à integração com o Vibe.
 
+## Destino de repasse Aéreo · 16/12/2026
+
+O ponto de entrega de Aéreo é **Avenida Protásio Alves, 3908, Três Figueiras, Porto Alegre – RS, CEP 91310-000**. A [função de destino fixo](../../sql/vibe_entregas_destino_aereo.sql) atende a categoria Aéreo do ERP e os fretes Aéreo e Aéreo Expresso. O ponto de Veppo e os endereços individuais de Motoboy permanecem iguais. O repasse não confirma a entrega final do cliente nem dispara o diálogo Motoboy.
+
+**Validação e recuperação.** A [simulação de Aéreo](../../tests/vibe_entregas_categoria_aereo_cases.cjs) confere o endereço completo na consulta do mapa, no aplicativo e na previsão de rota. Na publicação, conferir a função e as permissões no Vibe e atualizar o aplicativo. A alteração vale nas novas consultas, sem regravar pedidos ou comprovantes. Para reverter, restaurar em transação a definição anterior de `ve_destino_fixo(text)` e os avisos correspondentes do painel e do aplicativo.
+
 ## Confirmação de entrega pelo ERP · 16/12/2026
 
 **Decisão.** Quando a OS vinculada a uma entrega atribuída tem status `ENTREGUE` e a expedição correspondente possui `data_entrega`, o Imposition usa esse horário para concluir a parada. A [sincronização](../../sql/vibe_entregas_confirmacao_erp.sql) funciona tanto quando o ERP grava primeiro a data quanto quando grava primeiro o status. Uma confirmação parcial preserva as outras paradas. Uma rota concluída sai da fila. Em um grupo Veppo ou Aéreo, a indicação **Entregue no ERP** diferencia essa confirmação de um repasse à transportadora.
