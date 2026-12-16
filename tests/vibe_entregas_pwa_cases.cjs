@@ -1,0 +1,90 @@
+const assert = require('node:assert/strict');
+module.exports = async ({db,query,uuid}) => {
+  const listar = (periodo='dia',filtro='disponivel',offset=0,busca='') =>
+    query("SELECT ve_pwa_listar($1,$2,$3,'todas',$4) dados",[busca,offset,filtro,periodo]);
+  const assumir = id => query('SELECT ve_assumir($1) dados',[id]);
+  const rota = async () => (await query('SELECT ve_pwa_rotas() dados'))[0];
+  const atribuir = id => query('SELECT ve_admin_atribuir_rota($1,$2,NULL) dados',[id,uuid(91)]);
+  const motorista = () => db.exec("RESET ROLE; UPDATE imposition_user_permissions SET role='operador',perm_admin_view=false,perm_admin_edit=false; SET ROLE authenticated");
+  async function recusa(fn,re){
+    await db.exec('SAVEPOINT caso');
+    await assert.rejects(fn,re);
+    await db.exec('ROLLBACK TO SAVEPOINT caso');
+  }
+  const dia="(now() AT TIME ZONE 'America/Sao_Paulo')::date";
+  await db.exec(`BEGIN; RESET ROLE;
+    UPDATE propostas SET status_interno='EXPEDICAO' WHERE id_int=1005;
+    INSERT INTO propostas_os VALUES (1001,${dia}-1),(1002,${dia}),(1003,${dia});
+    INSERT INTO propostas_os_setores VALUES(1002,NULL),(1002,'00:00:00');
+    SET ROLE authenticated;`);
+  const local={nome:'Teste',cep:'90000-000',numero:'10',logradouro:'Rua Teste',bairro:'Centro',cidade:'Cidade',uf:'RS'};
+  const av=await query(`SELECT ve_admin_criar_avulsa_agendada($1,NULL,$2,to_char(${dia}+2,'YYYY-MM-DD')||'T14:00','coleta','Portaria') dados`,[uuid(250),local]);
+  const futuras=await listar('futuro');
+  assert.deepEqual(futuras.map(p=>p.chave),[uuid(5),av.id]);
+  assert.equal(futuras[1].informacoes,undefined);
+  assert.equal(futuras[1].solicitante_login,undefined);
+  assert.equal(futuras[1].tipo,'coleta');
+  assert.deepEqual((await listar()).map(p=>p.id),['1001','1002','1003','1004']);
+  assert.equal((await listar('atrasados'))[0].id,'1001');
+  assert.equal((await listar('todos','disponivel',0,'1007')).length,0);
+  assert.equal((await listar('todos','disponivel',0,'AV-'+av.numero))[0].chave,av.id);
+  const hoje=await listar('hoje');
+  assert.equal(hoje.length,3);
+  assert.match(hoje[0].prazo,/T00:00:00$/);
+  assert.equal(hoje[1].prazo.length,10);
+  assert.equal(hoje[1].periodo,'hoje');
+  await recusa(()=>listar('invalido'),/Filtros/);
+  await atribuir(av.id);
+  await motorista();
+  assert.equal(await query('SELECT ve_admin_edita() dados'),false);
+  await recusa(()=>assumir(uuid(5)),/expedição.*antecipar/);
+  const minha=(await listar('dia','minha'))[0];
+  assert.equal(minha.informacoes,'Portaria');
+  assert.equal(minha.periodo,'futuro');
+  const r=await rota();
+  assert.equal(r.conferir,false);
+  const ctx=await query('SELECT ve_previsao_contexto($1,true) dados',[r.id]);
+  await db.exec('RESET ROLE; SET ROLE service_role');
+  const saida=await query('SELECT ve_previsao_aplicar($1,$2,$3,$4,$5,true) dados',
+    [r.id,uuid(91),ctx.revisao,[av.id],{[av.id]:new Date(Date.now()+3600000).toISOString()}]);
+  assert.equal(saida.confirmado,true);
+  await db.exec('ROLLBACK');
+
+  await db.exec('BEGIN');
+  const coleta=await query(`SELECT ve_admin_criar_avulsa_agendada($1,NULL,$2,to_char(${dia}+1,'YYYY-MM-DD')||'T14:00','coleta',NULL) dados`,[uuid(251),local]);
+  await motorista();
+  await recusa(()=>assumir(coleta.id),/antecipar/);
+  await assumir(uuid(1));
+  const ativa=await rota();
+  assert.equal(ativa.conferir,false);
+  await db.exec(`SAVEPOINT divergencia; RESET ROLE;
+    UPDATE vibe_entregas_rotas SET pedidos=array_append(pedidos,'${uuid(2)}'::uuid) WHERE ativa;
+    SET ROLE authenticated`);
+  assert.equal((await rota()).conferir,true);
+  await db.exec('ROLLBACK TO SAVEPOINT divergencia');
+  await db.exec(`RESET ROLE; INSERT INTO propostas_os VALUES(1001,${dia}+1); SET ROLE authenticated`);
+  assert.equal((await rota()).conferir,true);
+  await db.exec(`RESET ROLE; UPDATE propostas_os SET data_termino=${dia} WHERE id_int=1001;
+                 UPDATE expedicoes SET data_entrega=now() WHERE id_int=1001; SET ROLE authenticated`);
+  assert.equal((await rota()).conferir,true);
+  await recusa(()=>assumir(uuid(2)),/Confira a rota/);
+  await recusa(()=>query('SELECT ve_previsao_contexto($1,true) dados',[ativa.id]),/Confira a rota/);
+  assert.equal((await rota()).paradas.length,1);
+  await recusa(()=>query('SELECT ve_pwa_conferir($1) dados',[ativa.id]),/permission denied/);
+  await db.exec('RESET ROLE; SET ROLE anon');
+  await recusa(()=>listar(),/permission denied/);
+  await recusa(()=>rota(),/permission denied/);
+  await db.exec('ROLLBACK');
+
+  await db.exec(`BEGIN; RESET ROLE;
+    INSERT INTO propostas(id,id_int,empresa,status_interno,frete_escolhido)
+      SELECT md5(n::text)::uuid,n,'A','EXPEDICAO','MOTOBOY' FROM generate_series(3001,3055) n;
+    INSERT INTO propostas_os SELECT n,${dia}-(n-3000) FROM generate_series(3001,3055) n;
+    SET ROLE authenticated;`);
+  const pagina=await listar('atrasados');
+  assert.equal(pagina.length,51);
+  assert.equal(pagina[0].id,'3055');
+  assert.equal((await listar('atrasados','disponivel',50))[0].id,pagina[50].id);
+  await db.exec('ROLLBACK');
+  console.log('PASS: PWA, prazos, paginação, antecipação da expedição, divergências e acessos.');
+};
