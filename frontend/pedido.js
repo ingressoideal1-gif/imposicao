@@ -5501,6 +5501,11 @@ function renderPedOSQueue(opcoes = {}) {
         const temCamarote = groupItens.some(it => modeloEhCamarote(it));
         const temComum = groupItens.some(it => !modeloEhCamarote(it));
         const comRotulosNaLinha = temCamarote && temComum;
+        // Em grupos mistos, o rótulo lateral consumia até toda a área do número.
+        // Cada campo usa a largura da célula e mantém a trava e os eventos.
+        const estiloCampoDaFila = comRotulosNaLinha
+            ? 'display:flex; flex-direction:column; align-items:stretch; gap:2px;'
+            : 'display:flex; align-items:center; gap:6px;';
 
         // ── A REPARTICAO DA LARGURA (29/08/2026) ────────────────────────────
         //
@@ -5510,7 +5515,7 @@ function renderPedOSQueue(opcoes = {}) {
         // A conta faz sentido: aqueles campos guardam numeros de tres ou quatro
         // digitos e nunca precisaram do espaco que ocupavam, enquanto o nome do
         // modelo — que e' por onde o operador reconhece a peca — vinha cortado.
-        const L_NUM = 72;    // era 110 — os quatro campos numericos
+        const L_NUM = comRotulosNaLinha ? 82 : 72;
         const L_COR = 124;   // era 190
 
         const th = (txt, largura) =>
@@ -5646,7 +5651,7 @@ function renderPedOSQueue(opcoes = {}) {
             // O rotulo dentro da celula so' sobrevive na caixa misturada, onde
             // nao ha cabecalho possivel. Ver o comentario do cabecalho acima.
             const rot = (txt, cor) => comRotulosNaLinha
-                ? `<span style="font-size:0.84rem; font-weight:bold; color:${cor || '#ffffff'}; white-space:nowrap;">${txt}</span>`
+                ? `<span style="font-size:0.75rem; line-height:1.1; font-weight:bold; color:${cor || '#ffffff'}; white-space:nowrap;">${txt}</span>`
                 : '';
 
             // ── A TRAVA DA GERENCIA ─────────────────────────────────────────
@@ -5698,7 +5703,7 @@ function renderPedOSQueue(opcoes = {}) {
                     
                     ${isCamarote ? `
                     <td style="padding: 6px; width: ${L_NUM}px; min-width: ${L_NUM}px;" title="Qtd. Locais (Q_CAM)">
-                        <div style="display: flex; align-items: center; gap: 6px;">
+                        <div style="${estiloCampoDaFila}">
                             ${rot('Q_CAM', '#f59e0b')}
                             <input type="number" min="0" value="${qCamVal}" style="${inputStyle}" placeholder="Q_CAM"
                                 onchange="pedQueueUpdateField('${item.id}', '${osId}', 'q_cam', this.value)"${travaCampo}
@@ -5706,7 +5711,7 @@ function renderPedOSQueue(opcoes = {}) {
                         </div>
                     </td>
                     <td style="padding: 6px; width: ${L_NUM}px; min-width: ${L_NUM}px;" title="Lotação por Local (L_CAM)">
-                        <div style="display: flex; align-items: center; gap: 6px;">
+                        <div style="${estiloCampoDaFila}">
                             ${rot('L_CAM', '#f59e0b')}
                             <input type="number" min="1" value="${lCamVal}" style="${inputStyle}" placeholder="L_CAM"
                                 onchange="pedQueueUpdateField('${item.id}', '${osId}', 'l_cam', this.value)"${travaCampo}
@@ -5714,7 +5719,7 @@ function renderPedOSQueue(opcoes = {}) {
                         </div>
                     </td>
                     <td style="padding: 6px; width: ${L_NUM}px; min-width: ${L_NUM}px;" title="Início do Local (C_INI)">
-                        <div style="display: flex; align-items: center; gap: 6px;">
+                        <div style="${estiloCampoDaFila}">
                             ${rot('C_INI', '#f59e0b')}
                             <input type="number" min="1" value="${cIniVal}" style="${inputStyle}" placeholder="C_INI"
                                 onchange="pedQueueUpdateField('${item.id}', '${osId}', 'c_ini', this.value)"${travaCampo}
@@ -5722,7 +5727,7 @@ function renderPedOSQueue(opcoes = {}) {
                         </div>
                     </td>
                     <td style="padding: 6px; width: ${L_NUM}px; min-width: ${L_NUM}px;" title="Bloco = L_CAM">
-                        <div style="display: flex; align-items: center; gap: 6px;">
+                        <div style="${estiloCampoDaFila}">
                             ${rot('Bloco', '#f59e0b')}
                             <input type="number" value="${blocoFinal}" style="${inputStyle}; opacity: 0.85;" placeholder="Bloco"
                                 readonly
@@ -5731,7 +5736,7 @@ function renderPedOSQueue(opcoes = {}) {
                     </td>
                     ` : `
                     <td style="padding: 6px; width: ${L_NUM}px; min-width: ${L_NUM}px;" title="Quantidade">
-                        <div style="display: flex; align-items: center; gap: 6px;">
+                        <div style="${estiloCampoDaFila}">
                             ${rot('QTD')}
                             <input type="number" min="0" value="${qtdVal}" style="${inputStyle}" placeholder="Qtd"
                                 readonly aria-readonly="true" data-trancado="1" title="Quantidade definida pelo ERP"
@@ -5739,7 +5744,7 @@ function renderPedOSQueue(opcoes = {}) {
                         </div>
                     </td>
                     <td style="padding: 6px; width: ${L_NUM}px; min-width: ${L_NUM}px;" title="Num. Inicial">
-                        <div style="display: flex; align-items: center; gap: 6px;">
+                        <div style="${estiloCampoDaFila}">
                             ${rot('NI')}
                             <input type="number" value="${niVal}" style="${inputStyle}" placeholder="N. inicial"
                                 onchange="pedQueueUpdateField('${item.id}', '${osId}', 'num_inicial', this.value)"${travaCampo}
@@ -5747,7 +5752,7 @@ function renderPedOSQueue(opcoes = {}) {
                         </div>
                     </td>
                     <td style="padding: 6px; width: ${L_NUM}px; min-width: ${L_NUM}px;" title="Num. Final">
-                        <div style="display: flex; align-items: center; gap: 6px;">
+                        <div style="${estiloCampoDaFila}">
                             ${rot('NF')}
                             <input type="number" value="${nfCalculado}" style="${inputStyle}; opacity: 0.85;" placeholder="N. final"
                                 readonly
@@ -5755,7 +5760,7 @@ function renderPedOSQueue(opcoes = {}) {
                         </div>
                     </td>
                     <td style="padding: 6px; width: ${L_NUM}px; min-width: ${L_NUM}px;" title="Ingressos por Bloco">
-                        <div style="display: flex; align-items: center; gap: 6px;">
+                        <div style="${estiloCampoDaFila}">
                             ${rot('Bloco')}
                             <input type="number" value="${blocoVal}" style="${inputStyle}" placeholder="Bloco"
                                 onchange="pedQueueUpdateField('${item.id}', '${osId}', 'bloco', this.value)"${travaCampo}
@@ -5764,7 +5769,7 @@ function renderPedOSQueue(opcoes = {}) {
                     </td>
                     `}
                     <td style="padding: 6px; width: ${L_COR}px; min-width: ${L_COR}px;" title="Cor">
-                        <div style="display: flex; align-items: center; gap: 6px;">
+                        <div style="${estiloCampoDaFila}">
                             ${rot('COR')}
                             <select style="${corSelectStyle}" data-lista="cores" data-fmt="${itemFmtId || ''}"
                                     ${porta}
@@ -5774,7 +5779,7 @@ function renderPedOSQueue(opcoes = {}) {
                         </div>
                     </td>
                     <td style="padding: 6px; width: 200px; min-width: 200px;" title="Numeração">
-                        <div style="display: flex; align-items: center; gap: 6px;">
+                        <div style="${estiloCampoDaFila}">
                             ${rot('Núm.')}
                             <select style="${selectStyle}" data-lista="nums" data-fmt="${itemFmtId || ''}"
                                     ${porta}
@@ -5784,14 +5789,14 @@ function renderPedOSQueue(opcoes = {}) {
                         </div>
                     </td>
                     <td style="padding: 6px; width: 120px; min-width: 120px;" title="Modo de impressão da numeração">
-                        <div style="display: flex; align-items: center; gap: 6px;">
+                        <div style="${estiloCampoDaFila}">
                             ${rot('Verso')}
                             <span class="ped-modo-impressao-da-numeracao" style="flex: 1; min-width: 0; padding: 6px 8px; font-size: 0.84rem; line-height: 1.3; color: #ffffff; white-space: normal; overflow-wrap: anywhere;">${escHtmlSimples(modoImpressaoDaNumeracao)}</span>
                         </div>
                         ${modoIncompativel ? `<div class="ped-modo-incompativel-vibe" role="alert" style="padding:6px 8px;color:#fef3c7;background:#422006;border:1px solid #fbbf24;border-radius:4px;font-size:0.8rem;white-space:normal;overflow-wrap:anywhere;">Incompatível com o pedido: ${escHtmlSimples(item.verso_tipo)}. Ajuste a numeração ou o pedido no Vibe.</div>` : ''}
                     </td>
                     <td style="padding: 6px; width: 285px; min-width: 285px;" title="Status de Produção">
-                        <div style="display: flex; align-items: center; gap: 6px;">
+                        <div style="${estiloCampoDaFila}">
                             ${rot('Status')}
                             <select style="${selectStyle}" onchange="pedQueueUpdateField('${item.id}', '${osId}', 'status_impressao', this.value)" onclick="event.stopPropagation()">
                                 <option value="Aguardando" ${normalizarStatusImpressao(item.status_impressao) === 'Aguardando' ? 'selected' : ''}>${rotuloStatusComHora('Aguardando', 'Aguardando', item)}</option>

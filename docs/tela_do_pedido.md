@@ -218,9 +218,19 @@ Cada linha carregava os próprios rótulos — QTD, NI, NF, Bloco, COR, Núm., V
 Status escritos dentro de cada célula. Oito rótulos × N linhas empurravam a
 largura para ~2.130 px, e era isso que obrigava o `zoom: 0.8`.
 
-Caixa que mistura **Camarote e comum** continua com os rótulos na linha: as
-quatro colunas do meio mudam de significado ali, e um cabeçalho único mentiria
-para metade das linhas.
+Em grupos com **Camarote e modelos comuns**, cada linha mostra os rótulos
+acima dos valores. Os campos de 82 px exibem Q_CAM, L_CAM, C_INI e Bloco
+para Camarote e QTD, NI, NF e Bloco para os demais modelos. Grupos de um
+único tipo mantêm o cabeçalho e as colunas numéricas de 72 px.
+
+Em 17/12/2026, a consulta da O.S. 26506 confirmou os valores do modelo
+1013155. Os rótulos laterais ocupavam toda a área de alguns números.
+A correção para a web e o NewProd 1.4.33 preserva os valores, os eventos e a trava de edição.
+O teste em Chromium reproduziu o corte e conferiu os oito campos em filas
+de 1280, 1500 e 1920 px. Após a publicação, conferir no modelo de referência
+Q_CAM 1, L_CAM 50, C_INI 1 e Bloco 50. Se for preciso reverter a mudança
+visual, preservar os dados do pedido e seguir a recuperação da versão descrita
+na seção de publicação.
 
 O resumo do produto passou a dizer **três** números — *Total, Impressas, Faltam* —
 no centro da linha. O nome da tinta no seletor de Cor calcula texto claro ou
