@@ -1,10 +1,12 @@
 # Portal do Cliente
 
-[Índice geral](../README.md) · Guia de consulta · Revisão de 14/12/2026
+[Índice geral](../README.md) · Guia de consulta · Revisão de 17/12/2026
 
 ## Conferir arte, nota, entrega e frete
 
 Confira separadamente a versão da arte, a origem da decisão e os recibos de nota e entrega. Uma indicação de correção pede a leitura das decisões correspondentes. Uma nova sessão ou uma aba antiga pode mostrar um estado diferente do gravado.
+
+**Revisão de 17/12/2026.** A [Lista de Arte](../05-Lista-de-Arte/README.md) usa a primeira interação no portal para indicar Em Aprovação. A aba de conferência aberta pelo painel ignora esse registro. O contador de acessos não comprova abertura pelo cliente.
 
 Na troca de endereço, confira a revisão do destino, a cotação e o estado das cobranças no Vibe. Um link de pagamento já distribuído exige conferência com o responsável pela cobrança. Preserve as parcelas já pagas. Nunca registre o token do cliente na evidência.
 

@@ -436,6 +436,9 @@ const { classificarPedidoNaArte } = new Function('state',
     + extrairConst('ARTE_COM_O_DESIGNER') + '\n'
     + extrair('pedidoSaiuDaArte') + '\n'
     + extrair('pedidoCancelado') + '\n'
+    + SCRIPT.match(/const STATUS_CORRIGIR_ARTE = [^;]+;/)[0] + '\n'
+    + extrair('normalizarStatusImpressao') + '\n'
+    + extrair('modeloEmCorrecaoDeArte') + '\n'
     + extrair('classificarPedidoNaArte')
     + '\nreturn { classificarPedidoNaArte };')(estadoArte);
 
@@ -444,7 +447,7 @@ const { classificarPedidoNaArte } = new Function('state',
 function classificarComArte(statusDaArte, extra) {
     extra = extra || {};
     estadoArte.todasArtes = [{ id_int: 900, status: statusDaArte, entrega_dados: extra.entrega || null }];
-    estadoArte.modelosGlobais = {};
+    estadoArte.modelosGlobais = {900:extra.modelos || []};
     estadoArte.osItens = {};
     estadoArte.linksCliente = extra.link ? { 'os-900': 'https://exemplo/cliente/900-x' } : {};
     estadoArte.linksClienteData = extra.link
@@ -467,13 +470,12 @@ function classificarComArte(statusDaArte, extra) {
     ok(e.fila === 'fila' && e.statusCalculado === 'Em Arte', 'ARTE_EM_ANDAMENTO tambem', e);
 })();
 
-(function aPalavraOPOSTAContinuaValendo() {
-    const c = classificarComArte('AGUARDANDO_APROVACAO');
-    ok(c.fila === 'aprovacao', 'AGUARDANDO_APROVACAO vai para a Fila de Aprovacao', c);
-    ok(c.statusCalculado === 'Em Aprovação', 'e o badge diz "Em Aprovacao"', c);
-
-    const d = classificarComArte('AGUARD. APROVAÇÃO');
-    ok(d.fila === 'aprovacao', 'a forma com acento tambem', d);
+(function etapaAntigaNaoProvaAbertura() {
+    for (const status of ['AGUARDANDO_APROVACAO', 'AGUARD. APROVAÇÃO', 'Em Aprovação']) {
+        const c = classificarComArte(status, { modelos: [{status_arte:'PRONTO'}] });
+        ok(c.fila === 'aprovacao', 'etapa de envio permanece na fila de aprovação', c);
+        ok(c.statusCalculado === 'Enviar Arte', 'sem abertura ou envio comprovado, conserva Enviar Arte', c);
+    }
 })();
 
 (function oLinkExistirNaoMoveMaisOPedido() {
@@ -489,7 +491,7 @@ function classificarComArte(statusDaArte, extra) {
 (function quemMoveOPedidoEOClienteOlhar() {
     // `cliente_abriu_em` e' carimbado pelo banco no primeiro gesto do cliente na
     // tela do link. E' o unico sinal que significa "uma pessoa olhou".
-    const c = classificarComArte('AGUARDANDO', { link: true, abriu: '2026-08-31T18:00:00Z' });
+    const c = classificarComArte('AGUARDANDO', { link: true, abriu: '2026-08-31T18:00:00Z', modelos:[{status_arte:'PRONTO'}] });
     ok(c.fila === 'aprovacao', 'cliente olhou: vai para a Fila de Aprovacao', c);
     ok(c.statusCalculado === 'Em Aprovação', 'e o badge diz "Em Aprovacao"', c);
 
@@ -505,18 +507,18 @@ function classificarComArte(statusDaArte, extra) {
     // dois ainda dizem ENVIAR ARTE no instante em que o cliente abre -- que e' o
     // caso comum, porque ele abre logo depois de receber. Sem esta regra o badge
     // ficaria presa em "Enviar Arte" com o cliente ja olhando a arte.
-    const c = classificarComArte('ENVIAR ARTE', { link: true, abriu: '2026-08-31T18:00:00Z' });
+    const c = classificarComArte('ENVIAR ARTE', { link: true, abriu: '2026-08-31T18:00:00Z', modelos:[{status_arte:'PRONTO'}] });
     ok(c.statusCalculado === 'Em Aprovação', 'cliente olhou vence a palavra ENVIAR ARTE', c);
 
     // Mas a arte aprovada continua vencendo os dois: e' a pergunta anterior.
-    const d = classificarComArte('APROVADO', { link: true, abriu: '2026-08-31T18:00:00Z' });
+    const d = classificarComArte('APROVADO', { link: true, abriu: '2026-08-31T18:00:00Z', modelos:[{status_arte:'PRONTO'}] });
     ok(d.statusCalculado === 'Dados Pendentes', 'arte aprovada sem dados fica pendente', d);
 })();
 
 (function aArteProntaContinuaNaFilaDeAprovacao() {
     // O estagio 2 nao muda: arte pronta e' trabalho do atendente, e a linha dele
     // e' onde esta o botao de copiar o link.
-    const c = classificarComArte('ENVIAR ARTE', { link: true });
+    const c = classificarComArte('ENVIAR ARTE', { link: true, modelos:[{status_arte:'AGUARDANDO_CLIENTE'}] });
     ok(c.statusCalculado === 'Enviar Arte', 'ENVIAR ARTE continua com o badge "Enviar Arte"', c);
     ok(c.fila === 'aprovacao', 'e continua na Fila de Aprovacao', c);
 })();

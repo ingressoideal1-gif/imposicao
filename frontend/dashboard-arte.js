@@ -11,14 +11,14 @@
     const ROTULOS_FLUXO = {
         fila: 'Em Arte',
         pendente: 'Pendente',
-        aprovacao: 'Em Aprovação',
+        aprovacao: 'Fila de Aprovação',
         aprovados: 'Aprovados',
         concluidos: 'Prontos/aprovados no período'
     };
 
     let periodoDias = 7;
     const STATUS_DE_ARTE_PRONTA = new Set([
-        'ENVIAR ARTE', 'ARTE PRONTA',
+        'ENVIAR ARTE', 'ARTE ENVIADA', 'ARTE PRONTA',
         'EM APROVAÇÃO', 'EM APROVACAO', 'AGUARDANDO_APROVACAO',
         'AGUARD. APROVAÇÃO', 'AGUARD. APROVACAO',
         'DADOS PENDENTES', 'APROVADO', 'APROVADA',

@@ -84,6 +84,8 @@ function montar({ erro, vazio, status = 'NOVO', semLink = false, aprovado = fals
             x.state.modelosGlobais[900] = [{ status_arte: 'AGUARDANDO' }];
             x.state.todasArtes[0].entrega_dados = null;
             x.state.linksClienteData[x.os.id] = { cliente_abriu_em: null };
+            assert.equal(x.ctx.classificarPedidoNaArte(x.os).fila, 'fila', 'modelo AGUARDANDO ainda está com o designer');
+            x.state.modelosGlobais[900][0].status_arte = 'AGUARDANDO_CLIENTE';
             assert.equal(x.ctx.classificarPedidoNaArte(x.os).fila, 'aprovacao');
             x.state.linksClienteData[x.os.id].cliente_abriu_em = '2026-09-25T15:00:00Z';
             assert.equal(x.ctx.classificarPedidoNaArte(x.os).statusCalculado, 'Em Aprovação');

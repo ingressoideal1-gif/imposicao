@@ -1190,7 +1190,8 @@ function checkClienteRoute() {
 let _marcaDeVistoJaEnviada = false;
 
 function armarMarcaDeQueOClienteOlhou() {
-    if (_marcaDeVistoJaEnviada) return;
+    // A aba nomeada pelo painel é usada para conferência interna.
+    if (_marcaDeVistoJaEnviada || window.name === 'cliente-ideal') return;
 
     const gestos = [
         ['scroll',      { once: true, passive: true }],

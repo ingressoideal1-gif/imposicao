@@ -1,12 +1,31 @@
 # Lista de Arte
 
-[Índice geral](../README.md) · Guia de consulta · Revisão de 15/12/2026
+[Índice geral](../README.md) · Guia de consulta · Revisão de 17/12/2026
 
 ## Entender o cartão, as correções e as prévias
 
 Compare o status de `pedidos_artes`, os modelos e a etapa do link ativo. Identifique a ação de correção e sua origem registrada. O rótulo `REPROVADA_CLIENTE` sozinho não identifica quem pediu a mudança. Uma recarga deve recuperar o que foi salvo.
 
 Confira o ID, a cor, a numeração e as referências de frente e verso. Uma amostra renderizada pode existir sem o PDF da face. Para arte nativa, confira a [Ponte](../09-Ponte-Corel-TraceDraw/README.md). Se houver conflito de revisão, reabra o pedido e confira os modelos antes de repetir a ação.
+
+## Status do link de aprovação
+
+Revisão de 17/12/2026 sobre a base `16ec518b`. A [Fila de Aprovação](../../frontend/script.js) agrupa as etapas abaixo. O nome da fila, por si só, não indica abertura pelo cliente.
+
+| Status | Critério |
+|---|---|
+| Em Arte | Falta concluir um modelo ou ainda não há modelos. Um status geral de envio não libera o pedido. |
+| Enviar Arte | A arte está pronta para compartilhar e falta o registro de envio do link. Copiar o endereço ou enviar apenas imagens no corpo do e-mail não registra o envio do link. |
+| Arte Enviada (azul) | O ChatGuru confirmou a execução do diálogo, informou o envio da mensagem legada ou o SMTP aceitou o e-mail com o link. O aceite não comprova entrega ou leitura. |
+| Em Aprovação | O portal registrou a primeira interação com o link, mesmo se o atendimento o compartilhou por fora do painel. |
+
+O retorno explícito ao designer, a alteração solicitada, a correção de produção, a aprovação parcial entre modelos concluídos e as pendências de dados mantêm suas regras. A prévia na aba interna do painel não registra abertura. O link público aberto fora dessa aba não identifica a pessoa que interagiu.
+
+**Servidor em produção em 17/12/2026.** Após o [PR 424](https://github.com/ingressoideal1-gif/imposicao/pull/424), a migração [arte_link_envio.sql](../../sql/arte_link_envio.sql) foi aplicada em transação. A releitura confirmou 3.421 links e nenhum envio retroativo. A função `painel` v295 ficou ativa com JWT, 26 fontes conferidas, HTTP 204 nas duas origens e HTTP 401 sem sessão. O SQL inclui `pedidos_links_cliente.arte_enviada_em` e restringe o registro do aceite ao servidor. A classificação é visual e preserva o vocabulário do ERP. Uma nova versão limpa a marca. A mudança não preenche envios antigos nem reescreve o histórico das filas. Se o provedor aceitar e faltar a marca, conferir o envio antes de repetir.
+
+**Evidência local.** O cenário de cinco modelos prontos e um pendente fica em Em Arte. O teste `tests/card_arte_alteracao.mjs` cobre troca de versão, abertura, permissões e reenvio. O teste `tests/tempo_etapas_sql.cjs` confirmou 3.240 classificações na tela e no PostgreSQL em memória. A suíte Deno passou nos 502 testes. A publicação web depende do PR do frontend e da conferência dos arquivos nos dois domínios. No aceite, conferir após recarga em outra estação as três etapas da mesma versão e repetir após correção. Nenhum envio real faz parte desses testes.
+
+**Recuperação.** Retornar a web para a versão anterior e restaurar o código da função `painel` v294, conferido na base `c1362c2d`. Preservar os registros de envio. Se necessário, restaurar a definição anterior conferida de `imposition_card_arte_calcular` sem apagar dados.
 
 ## Conferir a demora na abertura
 

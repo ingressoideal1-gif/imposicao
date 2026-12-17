@@ -21,17 +21,13 @@ function ambiente(id = 'vibe_11') {
         clearAmostrasOS:()=>{ctx.fechamentos++;state.amostrasOSAtivo=null;},showView:()=>{},
         toast:msg=>avisos.push(msg),mostrarSucessoEnvioEmail:(to,origem,callback)=>popups.push({callback}),
         requisitarEmail:async(acao,dados)=>{envios.push(dados);if(ctx.recusarEmail)throw Error('SMTP recusou');},
-        supabaseClient:{from:tabela=>{
-            let payload;const filtros={};
-            const q={update:p=>{payload=p;return q;},select:()=>q,
-                eq:(k,v)=>{filtros[k]=v;return q;},in:()=>q,
-                then:resolve=>{
-                    if(!payload)return resolve({data:ctx.semLink?[]:[{id:'link-11'}]});
-                    writes.push({tabela,payload,filtros});
-                    const row={id:tabela==='pedidos_artes'?'arte-11':tabela==='pedidos_links_cliente'?'link-11':id,...payload};
-                    resolve({data:ctx.semConfirmacao?[]:[row]});
-                }};return q;
-        }}
+        buscarLinkClienteAtivo:async os_id=>{
+            if(ctx.semConfirmacao)throw Error('Leitura indisponível');
+            return ctx.semLink ? null : {os_id,arte_enviada_em:'recibo',cliente_abriu_em:state.linksClienteData[id].cliente_abriu_em};
+        },
+        memorizarLinkCliente:(osId,n,link)=>{state.linksClienteData[osId]=link;},
+        classificarPedidoNaArte:()=>({statusCalculado:'Em Aprovação'}),
+        supabaseClient:{from:tabela=>{writes.push(tabela);throw Error('Escrita indevida');}}
     });
     vm.runInContext('let emailUltimoEnvioAceito = null;\n'+[
         'atualizarPedidoArteConfirmado','concluirEnvioLinkParaAtendimento','enviarMensagemEmailCliente'
@@ -42,12 +38,13 @@ function ambiente(id = 'vibe_11') {
     for(const modo of ['link','artes_corpo']) {
         const c=ambiente();
         await c.enviarMensagemEmailCliente({os_id:'vibe_11',modo,to:'cliente@example.com'});
-        assert.equal(c.state.ordens[0].status,'Enviar Arte');
-        assert.equal(c.state.todasArtes[0].status,'Enviar Arte');
+        assert.equal(c.state.ordens[0].status,'Em Arte');
+        assert.equal(c.state.todasArtes[0].status,'Em Arte');
         assert.equal(c.state.todasArtes[0].entrega_dados,'APROVADO');
-        assert.equal(c.state.linksClienteData.vibe_11.cliente_abriu_em,null);
+        assert.equal(c.state.linksClienteData.vibe_11.cliente_abriu_em,'anterior');
+        assert.equal(c.state.linksClienteData.vibe_11.arte_enviada_em,modo==='link'?'recibo':undefined);
         assert.equal(c.fechamentos,1);
-        assert.equal(c.writes.length,2);
+        assert.equal(c.writes.length,0);
     }
     const falha=ambiente();falha.recusarEmail=true;
     await assert.rejects(()=>falha.enviarMensagemEmailCliente({os_id:'vibe_11'}),/SMTP/);
@@ -60,14 +57,14 @@ function ambiente(id = 'vibe_11') {
     retry.semConfirmacao=false;
     await retry.popups[0].callback();
     assert.equal(retry.envios.length,1);
-    assert.equal(retry.state.ordens[0].status,'Enviar Arte');
+    assert.equal(retry.state.ordens[0].status_calculado,'Em Aprovação');
     const outro=ambiente();outro.state.amostrasOSAtivo='vibe_99';
     await outro.enviarMensagemEmailCliente({os_id:'vibe_11'});
     assert.equal(outro.state.amostrasOSAtivo,'vibe_99');
     const local=ambiente('os-local');local.semLink=true;
     await local.enviarMensagemEmailCliente({os_id:'os-local',modo:'artes_corpo'});
-    assert.equal(local.writes.at(-1).tabela,'producao_ordens_servico');
-    assert.equal(local.writes.at(-1).filtros.id,'os-local');
+    assert.equal(local.writes.length,0);
+    assert.equal(local.fechamentos,1);
     const aprovado=ambiente();aprovado.state.ordens[0].status='APROVADO';
     await aprovado.enviarMensagemEmailCliente({os_id:'vibe_11'});
     assert.equal(aprovado.writes.length,0);
@@ -75,6 +72,6 @@ function ambiente(id = 'vibe_11') {
     whatsapp.state.linksClienteData.vibe_11.cliente_abriu_em='2026-11-06T12:00:00Z';
     await whatsapp.concluirEnvioLinkParaAtendimento('vibe_11',true);
     assert.equal(whatsapp.state.linksClienteData.vibe_11.cliente_abriu_em,'2026-11-06T12:00:00Z');
-    assert.equal('cliente_abriu_em' in whatsapp.writes.find(w=>w.tabela==='pedidos_links_cliente').payload,false);
-    console.log('OK: ambos os modos retornam para Enviar Arte; falha, retry sem reenvio, OS local e troca de pedido');
+    assert.equal(whatsapp.writes.length,0);
+    console.log('OK: preserva abertura e modelos, distingue link e corpo, retoma sem reenvio, OS local e troca de pedido');
 })().catch(e=>{console.error(e);process.exitCode=1;});

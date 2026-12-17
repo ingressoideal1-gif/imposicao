@@ -33,7 +33,7 @@ function fn(name) {
                 window.state = { ordens: [{ id: 'vibe_1', numero: 1, status: 'Em Alteração' }],
                     todasArtes: [{ id_int: 1, status: 'Em Alteração' }],
                     modelosGlobais: { 1: [{ id: 1, status_arte: 'REPROVADA_CLIENTE' }] },
-                    linksClienteData: { vibe_1: { status_arte: 'Em Alteração' } } };
+                    linksClienteData: { vibe_1: { status_arte: 'Em Alteração', arte_enviada_em:'anterior', cliente_abriu_em:'anterior' } } };
                 window.supabaseClient = { rpc: window.transport, from() { throw Error('PATCH direto proibido'); } };
                 window.overrides = [];
                 window.gravarStatusOverride = (...args) => overrides.push(args);
@@ -61,6 +61,8 @@ function fn(name) {
         assert.equal(status, 'Enviar Arte');
         assert.equal(await pages[0].evaluate(() => overrides.length), 0, 'conflito nao anuncia sucesso local');
         assert.equal(await pages[1].evaluate(() => state.linksClienteData.vibe_1.arte_pronta_em), '2026-01-01T12:00:00Z');
+        assert.equal(await pages[1].evaluate(() => state.linksClienteData.vibe_1.arte_enviada_em), null);
+        assert.equal(await pages[1].evaluate(() => state.linksClienteData.vibe_1.cliente_abriu_em), null);
         // Uma resposta sem recibo tambem nao pode virar sucesso.
         await pages[1].evaluate(() => { supabaseClient.rpc = async () => ({ data: null }); });
         const missing = await pages[1].evaluate(async () => {
