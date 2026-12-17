@@ -1,12 +1,19 @@
 # NewProd
 
-[Índice geral](../README.md) · Guia de consulta · Revisão de 14/12/2026
+[Índice geral](../README.md) · Guia de consulta · Revisão de 17/12/2026
 
 ## Identificar o executável, a porta e a versão efetiva
 
 O produto oficial é `NewProd.exe`, iniciado por `agent_oficial.py` em `127.0.0.1:9001`. O agente original usava a porta 9000. O Piloto independente também usou 9001. Confira executável, canal, versão ativa e identidade da estação em conjunto.
 
 Compare fonte, pacote, manifesto liberado para a estação e versão em execução. Preserve os pedidos preparados e a identidade da fila ao migrar. Evite dois consumidores da mesma fila. Antes de reiniciar, confira ociosidade e trabalhos em andamento.
+
+## Prévia dos modelos
+
+Em 17/12/2026, o usuário aprovou a nova visualização do NewProd 1.4.32.
+Ao abrir um modelo, a tela mostra uma peça. Use **Visualizar montagem** para
+conferir a folha inteira. O [guia do Pedido](../tela_do_pedido.md) registra
+o aceite e a validação técnica dos 70 modelos da O.S. 26506.
 
 ## Onde conferir
 
