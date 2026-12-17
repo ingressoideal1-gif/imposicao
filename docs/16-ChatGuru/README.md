@@ -1,12 +1,14 @@
 # ChatGuru e atendimento
 
-[Índice geral](../README.md) · Guia de consulta · Revisão de 16/12/2026
+[Índice geral](../README.md) · Guia de consulta · Revisão de 17/12/2026
 
 ## Conferir o comprador e evitar envio duplicado
 
 Confirme o comprador do pedido no Vibe e a conversa correspondente. Um contato mostrado no painel serve para conferência. O envio requer a conversa validada. Evite divulgar números, diálogos privados ou links individuais nos registros.
 
 Em falha, compare reserva, tentativa e retorno do provedor antes de repetir. Verifique a fila compartilhada e a identidade do envio. Diferencie o diálogo de aprovação de um envio de texto e de uma confirmação de entrega.
+
+**Aprovação de arte no servidor em 17/12/2026.** A [Lista de Arte](../05-Lista-de-Arte/README.md) distingue o aceite do link pelo provedor da interação no portal. O diálogo de entrega não registra envio de arte.
 
 ## Diálogo Motoboy
 

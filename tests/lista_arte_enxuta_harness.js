@@ -66,7 +66,9 @@ function classificador(state) {
 const VAZIO = { ordens: [], todasArtes: [], modelosGlobais: {}, osItens: {}, linksCliente: {} };
 
 (function cadaPedidoCaiNoCardCerto() {
-    const api = classificador(VAZIO);
+    const api = classificador({...VAZIO, modelosGlobais: {
+        3: [{status_arte:'PRONTO'}], 4: [{status_arte:'AGUARDANDO_CLIENTE'}]
+    }});
     const fila = os => api.classificarPedidoNaArte(os).fila;
 
     ok(fila({ numero: 1, status: 'EM ARTE' }) === 'fila', 'pedido em arte fica em Em Arte');
@@ -121,6 +123,7 @@ const VAZIO = { ordens: [], todasArtes: [], modelosGlobais: {}, osItens: {}, lin
         'link gerado e cliente sem olhar: o pedido continua com o designer');
 
     const olhou = classificador(Object.assign({}, VAZIO, {
+        modelosGlobais: {9:[{status_arte:'AGUARDANDO_CLIENTE'}]},
         linksCliente: { 'os-9': 'abc' },
         linksClienteData: { 'os-9': { cliente_abriu_em: '2026-08-31T18:00:00Z' } }
     }));
@@ -150,7 +153,7 @@ const VAZIO = { ordens: [], todasArtes: [], modelosGlobais: {}, osItens: {}, lin
             { id: 'd', numero: 104, status_interno: 'EM PRODUCAO' },
         ],
         todasArtes: [], modelosGlobais: {}, osItens: {
-            a: [{}, {}], b: [{}], c: [{}, {}, {}], d: [{}, {}, {}, {}],
+            a: [{}, {}], b: [{}], c: Array.from({length:3}, () => ({amostra_status:'PRONTO'})), d: [{}, {}, {}, {}],
         }, linksCliente: {},
     };
     const api = classificador(state);

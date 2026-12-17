@@ -27218,7 +27218,7 @@ async function carregarPedidoPesquisado(numero) {
             lerDadosLista(vibeClient.from('produtos_proposta').select('*')
                 .eq('id_int', numero).order('created_at', { ascending: false }), 'produtos do pedido'),
             temSessao ? lerDadosLista(supabaseClient.from('pedidos_links_cliente')
-                .select('os_id, numero_pedido, token, status_arte, arte_pronta_em, cliente_abriu_em')
+                .select('os_id, numero_pedido, token, status_arte, arte_pronta_em, arte_enviada_em, cliente_abriu_em')
                 .eq('os_id', `vibe_${numero}`).eq('ativo', true), 'links do pedido') : { data: [] }
         ]);
         if (artes.error) throw artes.error;
@@ -27599,7 +27599,7 @@ async function carregarLinksExistentes(exigirSucesso = false) {
         const data = [];
         for (let inicio = 0; ; inicio += 500) {
             const pagina = await lerDadosLista(supabaseClient.from('pedidos_links_cliente')
-                .select('os_id, numero_pedido, token, status_arte, arte_pronta_em, cliente_abriu_em')
+                .select('os_id, numero_pedido, token, status_arte, arte_pronta_em, arte_enviada_em, cliente_abriu_em')
                 .eq('ativo', true).order('id').range(inicio, inicio + 499), 'links');
             if (pagina.error) {
                 if (pagina.error.code === '42P01' && inicio === 0) return;
@@ -29146,6 +29146,7 @@ function getStatusBadge(status) {
         'Corrigir Arte':       { icon: '🎨', bg: '#f59e0b', label: 'Corrigir Arte' },
         'Arte Pronta':         { icon: '✅', bg: '#8b5cf6', label: 'Arte Pronta' },
         'Enviar Arte':         { icon: '📤', bg: '#f59e0b', label: 'Enviar Arte' },
+        'ARTE ENVIADA':        { icon: '📨', bg: '#3b82f6', label: 'Arte Enviada' },
         'EM APROVAÇÃO':        { icon: '⏳', bg: '#8b5cf6', label: 'Em Aprovação' },
         'EM APROVACAO':        { icon: '⏳', bg: '#8b5cf6', label: 'Em Aprovação' },
         'DADOS PENDENTES':     { icon: '📋', bg: '#f59e0b', label: 'Dados Pendentes' },
@@ -31461,6 +31462,7 @@ async function confirmarTransicaoDaArte(numero, acao, modelo = null, observacao 
             state.linksClienteData[os.id].status_arte = 'Enviar Arte';
             state.linksClienteData[os.id].cliente_abriu_em = null;
             state.linksClienteData[os.id].arte_pronta_em = recibo.arte_pronta_em;
+            state.linksClienteData[os.id].arte_enviada_em = null;
         }
     }
     window.OrigemAprovacao?.invalidar();
@@ -31518,7 +31520,7 @@ const ARTE_COM_O_DESIGNER = ['AGUARDANDO', 'EM ARTE', 'ARTE_EM_ANDAMENTO'];
  * `fila` é o card da Lista de Arte em que ele aparece:
  *   'fila'       → Em Arte            (o trabalho do designer ainda está aberto)
  *   'pendente'   → Pendente           (o atendimento precisa corrigir dados ou fornecer informação)
- *   'aprovacao'  → Fila de Aprovação  (foi para o cliente e aguarda resposta)
+ *   'aprovacao'  → Fila de Aprovação  (pronta para envio, enviada ou em análise)
  *   'aprovados'  → Fila de Aprovados  (arte E dados de entrega aprovados)
  *   'concluidos' → Pedidos Concluídos (já saiu da arte para a produção)
  *
@@ -31553,46 +31555,29 @@ function classificarPedidoNaArte(os, indices) {
 
     const isApprovedCalculado = ARTE_APROVADOS.includes(osStatus) || ARTE_APROVADOS.includes(globalStatus) || todosModelosAprovados;
     const isEmAlteracaoCalculado = (ARTE_REPROVADOS.includes(osStatus) || ARTE_REPROVADOS.includes(globalStatus) || temItemReprovado) && !todosModelosAprovados;
-    const isEnviarArteCalculado = osStatus === 'ENVIAR ARTE' || osStatus === 'ARTE PRONTA' || globalStatus === 'ENVIAR ARTE' || globalStatus === 'ARTE PRONTA';
-    // O que move o pedido para a Fila de Aprovação é o CLIENTE TER OLHADO — e
-    // não a existência do link.
-    //
-    // Até 31/08/2026 a pergunta aqui era "tem link?", e ela funcionava porque o
-    // link só nascia quando o atendente decidia mandar. A URL agora nasce na
-    // primeira carga da Lista de Arte, antes de haver arte pronta. Por isso a
-    // existência do link não pode mover o pedido para "Aguard. Aprovação".
-    //
-    // `cliente_abriu_em` é carimbado pelo BANCO, no primeiro gesto do cliente na
-    // tela do link, e zerado quando a arte é refeita. O contador `acessos` não
-    // serve: a prévia do WhatsApp busca a URL sozinha para montar o cartão da
-    // mensagem, e isso somaria um acesso no instante do envio.
-    // Ver `sql/link_marca_quando_o_cliente_abre.sql`.
-    const dadosDoLink = (state.linksClienteData && state.linksClienteData[os.id]) || null;
+    // O status agregado pode ter sido gravado antes da conclusão do último modelo.
+    // Usar o status persistido e só recorrer à amostra nos itens locais sem esse campo.
+    const incompleto = (!modelosGlobaisOS.length && !isApprovedCalculado) || modelosGlobaisOS.some(m => {
+        const s = String(m.status_arte ?? m.amostra_status ?? '').trim().toUpperCase();
+        return !ARTE_APROVADOS.includes(s) && !['PRONTO', 'AGUARDANDO_CLIENTE'].includes(s);
+    });
+    const dadosDoLink = state.linksClienteData?.[os.id];
     const clienteAbriuOLink = !!(dadosDoLink && dadosDoLink.cliente_abriu_em);
-
+    const emEnvio = ARTE_EM_APROVACAO.includes(osStatus) || ARTE_EM_APROVACAO.includes(globalStatus);
     let statusCalculado;
-    // Uma alteracao pendente prevalece sobre o envio/aprovacao do ciclo anterior.
     if (isEmAlteracaoCalculado) {
         statusCalculado = 'Em Alteração';
+    } else if (incompleto && !pedidoSaiuDaArte(os)) {
+        statusCalculado = 'Em Arte';
     } else if (isApprovedCalculado) {
         statusCalculado = 'Aprovada';
-    } else if (isEnviarArteCalculado && !clienteAbriuOLink) {
-        // `&& !clienteAbriuOLink`: o cliente ter olhado vence a palavra.
-        //
-        // Sem isso o badge ficaria preso em "Enviar Arte" depois de o cliente
-        // abrir: o `os.status` vem do adiantamento local (`vibe_status_overrides`,
-        // que vale 5 minutos) e da coluna `status_arte` do link, e os dois podem
-        // ainda dizer ENVIAR ARTE no instante em que o cliente abre — o que é
-        // justamente o caso comum, porque ele abre logo depois de receber.
-        //
-        // A arte aprovada continua vencendo os dois: ela é a pergunta anterior.
-        statusCalculado = 'Enviar Arte';
-    } else if (clienteAbriuOLink || ARTE_EM_APROVACAO.includes(osStatus) || ARTE_EM_APROVACAO.includes(globalStatus)) {
+    } else if (clienteAbriuOLink) {
         statusCalculado = 'Em Aprovação';
+    } else if (dadosDoLink?.arte_enviada_em && dadosDoLink.arte_pronta_em) {
+        statusCalculado = 'Arte Enviada';
+    } else if (emEnvio) {
+        statusCalculado = 'Enviar Arte';
     } else if (ARTE_COM_O_DESIGNER.includes(osStatus) || ARTE_COM_O_DESIGNER.includes(globalStatus)) {
-        // Depois do ramo de aprovação de propósito: se alguém gerou o link do
-        // cliente, a arte saiu daqui, mesmo que a palavra do ERP não tenha
-        // acompanhado. Sem link, `AGUARDANDO` é trabalho do designer.
         statusCalculado = 'Em Arte';
     } else {
         statusCalculado = os.status || 'Em Arte';
@@ -31615,11 +31600,11 @@ function classificarPedidoNaArte(os, indices) {
     if (entregaStatus === 'CORRIGIR') statusCalculado = 'Corrigir Dados';
     else if (isPendenteInformacao) statusCalculado = 'Pendente Informação';
     else if (isArteAprovada) statusCalculado = isEntregaAprovada ? 'APROVADO' : 'Dados Pendentes';
-    else if (!isEmAlteracaoCalculado && temArteAprovada) statusCalculado = 'Apr Parcial';
+    else if (!incompleto && !isEmAlteracaoCalculado && temArteAprovada) statusCalculado = 'Apr Parcial';
 
     const isTotalmenteAprovado = statusCalculado === 'APROVADO';
     const isPendenteFila = ['Corrigir Dados', 'Pendente Informação'].includes(statusCalculado);
-    const isEmAprovacaoFila = ['Enviar Arte', 'Em Aprovação', 'Arte Pronta', 'Dados Pendentes', 'Apr Parcial'].includes(statusCalculado);
+    const isEmAprovacaoFila = ['Enviar Arte', 'Arte Enviada', 'Em Aprovação', 'Arte Pronta', 'Dados Pendentes', 'Apr Parcial'].includes(statusCalculado);
 
     // O cancelado vem ANTES de tudo: nenhum estágio de arte o traz de volta
     // para a fila do designer, e o badge diz o que ele é. Sem esta linha ele
@@ -32750,6 +32735,7 @@ function renderOrdens() {
                 'REPROVADA_CLIENTE': 'Em Alteração',
                 'ENVIAR ARTE': 'Enviar Arte',
                 'ARTE PRONTA': 'Enviar Arte',
+                'ARTE ENVIADA': 'Arte Enviada',
                 'AGUARD. APROVACAO': 'Em Aprovação',
                 // `AGUARDANDO` é a arte esperando o DESIGNER, e não o cliente —
                 // ver `ARTE_COM_O_DESIGNER`. O filtro tem de concordar com o
@@ -33173,7 +33159,7 @@ function renderOrdens() {
                                 // ── Botões por status ──
                                 const isReprovada = stUp === 'REPROVADA' || stUp === 'REPROVADO' || stUp === 'REPROVADA_CLIENTE';
                                 const isAprovada = stUp === 'APROVADA' || stUp === 'APROVADO' || stUp === 'APROVADA_CLIENTE' || stUp === 'LIBERADA' || stUp === 'ARTE_APROVADA' || stUp === 'ARTE APROVADA' || stUp === 'DADOS PENDENTES';
-                                const isArtePronta = st === 'Arte Pronta' || st === 'Enviar Arte' || st === 'Enviar ARTE';
+                                const isArtePronta = st === 'Arte Enviada' || st === 'Arte Pronta' || st === 'Enviar Arte' || st === 'Enviar ARTE';
                                 const isAlterado = stUp === 'EM ALTERAÇÃO' || stUp === 'EM ALTERACAO' || st === 'Em Alteração';
 
                                 // 1) Botão de link
@@ -35580,7 +35566,7 @@ async function prepararRestauracaoDeArte(osId, aindaAtual, catalogosProntos) {
             .order('created_at', { ascending: false }), 'artes do pedido'),
         lerDadosLista(temSessaoDoSupabase(), 'sessão').then(temSessao => temSessao && aindaAtual()
             ? lerDadosLista(supabaseClient.from('pedidos_links_cliente')
-                .select('os_id, numero_pedido, token, status_arte, arte_pronta_em, cliente_abriu_em')
+                .select('os_id, numero_pedido, token, status_arte, arte_pronta_em, arte_enviada_em, cliente_abriu_em')
                 .eq('os_id', id).eq('ativo', true).order('id'), 'link do pedido')
             : { data: [] })
     ]).then(async resultados => {
@@ -44024,7 +44010,7 @@ window.garantirLinhaDePedidoArte = garantirLinhaDePedidoArte;
 async function buscarLinkClienteAtivo(osId) {
     const { data, error } = await supabaseClient
         .from('pedidos_links_cliente')
-        .select('id, os_id, numero_pedido, token, ativo, status_arte, arte_pronta_em, cliente_abriu_em')
+        .select('id, os_id, numero_pedido, token, ativo, status_arte, arte_pronta_em, arte_enviada_em, cliente_abriu_em')
         .eq('os_id', osId)
         .eq('ativo', true)
         .maybeSingle();
@@ -44068,7 +44054,7 @@ async function getOrCreateLinkCliente(osId, numero, etapaInicial = null) {
                 ativo: true,
                 status_arte: etapaInicial || (os ? (os.status || 'Enviar Arte') : 'Enviar Arte')
             })
-            .select('id, os_id, numero_pedido, token, ativo, status_arte, arte_pronta_em, cliente_abriu_em')
+            .select('id, os_id, numero_pedido, token, ativo, status_arte, arte_pronta_em, arte_enviada_em, cliente_abriu_em')
             .single();
         if (error) {
             if (error.code !== '23505') throw error;
@@ -44144,30 +44130,8 @@ function garantirLinksDosPedidosNaListaArte() {
 window.garantirLinksDosPedidosNaListaArte = garantirLinksDosPedidosNaListaArte;
 
 async function abrirLinkClienteEAtualizarStatus(osId, numero, linkUrl) {
-    const novoStatus = 'Aguard. Aprovação';
-    const host = CLIENTE_BASE_URL;
-    const finalUrl = linkUrl || `${host}/cliente.html?os=${osId}`;
-
-    // Sempre a MESMA aba do cliente — modal de email é aberto SOMENTE quando o
-    // usuário clicar no ícone ✉️ separado na linha do pedido (não automaticamente)
-    window.open(finalUrl, ABA_DO_CLIENTE);
-
-    // 2. Atualizar status e recarregar em segundo plano
-    const os = state.ordens ? state.ordens.find(o => o.id === osId) : null;
-    if (os && os.status !== 'Aprovada' && os.status !== 'APROVADO') {
-        os.status = novoStatus;
-        os.status_calculado = novoStatus;
-        gravarStatusOverride(osId, novoStatus);
-
-        if (typeof supabaseClient !== 'undefined' && supabaseClient) {
-            if (osId.startsWith('vibe_')) {
-                await supabaseClient.from('pedidos_links_cliente').update({ status_arte: novoStatus }).eq('os_id', osId);
-            } else {
-                await supabaseClient.from('producao_ordens_servico').update({ status: novoStatus }).eq('id', osId);
-            }
-        }
-        loadOrdens();
-    }
+    // Abrir para conferência interna não é uma ação do cliente.
+    window.open(linkUrl || CLIENTE_BASE_URL + '/cliente.html?os=' + osId, ABA_DO_CLIENTE);
 }
 window.abrirLinkClienteEAtualizarStatus = abrirLinkClienteEAtualizarStatus;
 window.enviar_link = function(osId, numero) { return gerarLinkCliente(osId, numero); };
@@ -44201,53 +44165,26 @@ async function abrirEmailArtesCorpoBanner() {
 }
 window.abrirEmailArtesCorpoBanner = abrirEmailArtesCorpoBanner;
 
-// Depois do aceite do e-mail, devolver a arte ao atendimento. Não alterar os
-// modelos nem regredir pedidos que já saíram da arte.
-async function concluirEnvioLinkParaAtendimento(osId, preservarAbertura = false) {
+// O provedor já aceitou a mensagem. Apenas reler o link: uma resposta atrasada
+// nunca pode promover modelos pendentes ou apagar a abertura do cliente.
+async function concluirEnvioLinkParaAtendimento(osId, comLink = true) {
     const os = state.ordens.find(o => o.id === osId);
-    if (!os) throw new Error('Pedido não encontrado. Atualize a lista para conferir o retorno.');
-    const itens = state.osItens[osId] || [];
-    if (pedidoCancelado(os) || pedidoSaiuDaArte(os) || itens.some(modeloEmCorrecaoDeArte)
-        || (itens.length > 0 && itens.every(modeloEstaAprovado))) return;
-    const numero = parseInt(os.numero || os.id_int, 10);
-    if (!await garantirLinhaDePedidoArte(numero)) throw new Error('Não foi possível preparar o registro da arte.');
-    const artes = await atualizarPedidoArteConfirmado(numero, { status: 'Enviar Arte' });
-    const { data: links, error: erroLinks } = await supabaseClient.from('pedidos_links_cliente')
-        .select('id').eq('os_id', osId).eq('ativo', true);
-    if (erroLinks) throw erroLinks;
-    if (!Array.isArray(links)) throw new Error('Não foi possível conferir o link do pedido.');
-    if (links.length) {
-        const { data, error } = await supabaseClient.from('pedidos_links_cliente')
-            .update(preservarAbertura ? { status_arte: 'Enviar Arte' } : { status_arte: 'Enviar Arte', cliente_abriu_em: null })
-            .eq('os_id', osId).eq('ativo', true).in('id', links.map(link => link.id))
-            .select('id, status_arte, cliente_abriu_em');
-        if (error) throw error;
-        if (!Array.isArray(data) || links.some(link => !data.some(row =>
-            row.id === link.id && row.status_arte === 'Enviar Arte' && (preservarAbertura || row.cliente_abriu_em === null)))) {
-            throw new Error('O banco não confirmou Enviar Arte no link do pedido.');
+    if (comLink && os) {
+        const link = await buscarLinkClienteAtivo(osId);
+        if (!link) throw new Error('Link ativo não encontrado. Atualize a lista.');
+        memorizarLinkCliente(osId, os.numero || os.id_int, link);
+        os.status_calculado = classificarPedidoNaArte(os).statusCalculado;
+        if (!link.arte_enviada_em && !link.cliente_abriu_em) {
+            toast('Envio aceito, mas sem registro para a versão atual. Confira antes de reenviar.', 'warning');
         }
     }
-    if (!osId.startsWith('vibe_')) {
-        const { data, error } = await supabaseClient.from('producao_ordens_servico')
-            .update({ status: 'Enviar Arte' }).eq('id', osId).select('id, status');
-        if (error) throw error;
-        if (!Array.isArray(data) || data.length !== 1 || data[0].id !== osId || data[0].status !== 'Enviar Arte') {
-            throw new Error('O banco não confirmou Enviar Arte na ordem de serviço.');
-        }
-    }
-    const anteriores = state.todasArtes || [];
-    state.todasArtes = anteriores.filter(arte => parseInt(arte.id_int, 10) !== numero)
-        .concat(artes.map(arte => ({ ...anteriores.find(anterior => anterior.id === arte.id), ...arte, id_int: numero })));
-    if (state.linksClienteData?.[osId]) {
-        Object.assign(state.linksClienteData[osId], preservarAbertura ? { status_arte: 'Enviar Arte' } : { status_arte: 'Enviar Arte', cliente_abriu_em: null });
-    }
-    gravarStatusOverride(osId, 'Enviar Arte');
-    os.status = 'Enviar Arte';
     if (window._activeEmailModalData?.osId === osId) fecharModalEnviarEmailCliente();
     // O envio pode terminar depois de o operador abrir outro pedido.
     if (state.amostrasOSAtivo === osId) {
         clearAmostrasOS();
         showView('view-lista-arte');
+    } else if (comLink && os && typeof renderOrdens === 'function') {
+        renderOrdens();
     }
 }
 
@@ -45125,9 +45062,10 @@ async function dispararEmailDiretoCliente() {
 async function enviarMensagemEmailCliente(dados, origem, aoConfirmar = null) {
     const assinatura = JSON.stringify(dados);
     if (assinatura === emailUltimoEnvioAceito) throw new Error('Esta mensagem já foi aceita pelo servidor. Confira o recebimento antes de preparar um novo envio.');
-    await requisitarEmail('enviar', dados);
+    const resultado = await requisitarEmail('enviar', dados);
     emailUltimoEnvioAceito = assinatura;
-    const concluir = aoConfirmar || (() => concluirEnvioLinkParaAtendimento(dados.os_id));
+    if (resultado?.envio_registrado === false) toast('E-mail aceito, mas o registro da versão falhou. Confira antes de reenviar.', 'warning');
+    const concluir = aoConfirmar || (() => concluirEnvioLinkParaAtendimento(dados.os_id, dados.modo !== 'artes_corpo'));
     try {
         await concluir();
     } catch (e) {
