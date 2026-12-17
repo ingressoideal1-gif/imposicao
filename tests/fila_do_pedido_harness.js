@@ -307,7 +307,10 @@ function cenario(quantos, comCamarote) {
     //
     // As quatro colunas do meio mudam de significado no CAMAROTE. Um cabecalho
     // so mentiria para metade das linhas.
-    await desenhar(cenario(6, true));
+    const misto = cenario(6, true);
+    Object.assign(misto.osItens['1'][0], { Q_CAM: 1, L_CAM: 50, C_INI: 1, qtd: 50 });
+    Object.assign(misto.osItens['1'][1], { qtd: 1000, num_inicial: 9001, num_final: 10000 });
+    await desenhar(misto);
     const misturada = await aba.evaluate(() => ({
         temCabecalho: !!document.querySelector('#ped-os-queue-body thead'),
         temRotulo: /Q_CAM/.test(document.querySelector('#ped-os-queue-body tbody tr').textContent),
@@ -315,6 +318,28 @@ function cenario(quantos, comCamarote) {
     ok(!misturada.temCabecalho && misturada.temRotulo,
        'caixa que mistura Camarote e comum volta aos rotulos na linha, sem cabecalho que mentiria',
        misturada);
+
+    // Um valor no DOM pode ficar invisível se o rótulo ocupar toda a célula.
+    for (const largura of [1280, 1500, 1920]) {
+        const leitura = await aba.evaluate(largura => {
+            document.getElementById('ped-os-queue').style.width = largura + 'px';
+            const tabela = document.querySelector('#ped-os-queue-body .table-responsive');
+            const ctx = document.createElement('canvas').getContext('2d');
+            const campos = [...tabela.querySelectorAll('tbody tr.fila-linha')].slice(0, 2)
+                .flatMap(tr => [...tr.querySelectorAll('input[type=number]')]).map(el => {
+                    const css = getComputedStyle(el);
+                    ctx.font = css.font;
+                    const livre = el.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
+                    return { valor: el.value, livre, cabe: livre >= ctx.measureText(el.value).width,
+                        travado: el.readOnly, visivel: el.checkVisibility() };
+                });
+            return { campos, rolagem: tabela.scrollWidth > tabela.clientWidth + 1 };
+        }, largura);
+        ok(leitura.campos.map(c => c.valor).join(',') === '1,50,1,50,1000,9001,10000,50',
+            'Camarote e modelo comum mantêm os oito números em ' + largura, leitura);
+        ok(leitura.campos.every(c => c.cabe && c.travado && c.visivel) && !leitura.rolagem,
+            'os números cabem sem rolagem e preservam a trava em ' + largura, leitura);
+    }
 
     // ── 6. Os seletores nascem com a opcao escolhida, e so ──────────────────
     //
