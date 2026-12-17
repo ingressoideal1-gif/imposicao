@@ -1,4 +1,5 @@
 /** E-mail de aprovação: identidade do painel, configuração somente na nuvem. */
+import { exigirArtePronta, registrarEnvioArte, type LinkArte } from "./arte_link_envio.ts";
 import { banco } from "./banco.ts";
 import { Recusa } from "./sessao.ts";
 import { layoutEmailArte } from "./email_artes_layout.ts";
@@ -83,6 +84,7 @@ export async function operarEmailArtes(
     throw new Recusa(503, "O envio de e-mail ainda não foi configurado na nuvem. Avise o administrador.");
   }
 
+  let linkArte: LinkArte | undefined;
   let mensagem: MensagemArte;
   if (acao === "testar") {
     // O destinatário do teste vem da sessão verificada, nunca do navegador.
@@ -103,7 +105,7 @@ export async function operarEmailArtes(
       let linhas;
       try {
         linhas = await (deps.consultar || banco)("GET",
-          `pedidos_links_cliente?os_id=eq.${encodeURIComponent(id)}&ativo=eq.true&select=os_id,numero_pedido,token&limit=2`);
+          `pedidos_links_cliente?os_id=eq.${encodeURIComponent(id)}&ativo=eq.true&select=os_id,numero_pedido,token,arte_pronta_em&limit=2`);
       } catch { throw new Recusa(503, "Não foi possível conferir o link de aprovação. Tente mais tarde."); }
       if (!Array.isArray(linhas) || linhas.length !== 1 || linhas[0].os_id !== id ||
           !/^[0-9]+$/.test(String(linhas[0].numero_pedido)) || !/^[a-zA-Z0-9]{6,12}$/.test(linhas[0].token)) {
@@ -119,6 +121,7 @@ export async function operarEmailArtes(
           typeof corpo.link_url !== "string" || !body.includes(corpo.link_url)) {
         throw new Recusa(409, "O link da mensagem não corresponde ao pedido. Reabra o envio pela Lista de Artes.");
       }
+      linkArte = linhas[0] as LinkArte;
       // Mesma fonte do orçamento no portal. Não recalcular preços a partir das artes.
       let propostas;
       try {
@@ -142,6 +145,7 @@ export async function operarEmailArtes(
       Object.assign(mensagem, layoutEmailArte(mensagem.text, estado.portal, estado.portal + caminho, String(linhas[0].numero_pedido), orcamento, vendedor, pagamento));
     }
   }
+  if (linkArte) await exigirArtePronta(deps.consultar || banco, linkArte);
   const referencia = crypto.randomUUID();
   try {
     await (deps.enviar || enviarSmtpArtes)(estado.config, mensagem);
@@ -152,5 +156,6 @@ export async function operarEmailArtes(
     throw new Recusa(502, "Não foi possível confirmar o envio. Confira o recebimento antes de tentar novamente.");
   }
   console.info(JSON.stringify({ evento: "email_artes", referencia, autor: quem.id, resultado: "aceito" }));
-  return { ok: true, referencia, message: "E-mail aceito pelo servidor de envio. Isso ainda não confirma a entrega na caixa de entrada." };
+  const envio_registrado = linkArte ? await registrarEnvioArte(deps.consultar || banco, linkArte) : undefined;
+  return { ok: true, referencia, envio_registrado, message: "E-mail aceito pelo servidor de envio. Isso ainda não confirma a entrega na caixa de entrada." };
 }

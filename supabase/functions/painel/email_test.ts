@@ -18,11 +18,15 @@ Deno.test("painel/email: sessão, grade, CORS Cloudflare, métodos e envio sem a
     Deno.env.get = (nome: string) => vars[nome];
     globalThis.fetch = ((_url: string | URL | Request, opcoes?: RequestInit) => {
       consultas++;
+      if (String(_url).endsWith("/rpc/imposition_arte_link_envio")) {
+        assert.equal(opcoes?.method, "POST");
+        return Promise.resolve(Response.json(true));
+      }
       assert.equal(opcoes?.method, "GET");
       const url = String(_url);
       let dados;
       if (url.includes("imposition_user_permissions?")) dados = permissoes ? [permissoes] : [];
-      else if (url.includes("pedidos_links_cliente?")) dados = [{ os_id: "vibe_11", numero_pedido: "11", token: "abc123" }];
+      else if (url.includes("pedidos_links_cliente?")) dados = [{ os_id: "vibe_11", numero_pedido: "11", token: "abc123", arte_pronta_em: "2026-12-17T12:00:00Z" }];
       else if (url.includes("propostas?id_int=eq.11&select=id_int,texto_whatsapp,vendedor&limit=2")) dados = [{id_int:11,texto_whatsapp:"Total: R$ 148,05"}];
       else if (url.includes("pedidos_modelos?id_int=eq.11&")) dados = [{ id: 1, nome_modelo: "Modelo", quantidade: 100 }];
       else throw new Error("consulta fora do contrato");
