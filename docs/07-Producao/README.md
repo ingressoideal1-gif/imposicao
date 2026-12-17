@@ -4,7 +4,7 @@
 
 ## Conferir montagem, geração e envio
 
-Na abertura, confira o item, as quantidades e a revisão preparada. Na montagem, valide saída, blocos, ordem, faces e dados variáveis. Compare a amostra com o PDF gerado. Para impressão reversa, confira a ordem global dos blocos e das páginas.
+Na abertura, confira o item, as quantidades e a revisão preparada. A amostra exibe uma peça. Use **Visualizar montagem** para conferir a folha e **Voltar à amostra** para retornar à peça. Na montagem, valide saída, blocos, ordem, faces e dados variáveis. Compare a amostra com o PDF gerado. Para impressão reversa, confira a ordem global dos blocos e das páginas.
 
 Antes de reenviar, identifique o lote, os recibos do agente e a fila do Windows. Um arquivo aceito pelo spooler ainda exige confirmação de saída física. Registre o primeiro ponto de divergência para evitar repetir um lote inteiro.
 
