@@ -11,6 +11,53 @@ nele não muda nada para o operador. Quem for conferir alguma coisa, confira no
 
 ---
 
+## Prévia no NewProd em 17/12/2026
+
+O NewProd 1.4.32 usa a base oficial 1.4.31. Ao abrir um modelo,
+a janela mostra **Amostra**, a primeira peça ocupada da folha selecionada.
+O painel usa a arte de produção, a face e a numeração daquela posição.
+**Visualizar montagem** mostra a folha inteira e **Voltar à amostra**
+retorna à peça. Trocar de modelo volta à amostra. A opção **Cor e layout**
+mantém a antiga função da caixa AMOSTRA e só afeta o que se vê na tela.
+
+A combinação de artes, as capas, as contracapas e o Refazer continuam com
+a folha completa. Os dois modos calculam a mesma distribuição, os totais
+e os limites de Refazer. É possível gerar ou imprimir a partir da amostra.
+A troca de visualização dispensa uma nova leitura da arte.
+
+A cada seleção, o agente continua conferindo e lendo o arquivo. A janela
+encerra os documentos anteriores de frente e verso e reutiliza o processo
+de leitura da frente (PDFWorker) na mesma revisão do pedido. Ao fechar,
+libera o leitor depois da última tarefa. A primeira página já desenhada
+pode ser reaproveitada quando coincidem pedido, revisão e SHA-256 da arte.
+O limite é de 32 imagens e 32 MiB de pixels, com descarte das menos usadas
+recentemente. O clique direto na mesma fila move a janela e o destaque.
+Edições e trocas de pedido mantêm a preparação da fila.
+
+O teste [em Chromium](../tests/previa_modelos_browser_harness.js) usa dados
+sintéticos por padrão. Execute `node tests/previa_modelos_browser_harness.js`
+com Puppeteer disponível. Ele verifica a permanência da linha, a alternância
+dos dois modos, a numeração de exemplo, as quantidades, os limites do Refazer,
+a mudança de revisão, seleções concorrentes e o fechamento durante a carga.
+
+Na conferência da O.S. 26506 em memória, os dois modos passaram nos 70 modelos
+com 30 PDFs reais e 40 reaproveitamentos. A montagem de uma coluna e sete
+linhas, com blocos de 50, alocou 32.500 células ao todo. A releitura confirmou
+os vínculos e parâmetros. A mediana da seleção até o desenho da amostra foi
+de 138,25 ms com um leitor novo por modelo e de 23,70 ms com um leitor por
+janela. Na segunda execução, o redesenho levou 2,35 ms para a amostra e
+2,40 ms para a montagem. O ganho principal veio do reaproveitamento do leitor.
+A entrega local dos arquivos foi simulada. O teste não mede rede, impressão,
+QR ou todos os campos variáveis reais.
+
+Para o aceite, repetir a sequência em uma estação afetada. Conferir a arte
+e o primeiro número, alternar as visualizações e medir do clique até a peça
+visível. A versão em execução precisa ser confirmada em cada estação.
+O pacote e os manifestos oficiais comprovam a distribuição. O aceite depende
+da conferência na estação. Para reverter, publicar a fonte anterior sob versão
+superior pelo fluxo oficial e conferir a adoção. A mudança dispensa migração
+e recuperação do banco.
+
 ## 1. A janela de visualização abre abaixo do modelo
 
 Antes, a janela morava num card no **fim da página**. O operador escolhia o
@@ -66,10 +113,8 @@ modelo carregado, e não existia estado neutro.
 Três regras vieram junto, todas por causa do lugar novo da janela:
 
 - **A prévia se apaga no instante do clique** (`limparPreviaEnquantoCarrega()`) e
-  diz que está montando. O carregamento é encadeado em 400/600/800 ms; sem
-  apagar, por quase um segundo a janela mostraria a folha do modelo *anterior*
-  debaixo do nome do modelo *novo* — e agora os dois estão a um centímetro um do
-  outro na tela.
+  informa que o modelo está carregando. Assim a arte anterior desaparece
+  antes que o cabeçalho passe a identificar o novo modelo.
 - **Modelo escondido pelo filtro fecha a janela.** É a mesma razão que já o
   tirava da marcação: o que sumiu da tela não pode continuar mandando na
   impressão.
@@ -80,7 +125,8 @@ Três regras vieram junto, todas por causa do lugar novo da janela:
 
 - **Cabeçalho** (`.ped-janela-cabecalho`): de que modelo é esta janela, e o selo
   da imposição — *"📄 20 folha(s) · 200 itens · a folha fecha certo, sem sobra"*.
-- **Esquerda** (`.ped-janela-esquerda`): Folha, Set, Parte, Face, AMOSTRA e as
+- **A coluna esquerda** (`.ped-janela-esquerda`) reúne a troca entre amostra e
+  montagem, Folha, Set, Parte, Face, Cor e layout e as
   **Opções do modelo** (modo de impressão sequencial/blocado, imprimir o número
   do modelo em cada item).
 - **Centro** (`.ped-janela-centro`): a prévia, com a largura inteira.

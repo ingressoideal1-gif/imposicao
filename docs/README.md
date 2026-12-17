@@ -28,6 +28,7 @@
 12. [Guia de Desenvolvimento Local](#guia-de-desenvolvimento-local)
 13. [NewProd e limites de arquivos por modelo](correcao-pdfs-grandes-2026-10-09.md)
 14. [NewProd e conferência de fotos compartilhadas](registro-2026-10-05-piloto-revisao-pedido.md)
+15. [NewProd e prévia dos modelos do pedido](tela_do_pedido.md)
 
 ---
 

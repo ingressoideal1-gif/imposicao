@@ -33611,6 +33611,8 @@ async function saveActiveOSItemField(field, value) {
         const itens = state.osItens[osId] || [];
         const item = itens.find(i => String(i.id) === String(itemId));
         if (item) {
+            const semMudancaNaFila = state.pedidoSelecaoCarregando?.manterFila
+                && String(item[field] ?? '') === String(value ?? '');
             item[field] = value;
             if (field === 'verso_tipo') {
                 item.verso = VersoDoModelo.temVerso(value);
@@ -33636,7 +33638,7 @@ async function saveActiveOSItemField(field, value) {
 
             // Re-renderizar filas para manter sincronizadas as tabelas de OS.
             // UMA vez por rajada -- ver `agendarRedesenhoDasFilas`.
-            agendarRedesenhoDasFilas();
+            if (!semMudancaNaFila) agendarRedesenhoDasFilas();
         }
     }
 }
@@ -33930,7 +33932,7 @@ async function carregarModeloParaImposicao(itemId, osId, switchTab = true, conte
     }, 800);
 
     // --- ATUALIZAR PAINEL DE ITENS OS ---
-    agendar(() => { renderImpOSQueue({ somenteLeitura: !!contexto.restaurandoNavegacao }); }, 600);
+    if (!contexto.manterFila) agendar(() => { renderImpOSQueue({ somenteLeitura: !!contexto.restaurandoNavegacao }); }, 600);
     
     // --- CARREGAR ARTE (PDF/IMAGEM) ---
     if (switchTab) agendar(async () => {
@@ -34161,6 +34163,7 @@ async function abrirImposicaoDoPedido(osId, numeroOS) {
     // Limpar seleções múltiplas de artes anteriores, e variáveis de arte
     if (state.selectedOSItems) state.selectedOSItems = [];
     state.pedArtFile = null;
+    if (state.pedArtPdfDoc) liberarPdfDaPrevia(state.pedArtPdfDoc);
     state.pedArtPdfDoc = null;
     state.impArtFile = null;
     state.impArtPdfDoc = null;
@@ -35104,7 +35107,7 @@ window.showView = function(viewId) {
             const pedPreview = document.getElementById('ped-preview-card-container');
             if (pedPreview) pedPreview.style.display = 'block';
 
-            if (typeof renderPedOSQueue === 'function') renderPedOSQueue();
+            if (!state.pedidoSelecaoCarregando?.manterFila && typeof renderPedOSQueue === 'function') renderPedOSQueue();
             if (typeof drawPedPreview === 'function') drawPedPreview();
         }
     }
