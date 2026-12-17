@@ -1,0 +1,321 @@
+diff --git a/laboratorio/tracedraw/amostra_numeracao.js b/laboratorio/tracedraw/amostra_numeracao.js
+--- a/laboratorio/tracedraw/amostra_numeracao.js
++++ b/laboratorio/tracedraw/amostra_numeracao.js
+@@ -16,21 +16,32 @@
+       if (!model || !original) throw Error('Numeração ausente');
+       const binding = data.vinculos.find(v => String(v.modelo_id) === g.id);
+       const bank = TeatroSnapshot.tem(model) ? TeatroSnapshot.banco(model) : BancoDoModelo.bancoDoModelo(binding, data.bancos);
+-      const num = BancoDoModelo.numeracaoResolvida(original, bank, binding?.csv_mapa, model);
++      let num = BancoDoModelo.numeracaoResolvida(original, bank, binding?.csv_mapa, model);
+       if (num.erro_banco_ticket) throw Error(num.erro_banco_ticket);
+-      if (num.csv_url && !Array.isArray(num.csv_data)) throw Error('Banco externo ainda não carregado');
++      const externalPending = num.csv_url && !Array.isArray(num.csv_data);
++      if (externalPending && !data.opening) throw Error('Banco externo ainda não carregado');
+       let rows = CsvEditor.fatiaDoModelo(num.csv_data || [], model.csv_selecao);
+       const columns = [...new Set((num.elements || []).filter(e => e.source === 'database' && !e.fixed).map(e => e.csv_column).filter(Boolean))];
+       if (columns.length && rows.length && columns.some(c => c in rows[0])) {
+         rows = rows.filter(r => columns.some(c => String(r[c] ?? '').trim() !== ''));
+       }
+-      const row = rows[0] || null;
+-      for (const el of num.elements || []) {
+-        if (el.source === 'database' && !el.fixed && (!row || !el.csv_column || !(el.csv_column in row))) throw Error('Primeira linha ou coluna do banco não confirmada');
+-        if (String(el.type).startsWith('TEATRO_') && (!row || !('Fila' in row) || !('Numero' in row))) throw Error('Banco de teatro incompleto');
++      let row = rows[0] || null;
++      const elements = num.elements || [];
++      const variable = el => el.source === 'database' && !el.fixed;
++      const columnMissing = elements.some(el => variable(el) && (!row || !el.csv_column || !(el.csv_column in row)));
++      const theater = el => String(el.type).startsWith('TEATRO_');
++      const theaterMissing = elements.some(theater) && (!row || !('Fila' in row) || !('Numero' in row));
++      const pending = externalPending || columnMissing || theaterMissing || (data.opening && binding?.banco_id && !bank);
++      if (pending) {
++        if (!data.opening) throw Error(theaterMissing ? 'Banco de teatro incompleto' : 'Primeira linha ou coluna do banco não confirmada');
++        // Só a referência do editor. Nunca preencher campos ausentes com valores sequenciais ou de outro banco.
++        num = {...num, elements: elements.filter(el => !variable(el) && !theater(el))};
++        row = null;
+       }
+       const meta = (num.elements || []).find(e => e.type === 'METADATA') || {};
+-      return {id: g.id, model, row, ...(data.preview ? {selected_rows: rows.length} : {}), num: {...num, csv_data: data.preview ? (num.csv_data || []) : (row ? [row] : []), print_mode: num.print_mode || meta.print_mode || 'front'}};
++      return {id: g.id, model, row, ...(pending ? {bank_pending: true} : {}),
++        ...(data.preview ? {selected_rows: rows.length} : {}),
++        num: {...num, csv_data: data.preview ? (num.csv_data || []) : (row ? [row] : []), print_mode: num.print_mode || meta.print_mode || 'front'}};
+     });
+     process.stdout.write(JSON.stringify(result));
+   } catch (e) { process.stderr.write(String(e.message)); process.exitCode = 1; }
+diff --git a/laboratorio/tracedraw/pedidos_leitura.py b/laboratorio/tracedraw/pedidos_leitura.py
+--- a/laboratorio/tracedraw/pedidos_leitura.py
++++ b/laboratorio/tracedraw/pedidos_leitura.py
+@@ -10,6 +10,8 @@
+ from .tempos import etapa
+
+ BASE = 'https://vwbtitjlpelrcnsytzqw.supabase.co'
++BANK_NOTICE = (' Há campos sem dados na referência. Confira o banco, as linhas e as colunas '
++               'e reabra o documento antes de Atualizar.')
+
+
+ class PedidosLeitura:
+@@ -132,7 +134,7 @@
+         snapshot['customer_numbers'] = {str(number): matching}
+         return snapshot
+
+-    def sample_material(self, snapshot, group, *, preview=False):
++    def sample_material(self, snapshot, group, *, preview=False, opening=False):
+         import json
+         import shutil
+         import subprocess
+@@ -151,7 +153,8 @@
+             raise AuthError('Resposta de bancos invalida.')
+         # csv_url pode apontar para planilha externa: usar somente o snapshot salvo,
+         # tal como garantirCsvDaNumeracao; nunca sincronizar planilhas ao abrir arte.
+-        payload = {**banks,'numbers':numbers,'models':snapshot['models'],'group':group,'preview':preview}
++        payload = {**banks, 'numbers':numbers, 'models':snapshot['models'], 'group':group,
++                   'preview':preview, 'opening':opening and not preview}
+         result = subprocess.run([shutil.which('node'),str(Path(__file__).with_name('amostra_numeracao.js'))],
+             input=json.dumps(payload),capture_output=True,text=True,encoding='utf-8',timeout=30,
+             creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+diff --git a/laboratorio/tracedraw/test_pedidos_leitura.py b/laboratorio/tracedraw/test_pedidos_leitura.py
+--- a/laboratorio/tracedraw/test_pedidos_leitura.py
++++ b/laboratorio/tracedraw/test_pedidos_leitura.py
+@@ -190,3 +190,67 @@
+     banco['csv_data'][-1]['link'] = 'https://exemplo.invalid/ticket/80001'
+     with pytest.raises(AuthError, match='Amostra nao preparada'):
+         preparar()
++
++
++@pytest.mark.parametrize('caso', ['sem_banco', 'sem_coluna', 'coluna_ausente', 'externo', 'selecao', 'vinculo_sem_banco'])
++def test_abertura_sem_banco_preserva_irmao_e_exige_banco_na_previa(caso):
++    modelos = [{'id': 501}, {'id': 502}]
++    grupo = [{'id': str(m['id']), 'pedido': '123', 'num_id': 'n'} for m in modelos]
++    numero = {'id': 'n', 'elements': [{'type':'PICOTE', 'x_mm':2},
++        {'type':'TEXT', 'id':'t', 'source':'database', 'csv_column':'nome'},
++        {'type':'QR', 'id':'q', 'source':'database', 'csv_column':'codigo'}]}
++    linha = {'nome': 'Teste', 'codigo': 'abc'}
++    bancos = [{'id':'valido', 'csv_data':[linha]}]
++    vinculos = [{'modelo_id':'502', 'banco_id':'valido'}]
++    if caso != 'sem_banco':
++        vinculos.append({'modelo_id':'501', 'banco_id':'b'})
++    if caso == 'sem_coluna':
++        for el in numero['elements'][1:]:
++            del el['csv_column']
++        vinculos[0]['csv_mapa'] = {'el:t':'nome', 'el:q':'codigo'}
++        bancos.append({'id':'b', 'csv_data':[linha] * 100})
++    if caso == 'coluna_ausente':
++        bancos.append({'id':'b', 'csv_data':[{'outro': str(i)} for i in range(100)]})
++    if caso == 'externo':
++        bancos.append({'id':'b', 'csv_url':'https://exemplo.invalid/planilha'})
++    if caso == 'selecao':
++        modelos[0]['csv_selecao'] = {'ids':[77]}
++        bancos.append({'id':'b', 'csv_data':[linha]})
++    if caso == 'vinculo_sem_banco':
++        numero['csv_data'] = [linha]  # Não usar o dado legado no lugar do banco que falta.
++
++    def handle(req):
++        if req.url.path.endswith('/bancos-pedido/consultar'):
++            return httpx.Response(200, json={'bancos': bancos, 'vinculos': vinculos})
++        assert req.url.path == '/rest/v1/producao_numeracoes'
++        return httpx.Response(200, json=[numero])
++
++    with httpx.Client(transport=httpx.MockTransport(handle)) as client:
++        source = PedidosLeitura(client, 'publica-sintetica')
++        source.token = 'sessao-sintetica'
++        dados = {'models': modelos}
++        if caso != 'vinculo_sem_banco':
++            with pytest.raises(AuthError, match='Amostra nao preparada'):
++                source.sample_material(dados, grupo, preview=True)
++            with pytest.raises(AuthError, match='Amostra nao preparada'):
++                source.sample_material(dados, grupo)
++        pendente, pronto = source.sample_material(dados, grupo, opening=True)
++        assert pendente['bank_pending'] and pendente['row'] is None
++        assert pendente['num']['elements'] == [numero['elements'][0]]
++        assert not pendente['num']['csv_data']
++        assert pronto['row'] == linha
++        assert [el['csv_column'] for el in pronto['num']['elements'][1:]] == ['nome', 'codigo']
++        assert 'bank_pending' not in pronto
++
++
++def test_consulta_recusada_continua_bloqueada_na_abertura():
++    def handle(req):
++        if req.url.path.endswith('/bancos-pedido/consultar'):
++            return httpx.Response(403)
++        return httpx.Response(200, json=[{'id':'n'}])
++
++    with httpx.Client(transport=httpx.MockTransport(handle)) as client:
++        source = PedidosLeitura(client, 'publica-sintetica')
++        source.token = 'sessao-sintetica'
++        with pytest.raises(AuthError, match='confirmar os bancos'):
++            source.sample_material({'models':[{'id':501}]}, [{'id':'501','pedido':'123','num_id':'n'}], opening=True)
+diff --git a/ponte_imposition/corel_service.py b/ponte_imposition/corel_service.py
+--- a/ponte_imposition/corel_service.py
++++ b/ponte_imposition/corel_service.py
+@@ -21,7 +21,7 @@
+ from laboratorio.tracedraw.importacao_pedido import assemble, contract, select_group
+ from laboratorio.tracedraw.oauth_local import AuthError
+ from laboratorio.tracedraw.pdf_imagens import preparar_imagens
+-from laboratorio.tracedraw.pedidos_leitura import PedidosLeitura
++from laboratorio.tracedraw.pedidos_leitura import BANK_NOTICE, PedidosLeitura
+ from laboratorio.tracedraw.producao_local import ProductionLocal, protected_model_ids
+ from laboratorio.tracedraw import retomar_documento
+ from tracedraw_publicacao import SupabasePublication
+@@ -697,15 +697,18 @@
+                 raise AuthError('Salve e feche a cópia no CorelDRAW e abra novamente pelo modelo para concluir a numeração.')
+             if found and found[1].get('numbering_reference') != 'curves':
+                 raise AuthError('Salve e feche este CDR. Abra pelo modelo para carregar a numeração em curvas e a cor do produto.')
++            notice = ''
+             if found and found[1].get('native_copies'):
+-                samples = self.source.sample_material(snapshot,group)
++                samples = self.source.sample_material(snapshot, group, opening=True)
++                if any(s.get('bank_pending') for s in samples):
++                    notice = BANK_NOTICE
+                 if found[1].get('numbering_signature') != numbering_signature(samples):
+                     raise AuthError('A numeração precisa ser carregada nesta cópia. Salve e feche o CDR e clique em CorelDRAW novamente.')
+             self.adapter.call('check_page_map', path, record['pages'])
+             etapa_abertura('abrir o documento no CorelDRAW')
+             return {**self.adapter.call('open',path),'state':current,'editor':'coreldraw',
+                     'document_models':[int(r['id']) for r in group], 'document_sources': confirmed_art_sources(record),
+-                    'message':'Documento ja aberto no CorelDRAW; edicoes em andamento preservadas.' + inheritance_notice(group, record)}
++                    'message':'Documento ja aberto no CorelDRAW; edicoes em andamento preservadas.' + inheritance_notice(group, record) + notice}
+         if local_cleanup:
+             origin='disk'
+         remote=None
+@@ -972,7 +975,7 @@
+             save_document_map(root / 'documento.json', record)
+         etapa_abertura('preparar as referências de cor e numeração')
+         from laboratorio.tracedraw.camada_numeracao import render_reference_pdf
+-        samples = self.source.sample_material(snapshot,group)
++        samples = self.source.sample_material(snapshot, group, opening=True)
+         font_catalog = self.source.reference_fonts(samples)
+         reference_resource = lru_cache(maxsize=16)(self.source.download_reference)
+         notes = load_notes(self.source, snapshot, group)
+@@ -1046,6 +1049,8 @@
+             ids = ', '.join(record['blank_models'])
+             opened['message'] += f' Confira os modelos sem PDF ({ids}). Os que ficarem sem arte permanecerão pendentes.'
+         opened['message'] += sync_message + inheritance_notice(group, record)
++        if any(s.get('bank_pending') for s in samples):
++            opened['message'] += BANK_NOTICE
+         if recovery:
+             opened['message'] += ' Cópia de trabalho criada pelos PDFs vigentes. Confira as páginas antes de Atualizar.'
+         if record.get('recovery_draft'):
+diff --git a/ponte_imposition/runtime.py b/ponte_imposition/runtime.py
+--- a/ponte_imposition/runtime.py
++++ b/ponte_imposition/runtime.py
+@@ -6,7 +6,7 @@
+ import sys
+ import threading
+
+-VERSION = '1.10.47'
++VERSION = '1.10.49'
+
+
+ def resource_root():
+diff --git a/ponte_imposition/tracedraw_cdr.py b/ponte_imposition/tracedraw_cdr.py
+--- a/ponte_imposition/tracedraw_cdr.py
++++ b/ponte_imposition/tracedraw_cdr.py
+@@ -804,11 +804,14 @@
+                                                   origin=origin, selection_token=selection_token)
+         except CurrentPdfRequired as error:
+             return source_question(group, error.record, None, None, error.reason)
+-    refresh(service, snapshot, group, output, record, created, colors, geometries)
++    bank_pending = refresh(service, snapshot, group, output, record, created, colors, geometries)
+     open_or_focus(service.catalog.executable, output)
+     if record.pop('references_pending', None):
+         save_record(pointer(service, group), record)
+     message = 'Documento aberto no TraceDraw. Salve com Ctrl+S antes de Atualizar.'
++    if bank_pending is True:
++        from laboratorio.tracedraw.pedidos_leitura import BANK_NOTICE
++        message += BANK_NOTICE
+     if record.get('reconciled'):
+         message += ' Cópia preparada com os modelos atuais. Confira as páginas antes de Atualizar.'
+     if record.get('inherited_model'):
+diff --git a/ponte_imposition/tracedraw_numeracao.py b/ponte_imposition/tracedraw_numeracao.py
+--- a/ponte_imposition/tracedraw_numeracao.py
++++ b/ponte_imposition/tracedraw_numeracao.py
+@@ -126,7 +126,8 @@
+
+
+ def refresh(service, snapshot, group, output, record, created, colors, geometries):
+-    materials = service.source.sample_material(snapshot, group)
++    materials = service.source.sample_material(snapshot, group, opening=True)
++    bank_pending = any(s.get('bank_pending') for s in materials)
+     samples = {s['id']: s for s in materials}
+     font_catalog = service.source.reference_fonts(materials)
+     models = [(contract(row), str(row['cor_id'])) for row in group]
+@@ -187,7 +188,7 @@
+                     page['layers'] = layers
+                     changed = True
+         if not changed:
+-            return
++            return bank_pending
+         candidate = folder/output.name
+         encoded = json.dumps(document, ensure_ascii=False, allow_nan=False, separators=(',', ':')).encode('utf8')
+         if len(encoded) > LIMITE_BYTES:
+@@ -202,3 +203,4 @@
+             if not created:
+                 os.link(output, output.with_name('antes-da-numeracao-'+uuid4().hex+'.tdraw'))
+             os.replace(candidate, output)
++    return bank_pending
+diff --git a/tests/test_corel_opening.py b/tests/test_corel_opening.py
+--- a/tests/test_corel_opening.py
++++ b/tests/test_corel_opening.py
+@@ -51,6 +51,15 @@
+     meta={'editor':'coreldraw','models':record['models'],'reference':{'corel_pages':record['pages'],'sources':record['sources']}}
+     remote={'receipt':{'id':'cloud-id','sha256':sha256(b'local').hexdigest()},'metadata':meta}
+     return service,group,path,calls,remote
++
++
++def test_corel_abre_sem_banco_e_avisa(tmp_path, monkeypatch):
++    service, group, _, calls, _ = setup(tmp_path, monkeypatch)
++    service.source.sample_material.return_value = [{'id':'7', 'bank_pending':True}]
++    result = service.open_document({'models':[]}, group, {'model':7}, {})
++    assert 'references' in calls and 'open' in calls
++    assert service.source.sample_material.call_args.kwargs == {'opening':True}
++    assert 'campos sem dados' in result['message']
+
+
+ @pytest.mark.parametrize('cloud,expected',[(None,False),('same',False),('different',True),('offline',False)])
+diff --git a/tests/test_tracedraw_abrir_cdr.py b/tests/test_tracedraw_abrir_cdr.py
+--- a/tests/test_tracedraw_abrir_cdr.py
++++ b/tests/test_tracedraw_abrir_cdr.py
+@@ -388,6 +388,26 @@
+             rgb = pdf[0].get_pixmap().pixel(15, 15)
+             assert (rgb[0] > rgb[1]) == (face == 'front')
+             assert pdf[0].get_pixmap().pixel(150, 15) == (255,255,255)
++
++
++def test_abre_vinte_paginas_sem_banco_e_avisa(primeira_abertura):
++    row, service, _, launch = primeira_abertura
++    cli = Path(os.environ['LOCALAPPDATA'])/'Programs/TraceDraw/tracedraw-cli.exe'
++    if not cli.is_file():
++        pytest.skip('Requer TraceDraw instalado')
++    service.catalog.executable = cli
++    service.catalog.converter = Conversor(cli)
++    group = [dict(row, id=str(i), modo='front') for i in range(101, 121)]
++    service.source.sample_material.return_value = [
++        dict(id=r['id'], model={}, row=None, bank_pending=True,
++             num=dict(print_mode='front', elements=[])) for r in group]
++    result = bridge.open_cdr(service, group, {})
++    assert service.source.sample_material.call_args.kwargs == {'opening':True}
++    assert 'campos sem dados' in result['message']
++    assert result['document_models'] == list(range(101, 121))
++    document, _ = bridge.read_document(launch.call_args.args[1])
++    assert len(document['pages']) == 20
++    assert all(not layer['shapes'] for page in document['pages'] for layer in page['layers'])
+
+
+ def test_numeracao_mudou_apos_duplicar_pagina(primeira_abertura, monkeypatch):
+@@ -738,7 +758,7 @@
+     old_group = [row, removed, kept]
+     group = [kept, row]
+     service.source.download_art.side_effect = lambda _: b64decode(cor_pdf(90,50,(0,0,0)))
+-    service.source.sample_material.side_effect = lambda _, rows: [
++    service.source.sample_material.side_effect = lambda _, rows, *, opening=False: [
+         {'id':r['id'], 'model':{}, 'row':{}, 'num':{'print_mode':r['modo']}} for r in rows]
+     service.state = Mock(return_value={})
+     service.put = Mock()
+@@ -805,7 +825,7 @@
+         pytest.skip('Requer TraceDraw instalado')
+     service.catalog.converter = Conversor(cli)
+     service.catalog.executable = cli
+-    service.source.sample_material.side_effect = lambda _, rows: [
++    service.source.sample_material.side_effect = lambda _, rows, *, opening=False: [
+         {'id':r['id'], 'model':{}, 'row':{}, 'num':{'print_mode':r['modo']}} for r in rows]
+     service.source.download_art.side_effect = lambda _: b64decode(cor_pdf(90,50,(0,0,0)))
+     service.state = Mock(return_value={})

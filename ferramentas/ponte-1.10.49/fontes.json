@@ -1,0 +1,52 @@
+{
+  "base": "1.10.47",
+  "candidato": "1.10.49",
+  "patch_sha256": "4258a832a60d9877ef5c40a50f34d1e31ac21b6c11c53129dfca2844a32da039",
+  "arquivos": [
+    {
+      "arquivo": "laboratorio/tracedraw/amostra_numeracao.js",
+      "base_sha256_lf": "0d9f98a90acfbe606f5487cb3f616d1b59c303d9e57d08b3bb38f9266beb52ad",
+      "candidato_sha256_lf": "0a4f492aa3af712d654fa72402154419ae96136fc32a9ac5e32fbe60b0147b75"
+    },
+    {
+      "arquivo": "laboratorio/tracedraw/pedidos_leitura.py",
+      "base_sha256_lf": "d424cc1c76ac5c9cfe6f03a085ec2d168b93067d18d6f876a9d9a92bcd5a2ef1",
+      "candidato_sha256_lf": "52774059aab9ec618c72cc610e809609f637b6a2e79b3751a8c5e2618d8224e7"
+    },
+    {
+      "arquivo": "laboratorio/tracedraw/test_pedidos_leitura.py",
+      "base_sha256_lf": "33b76cc65f503173d562f883d5c225eef045890d533833e2f42863a714a9beed",
+      "candidato_sha256_lf": "347a169925f951fb28b03bda7e0ef93af253da67594bad7641f7be6bf7bbe25f"
+    },
+    {
+      "arquivo": "ponte_imposition/corel_service.py",
+      "base_sha256_lf": "db4fc5b2aa83c140676a138eff07d4d1107eb8aec3663242f8c4f970833e81aa",
+      "candidato_sha256_lf": "784ad1ac841e8c43852523168cfbf2cdf494cfcadd737e4da9e9ffa144e2e67b"
+    },
+    {
+      "arquivo": "ponte_imposition/runtime.py",
+      "base_sha256_lf": "535e5b80e97ee09bad6b368a9e7aa6fcb3856cbe3d1230d784a5a8f7c84e1889",
+      "candidato_sha256_lf": "d12c8b4612d661c8c4caad86b49a0728b6b06faf1e7a473c25b3e2d5148c8549"
+    },
+    {
+      "arquivo": "ponte_imposition/tracedraw_cdr.py",
+      "base_sha256_lf": "7b5aaf42a422aec413c4199d5b7e4d0571656f9a9b9ae44b4c51833ef9f1041c",
+      "candidato_sha256_lf": "149410b4285a1446044bd6b6ba2b375c8fb1e5da2b7774a8db1f027c1c6004d0"
+    },
+    {
+      "arquivo": "ponte_imposition/tracedraw_numeracao.py",
+      "base_sha256_lf": "276c6099620756d10e6f5cb8b606d571695b86ca0ee5e515befb80df0f9ef0f1",
+      "candidato_sha256_lf": "c983ac13ff241eaf88998d1de8d233a4720dc04b1f492b13ba27a8e91cfc8099"
+    },
+    {
+      "arquivo": "tests/test_corel_opening.py",
+      "base_sha256_lf": "1cb599b53fc3e7bdf51ef45302df63086c3b5529e408a8b6861ea5f13d60b1b0",
+      "candidato_sha256_lf": "d8ea23930ff5b898d4cd6ac64afd6ea2189713ff9a096aac78120d5847c7e9eb"
+    },
+    {
+      "arquivo": "tests/test_tracedraw_abrir_cdr.py",
+      "base_sha256_lf": "5fe5cad12b30c0d0bae869b8ffeb315e8a9c36319394f27d88121779d5e0a7b2",
+      "candidato_sha256_lf": "26ab4b76d2cc6bd132b24e0257a1ce2711f7a438af33da7489e949f2ecf75c66"
+    }
+  ]
+}
