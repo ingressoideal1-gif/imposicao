@@ -1,4 +1,5 @@
 /** Aprovação via ChatGuru. Destinatário e mensagem resolvidos no servidor. */
+import { exigirArtePronta, registrarEnvioArte } from "./arte_link_envio.ts";
 import { banco } from "./banco.ts";
 import { exigirOperadorPropostas } from "./propostas.ts";
 import { Recusa } from "./sessao.ts";
@@ -100,12 +101,16 @@ export async function operarWhatsappArtes(acao: string, entrada: unknown, quem: 
   let registro = await consultar();
   if (acao === "concluir") {
     if (!aceito(registro)) throw new Recusa(409, "O envio ainda não foi aceito pelo ChatGuru.");
+    if (registro.dialogo_executado || registro.estado === "enviado") await registrarEnvioArte(db, link);
     const salvo = uma(await db("PATCH", `${TABELA}?chave=eq.${chave}&atualizado_em=eq.${encodeURIComponent(registro.atualizado_em)}`, { concluido: true }), "Não foi possível registrar a conclusão.");
     if (salvo.chave !== chave || salvo.concluido !== true) throw new Recusa(503, "O banco não confirmou a conclusão.");
     return publico(salvo);
   }
   if (acao === "status") {
-    if (!registro?.message_id || registro.estado === "enviado") return publico(registro);
+    if (!registro?.message_id || registro.estado === "enviado") {
+      if (registro?.dialogo_executado || registro?.estado === "enviado") await registrarEnvioArte(db, link);
+      return publico(registro);
+    }
     try {
       const { http, data } = await chamar("message_status", { message_id: registro.message_id });
       if (http >= 200 && http < 300 && data.result === "success" && data.code === 200) {
@@ -113,6 +118,7 @@ export async function operarWhatsappArtes(acao: string, entrada: unknown, quem: 
         if (data.message_status === "sent") registro = await salvar("enviado", registro.message_id);
       }
     } catch { throw new Recusa(502, "Não foi possível consultar o ChatGuru. A mensagem não foi reenviada."); }
+    if (registro.estado === "enviado") await registrarEnvioArte(db, link);
     return publico(registro);
   }
   const novoEnvio = acao === "reenviar" && reenviavel(registro);
@@ -120,6 +126,7 @@ export async function operarWhatsappArtes(acao: string, entrada: unknown, quem: 
     throw new Recusa(409, "Aguarde 120 segundos após o envio confirmado e consulte o status antes de reenviar.");
   }
   if (registro && !(acao === "reenviar" && registro.estado === "falhou") && !novoEnvio) return publico(registro);
+  await exigirArtePronta(db, link);
   const destino = await hash(JSON.stringify([endpoint,account,phone,numero]));
   const reserva = novoEnvio
     ? await db("POST", "rpc/imposition_whatsapp_dialogo_reenviar", { p_chave: chave, p_destino: destino, p_os_id: c.os_id, p_autor: quem.id, p_dialogo: DIALOGO, p_atualizado_em: c.reenvio_confirmacao })
@@ -140,5 +147,6 @@ export async function operarWhatsappArtes(acao: string, entrada: unknown, quem: 
   } catch { /* Resultado incerto conserva a reserva da conversa. */ }
   const salvo = uma(await db("POST", "rpc/imposition_whatsapp_dialogo_finalizar", { p_chave: chave, p_destino: destino, p_estado: estado }), "Não foi possível confirmar a execução do diálogo.");
   if (salvo.chave !== chave || salvo.estado !== estado || salvo.dialogo_executado !== (estado === "aguardando")) throw new Recusa(503, "O banco não confirmou o resultado do diálogo.");
+  if (estado === "aguardando") await registrarEnvioArte(db, link);
   return publico(salvo);
 }

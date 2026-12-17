@@ -5,7 +5,7 @@ const quem = { id: "00000000-0000-4000-8000-000000000001", permissoes: { perm_li
 function fixture() {
   const registros = new Map<string, any>();
   const env: Record<string, string> = { CHATGURU_ENDPOINT: "https://s1.chatguru.app/api/v1", CHATGURU_KEY: "sintetica", CHATGURU_ACCOUNT_ID: "conta", CHATGURU_PHONE_ID: "6071afff6e66fe3fadecd101", CHATGURU_DEFAULT_DDI: "55" };
-  const c = { env, registros, chamadas: [] as URLSearchParams[], recusado: false, timeout: false, falharPersistencia: false,
+  const c = { env, registros, recibos: 0, pronta: true, chamadas: [] as URLSearchParams[], recusado: false, timeout: false, falharPersistencia: false,
     status: "scheduled", ocupado: false, timeoutDialogo: false,
     guru: {pedido:11,contato_id:"guru#"+"a".repeat(24),nome:"Contato no Guru",whatsapp:"5511999990000",valido:true,
       opcoes: [] as { origem: string }[]},
@@ -14,6 +14,11 @@ function fixture() {
     ambiente: (k: string) => env[k],
     consultar: async (metodo: string, caminho: string, corpo?: any) => {
       if (caminho.startsWith("pedidos_links_cliente?")) return [c.link];
+      if (caminho === "rpc/imposition_arte_link_envio") {
+        assert.equal(corpo.p_pronta_em, c.link.arte_pronta_em);
+        if (corpo.p_registrar) c.recibos++;
+        return c.pronta;
+      }
       if (caminho === "rpc/imposition_arte_guru_ler") return [c.guru];
       if (caminho === "rpc/imposition_whatsapp_dialogo_finalizar") {
         if (c.falharPersistencia) return [];
@@ -64,7 +69,7 @@ Deno.test("whatsapp: destinatário selecionado, aceite e status sem novo envio",
   assert.ok(p.texto.includes("https://imposition.ai-ideal.com.br/cliente/11-abc123"));
   assert.ok(p.texto.includes("modelo de mensagem"));
   const r = await f.executar("enviar", { confirmacao: p.confirmacao });
-  assert.equal(r.estado, "aguardando"); assert.equal(r.aceito, true);
+  assert.equal(r.estado, "aguardando"); assert.equal(r.aceito, true); assert.equal(f.c.recibos, 1);
   assert.equal(f.c.chamadas[0].get("chat_number"), "5511999990000");
   assert.equal(f.c.chamadas[0].get("field__Link_do_Cliente"), "11-abc123");
   assert.equal(f.c.chamadas[0].get("field__Pedido_Atual"), "11");
@@ -246,4 +251,21 @@ Deno.test("whatsapp: troca de opção com mesmo telefone exige reconferência",a
  const f=fixture(),p=await f.preparar();f.c.guru.contato_id="guru#"+"b".repeat(24);
  await assert.rejects(()=>f.executar("enviar",{confirmacao:p.confirmacao}),/mudou/);
  assert.equal(f.c.chamadas.length,0);
+});
+
+Deno.test("whatsapp: sem marca de envio para pendência, recusa ou resposta incerta", async () => {
+  for (const modo of ["pendente", "recusado", "timeout"] as const) {
+    const f = fixture(), p = await f.preparar();
+    assert.equal(f.c.recibos, 0);
+    const enviar = () => f.executar("enviar", {confirmacao:p.confirmacao});
+    if (modo === "pendente") {
+      f.c.pronta = false;
+      await assert.rejects(enviar, /modelos/);
+      assert.equal(f.c.chamadas.length,0);
+    } else {
+      f.c[modo] = true;
+      await enviar();
+    }
+    assert.equal(f.c.recibos,0);
+  }
 });

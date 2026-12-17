@@ -8,7 +8,7 @@ const env: Record<string, string | undefined> = {
   EMAIL_ARTES_SMTP_PASSWORD: "senha-sintetica", EMAIL_ARTES_REMETENTE: "arte@example.com",
 };
 const quem = { id: "operador-sintetico", email: "operador@example.com", permissoes: { perm_lista_arte_view: true } };
-const link = { os_id: "vibe_11", numero_pedido: "11", token: "abc123" };
+const link = { os_id: "vibe_11", numero_pedido: "11", token: "abc123", arte_pronta_em: "2026-12-17T12:00:00Z" };
 const url = "https://imposition.ai-ideal.com.br/cliente/11-abc123";
 const entrada = { os_id: link.os_id, to: "cliente@example.com", subject: "Aprovação de arte", link_url: url, body_text: "Confira: " + url };
 function contexto(linhas: unknown = [link], propostas: unknown = [{id_int:11,texto_whatsapp:"Total do pedido: R$ 148,05\nPagamento: Pix"}]) {
@@ -16,6 +16,7 @@ function contexto(linhas: unknown = [link], propostas: unknown = [{id_int:11,tex
   return { enviadas, consultas, deps: {
     ambiente: (nome: string) => env[nome],
     consultar: async (metodo: string, caminho: string) => {
+      if (caminho === 'rpc/imposition_arte_link_envio') { assert.equal(metodo, 'POST'); return true; }
       if (caminho === 'rpc/reservar_link_pagamento_vibe') return {};
       assert.equal(metodo, "GET"); consultas.push(caminho);
       return caminho.startsWith("propostas?") ? propostas : linhas;
@@ -31,11 +32,11 @@ Deno.test("email: todos os perfis com leitura enviam sem permissão administrati
   for (const role of ["designer", "atendimento", "impressor", "financeiro", "visualizador", "admin"]) {
     const c = contexto();
     const r = await operarEmailArtes("enviar", entrada, { ...quem, permissoes: { ...quem.permissoes, role } }, c.deps);
-    assert.equal(r.ok, true); assert.equal(c.enviadas.length, 1);
+    assert.equal(r.ok, true); assert.equal(r.envio_registrado, true); assert.equal(c.enviadas.length, 1);
     assert.ok(c.enviadas[0].text.startsWith(entrada.body_text));
     assert.ok(c.enviadas[0].html?.includes(`href="${url}"`));
     assert.match(c.enviadas[0].text, /phone=555195343478/);
-    assert.equal(c.consultas[0], "pedidos_links_cliente?os_id=eq.vibe_11&ativo=eq.true&select=os_id,numero_pedido,token&limit=2");
+    assert.equal(c.consultas[0], "pedidos_links_cliente?os_id=eq.vibe_11&ativo=eq.true&select=os_id,numero_pedido,token,arte_pronta_em&limit=2");
     assert.equal(c.consultas[1], "propostas?id_int=eq.11&select=id_int,texto_whatsapp,vendedor&limit=2");
     assert.match(c.enviadas[0].html!, /Resumo do Orçamento[\s\S]*R\$ 148,05/);
     assert.match(c.enviadas[0].text, /Pagamento: Pix/);
@@ -178,4 +179,20 @@ Deno.test("email: falhas de banco e SMTP não expõem detalhes nem produzem suce
   await assert.rejects(() => operarEmailArtes("enviar", entrada, quem, { ...c.deps, enviar: () => { throw new Error(segredo); } }),
     (e: unknown) => e instanceof Recusa && e.status === 502 && !e.message.includes(segredo));
   assert.equal(c.enviadas.length, 0);
+});
+
+Deno.test("email: falha após aceite não repete SMTP nem confirma a versão nova", async () => {
+  const c = contexto(), chamadas:boolean[] = [];
+  const r = await operarEmailArtes("enviar", entrada, quem, {...c.deps, consultar: async (metodo,caminho,corpo) => {
+    if (caminho !== "rpc/imposition_arte_link_envio") return c.deps.consultar(metodo,caminho);
+    const dados = corpo as {p_registrar:boolean; p_pronta_em:string};
+    assert.equal(dados.p_pronta_em,link.arte_pronta_em);
+    chamadas.push(dados.p_registrar);
+    if (dados.p_registrar) throw new Error("indisponível");
+    return true;
+  }});
+  assert.deepEqual(chamadas,[false,true]);
+  assert.equal(c.enviadas.length,1);
+  assert.equal(r.ok,true);
+  assert.equal(r.envio_registrado,false);
 });
