@@ -349,6 +349,8 @@ window.aplicarTravaModoPdf = aplicarTravaModoPdf;
  * esperar a promessa.
  */
 async function guardarPdfDoVersoDaPrevia(pdfV) {
+    const anterior = state.pedArtVersoPdfDoc;
+    if (anterior && anterior !== pdfV) liberarPdfDaPrevia(anterior);
     state.pedArtVersoPdfDoc = pdfV || null;
     state.pedArtVersoWidth = 0;
     state.pedArtVersoHeight = 0;
@@ -444,66 +446,125 @@ async function medirArteDaFolhaCombinada(url, doc) {
 }
 window.medirArteDaFolhaCombinada = medirArteDaFolhaCombinada;
 
-async function loadPedArtFile(file, aindaAtual = () => true) {
+// Os documentos da janela pertencem à seleção atual. A folha combinada
+// possui seus próprios leitores e não deve perdê-los ao trocar de linha.
+function liberarPdfDaPrevia(pdf) {
+    if (!pdf || pdf._previaEncerrada) return;
+    pdf._previaEncerrada = true;
+    pdf.pagesCache = {};
+    pdf.destroy().catch(erro => console.warn('[Pedido] Falha ao encerrar PDF da prévia', erro))
+        .finally(() => soltarLeitorDaPrevia(pdf._leitorPrevia));
+}
+
+// O worker externo do PDF.js pode abrir vários documentos independentes.
+// A janela é dona dele. Aguardar o último destroy também cobre cliques rápidos.
+let leitorDaJanela = null;
+function soltarLeitorDaPrevia(leitor) {
+    if (!leitor) return;
+    leitor.usos--;
+    if (leitor.usos === 0 && leitor !== leitorDaJanela) leitor.worker.destroy();
+}
+
+function encerrarLeitorDaJanela() {
+    const leitor = leitorDaJanela;
+    leitorDaJanela = null;
+    if (leitor && !leitor.usos) leitor.worker.destroy();
+}
+
+// Só a primeira página já desenhada, sem documento, File, numeração ou dados
+// de impressão. A chave vem do arquivo validado pelo agente nesta revisão.
+const imagensDaPrevia = new Map();
+let revisaoDasImagens = null;
+async function primeiraPaginaDaPrevia(pdf, referencia, aindaAtual) {
+    const { revisao, hash } = referencia || {};
+    let cache;
+    const chave = revisao && JSON.stringify([revisao.pedido, revisao.revisao]);
+    if (chave !== revisaoDasImagens) {
+        imagensDaPrevia.clear();
+        revisaoDasImagens = chave;
+    }
+    if (revisao?.pedido && /^[a-f0-9]{64}$/.test(revisao.revisao) && /^[a-f0-9]{64}$/.test(hash)) {
+        cache = imagensDaPrevia;
+        const imagem = cache.get(hash);
+        if (imagem) {
+            cache.delete(hash);
+            cache.set(hash, imagem);
+            return imagem;
+        }
+    }
+    const page = await pdf.getPage(1);
+    if (!aindaAtual()) return null;
+    const vp = page.getViewport({ scale: 2 });
+    const off = document.createElement('canvas');
+    off.width = vp.width;
+    off.height = vp.height;
+    off._pdfWidthPt = vp.width / 2;
+    off._pdfHeightPt = vp.height / 2;
+    const octx = off.getContext('2d');
+    octx.fillStyle = '#ffffff';
+    octx.fillRect(0, 0, off.width, off.height);
+    await page.render({ canvasContext: octx, viewport: vp }).promise;
+    if (!aindaAtual()) return null;
+    if (cache && chave === revisaoDasImagens) {
+        const limite = 32 * 1024 * 1024;
+        const bytes = imagem => imagem.width * imagem.height * 4;
+        if (bytes(off) <= limite) {
+            let total = bytes(off);
+            for (const imagem of cache.values()) total += bytes(imagem);
+            while (cache.size >= 32 || total > limite) {
+                const chave = cache.keys().next().value;
+                total -= bytes(cache.get(chave));
+                cache.delete(chave);
+            }
+            cache.set(hash, off);
+        }
+    }
+    return off;
+}
+
+async function loadPedArtFile(file, aindaAtual = () => true, referencia = null) {
     if (!aindaAtual()) return;
     state.pedArtFile = file;
-
     const ext = file.name.split('.').pop().toLowerCase();
-
+    let tarefa, leitor;
     try {
-
+        if (state.pedArtPdfDoc) {
+            liberarPdfDaPrevia(state.pedArtPdfDoc);
+            state.pedArtPdfDoc = null;
+        }
         if (ext === 'pdf') {
-
             if (typeof pdfjsLib === 'undefined') {
                 if (arguments.length > 1) throw new Error('PDF.js não disponível.');
                 return toast('PDF.js não disponível. Use JPG/PNG.', 'error');
-
             }
-
-            pdfjsLib.GlobalWorkerOptions.workerSrc =
-
-                'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
-
+            pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
             const arrayBuffer = await file.arrayBuffer();
             if (!aindaAtual()) return;
-
-            const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
-            if (!aindaAtual()) { await pdf.destroy(); return; }
-
-            
-
-            const page = await pdf.getPage(1);
-            if (!aindaAtual()) { await pdf.destroy(); return; }
-
-            const vp = page.getViewport({ scale: 1 });
-
-
-
-            const scale = 2; // Renderizar em maior resolução para melhor qualidade de preview
-
-            const off = document.createElement('canvas');
-
-            const octx = off.getContext('2d');
-
-            off.width = vp.width * scale;
-
-            off.height = vp.height * scale;
-
-            octx.fillStyle = '#ffffff';
-
-            octx.fillRect(0, 0, off.width, off.height);
-
-            await page.render({ canvasContext: octx, viewport: page.getViewport({ scale }) }).promise;
-            if (!aindaAtual()) { await pdf.destroy(); return; }
-
+            if (referencia?.revisao?.pedido && typeof pdfjsLib.PDFWorker === 'function') {
+                const chave = JSON.stringify([referencia.revisao.pedido, referencia.revisao.revisao]);
+                if (leitorDaJanela?.chave !== chave) encerrarLeitorDaJanela();
+                leitorDaJanela ||= { chave, worker: new pdfjsLib.PDFWorker(), usos: 0 };
+                leitor = leitorDaJanela;
+                leitor.usos++;
+            }
+            tarefa = pdfjsLib.getDocument({ data: arrayBuffer, worker: leitor?.worker });
+            const pdf = await tarefa.promise;
+            if (!aindaAtual()) return;
+            const off = await primeiraPaginaDaPrevia(pdf, referencia, aindaAtual);
+            if (!aindaAtual() || !off) return;
+            // drawPedPreview consulta pagesCache também na primeira folha.
+            pdf.pagesCache = { page_1: off };
             state.pedArtPdfDoc = pdf;
+            pdf._leitorPrevia = leitor;
+            leitor = null;
+            tarefa = null;
             state.pedArtPagesCache = {};
             state.pedArtPagesRendering = {};
             state.pedArtImage = off;
 
-            state.pedArtWidth = vp.width; // em pt
+            state.pedArtWidth = off._pdfWidthPt;
 
-            state.pedArtHeight = vp.height; // em pt
+            state.pedArtHeight = off._pdfHeightPt;
 
             
 
@@ -577,7 +638,7 @@ async function loadPedArtFile(file, aindaAtual = () => true) {
 
     } catch (e) {
         if (!aindaAtual()) return;
-
+        if (state.pedArtPdfDoc) liberarPdfDaPrevia(state.pedArtPdfDoc);
         toast('Erro ao carregar arte: ' + e.message, 'error');
 
         state.pedArtImage = null;
@@ -590,9 +651,13 @@ async function loadPedArtFile(file, aindaAtual = () => true) {
 
         updatePedSummary();
         if (arguments.length > 1) throw e;
-
+    } finally {
+        try {
+            if (tarefa) await tarefa.destroy();
+        } finally {
+            soltarLeitorDaPrevia(leitor);
+        }
     }
-
 }
 window.loadPedArtFile = loadPedArtFile;
 
@@ -633,6 +698,11 @@ function agendarRedesenhoDaPrevia() {
     }, _JANELA_DA_PREVIA_MS);
 }
 window.agendarRedesenhoDaPrevia = agendarRedesenhoDaPrevia;
+
+function alternarPreviaDoModelo() {
+    state.pedidoMostrarMontagem = !state.pedidoMostrarMontagem;
+    drawPedPreview();
+}
 
 function drawPedPreview() {
 
@@ -726,6 +796,8 @@ function drawPedPreview() {
     const canvas = document.getElementById('ped-preview-canvas');
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
+    const alternar = document.getElementById('ped-alternar-montagem');
+    if (alternar) alternar.disabled = true;
     const problema = state.pedidoSelecaoCarregando ? 'Carregando o modelo selecionado…'
         : state.pedidoSelecaoErro || (typeof problemaNaSelecao === 'function' ? problemaNaSelecao() : null)
             || (tempMultiArtes?.some(a => a.modo_pdf && (!a.pdfDoc || !a.pdfVersoDoc))
@@ -964,13 +1036,28 @@ function drawPedPreview() {
     const MAX_W = Math.min(1920, availW * 2);
     const MAX_H = Math.min(1360, availH * 2);
 
-    const scale = Math.min(MAX_W / sheet_w, MAX_H / sheet_h);
+    // A amostra usa a primeira peça ocupada da própria folha. O formato,
+    // os sets, os limites de Refazer e a contagem continuam os da tiragem.
+    const podeAmostrar = alternar && modeloDaJanela && !isMultiSelected && schema !== 'multi_artes'
+        && (previewPart === 'miolo' || previewPart === 'miolo_verso')
+        && !(typeof refazerLigado === 'function' && refazerLigado());
+    const amostra = podeAmostrar && !state.pedidoMostrarMontagem;
+    if (podeAmostrar) {
+        alternar.textContent = amostra ? 'Visualizar montagem' : 'Voltar à amostra';
+        alternar.disabled = false;
+        alternar.style.display = 'inline-flex';
+    } else if (alternar) {
+        alternar.style.display = 'none';
+    }
+    const largura = amostra ? item_w : sheet_w;
+    const altura = amostra ? item_h : sheet_h;
+    const scale = Math.min(MAX_W / largura, MAX_H / altura);
 
-    canvas.width = Math.round(sheet_w * scale);
-    canvas.height = Math.round(sheet_h * scale);
+    canvas.width = Math.round(largura * scale);
+    canvas.height = Math.round(altura * scale);
 
     // CSS: redimensionar para caber visivelmente no container disponível
-    const displayScale = Math.min(availW / (sheet_w * scale), availH / (sheet_h * scale));
+    const displayScale = Math.min(availW / (largura * scale), availH / (altura * scale));
     const displayW = Math.round(canvas.width * displayScale);
     const displayH = Math.round(canvas.height * displayScale);
 
@@ -1209,7 +1296,7 @@ function drawPedPreview() {
     const folhaBase = sets_needed > 1 || refazerCels || capasTeatroSet
         ? `Folha ${window.currentPreviewPage || 1} de ${visible_sheets}`
         : `Folha ${window.currentPreviewPage || 1} de ${total_sheets}`;
-    let folhaLabel = folhaBase;
+    let folhaLabel = amostra ? `Amostra · ${folhaBase}` : folhaBase;
     if (refazerCels) {
         folhaLabel = fontesRefazer.length === 0
             ? `${folhaBase} · digite as posições a refazer (1 a ${total_items})`
@@ -1267,6 +1354,7 @@ function drawPedPreview() {
         ctx.restore();
     };
 
+    desenharFolha:
     for (let row = 0; row < rows; row++) {
         for (let col = 0; col < cols; col++) {
             const P = row * cols + col;
@@ -1368,9 +1456,9 @@ function drawPedPreview() {
             // Para o verso da folha (tombamento horizontal), espelhamos as colunas fisicamente
             const col_fisico = isBack ? (cols - 1 - col) : col;
 
-            const cell_x0 = start_x + col_fisico * (item_w + gap_h);
+            const cell_x0 = amostra ? 0 : start_x + col_fisico * (item_w + gap_h);
 
-            const cell_y0 = start_y + row * (item_h + gap_v);
+            const cell_y0 = amostra ? 0 : start_y + row * (item_h + gap_v);
 
 
 
@@ -1447,7 +1535,7 @@ function drawPedPreview() {
             }
 
             // ─── CAMADA BASE DA COR (AMOSTRA) ──────────────────────────────────
-            // Se o checkbox "AMOSTRA" (#ped-preview-toggle-amostra) estiver marcado,
+            // Se o checkbox "Cor e layout" (#ped-preview-toggle-amostra) estiver marcado,
             // desenhamos a camada base da Cor (amostra_cor_id / Cor da OS) abaixo
             // de todas as demais camadas. (Apenas visualização, NUNCA é impressa).
             const showAmostraCor = document.getElementById('ped-preview-toggle-amostra')?.checked === true;
@@ -1802,6 +1890,7 @@ function drawPedPreview() {
 
                                             
 
+                                            if (activePdfDoc._previaEncerrada) return;
                                             pagesCache[cacheKey] = off;
                                             limitarCachePaginas(activePdfDoc);
 
@@ -1809,7 +1898,7 @@ function drawPedPreview() {
 
                                         } catch (err) {
 
-                                            console.error(`Erro ao renderizar pág. ${pageNum}:`, err);
+                                            if (!activePdfDoc._previaEncerrada) console.error(`Erro ao renderizar pág. ${pageNum}:`, err);
 
                                         } finally {
 
@@ -2091,7 +2180,7 @@ function drawPedPreview() {
                     }
                 }
 
-                // O checkbox 🎨 AMOSTRA troca o que esta janela promete. Desmarcado,
+                // O checkbox 🎨 Cor e layout troca o que esta janela promete. Desmarcado,
                 // ela reflete a impressão, e o elemento de Layout fica de fora. Marcado,
                 // ela vira a peça acabada — desenha a camada base da Cor por baixo e,
                 // pela mesma razão, mostra os elementos de Layout. Nada disso muda o que
@@ -2593,12 +2682,9 @@ function drawPedPreview() {
         }
 
             ctx.restore();
-
+            if (amostra) break desenharFolha;
         }
-
     }
-
-
 
     // ─── AVISO: pose sem numeração no meio de poses com numeração ──────────────
     // Uma pose que não pinta nenhum elemento enquanto as vizinhas pintam é sempre
@@ -4272,7 +4358,7 @@ function limparPreviaEnquantoCarrega() {
         canvas.style.display = 'none';
     }
     const selo = document.getElementById('ped-preview-sheet-num');
-    if (selo) selo.textContent = 'Gerando Imposição…';
+    if (selo) selo.textContent = 'Carregando modelo…';
 
     const dono = canvas ? (canvas.closest('.ped-preview-canvas-container') || canvas.parentElement) : null;
     if (dono && !document.querySelector('.previa-montando')) {
@@ -4280,7 +4366,7 @@ function limparPreviaEnquantoCarrega() {
         recado.className = 'previa-montando';
         recado.setAttribute('role', 'status');
         recado.setAttribute('aria-live', 'polite');
-        recado.innerHTML = '<div class="previa-montando-conteudo"><img class="previa-montando-logo" alt="Ingresso Ideal"><span class="roda" aria-hidden="true"></span><span>Aguarde, gerando Imposição</span></div>';
+        recado.innerHTML = '<div class="previa-montando-conteudo"><img class="previa-montando-logo" alt="Ingresso Ideal"><span class="roda" aria-hidden="true"></span><span>Carregando modelo…</span></div>';
         // A logo original já integra o painel, incluindo o sincronismo dos
         // agentes instalados. A prévia não precisa buscar uma imagem na rede.
         recado.querySelector('img').src = window.MAPA_TEATRO_LOGO_PNG || 'logo.png';
@@ -4307,6 +4393,12 @@ window.previaFicouPronta = previaFicouPronta;
 function fecharJanelaDoModelo() {
     if (window.isImposing) return;
     previaFicouPronta();
+    state.pedidoSelecaoCarregando = null;
+    if (state.pedArtPdfDoc) liberarPdfDaPrevia(state.pedArtPdfDoc);
+    if (state.pedArtVersoPdfDoc) liberarPdfDaPrevia(state.pedArtVersoPdfDoc);
+    if (typeof encerrarLeitorDaJanela === 'function') encerrarLeitorDaJanela();
+    state.pedArtPdfDoc = state.pedArtVersoPdfDoc = null;
+    state.pedArtImage = state.pedArtFile = state.pedArtVersoFile = null;
     state.activeOSItem = null;
     if (typeof atualizarVariacoesNaJanelaDoModelo === 'function') atualizarVariacoesNaJanelaDoModelo(null);
 
@@ -4354,13 +4446,20 @@ async function alternarModeloAberto(itemId, osId) {
         window.NavegacaoPainel?.registrar('view-pedido');
         return;
     }
-    await enviarParaPedido(itemId, osId);
+    // Somente o clique na fila já montada. Edições, restauração e abertura
+    // por outra tela continuam resolvendo os campos e reconstruindo as linhas.
+    const fila = document.getElementById('ped-os-queue-body');
+    const manterFila = !!fila && !state.modeloLiberado
+        && String(state.pedidoAberto?.osId) === String(osId)
+        && fila._itensPedido === state.osItens?.[osId]
+        && fila.contains(document.getElementById(`ped-queue-row-${itemId}`));
+    await enviarParaPedido(itemId, osId, { manterFila });
 }
 window.alternarModeloAberto = alternarModeloAberto;
 
 async function enviarParaPedido(itemId, osId, contexto = {}) {
     if (window.isImposing || window._preparacaoImpressao) return;
-    const carga = contexto.aindaAtual && state.pedidoSelecaoCarregando || {};
+    const carga = contexto.aindaAtual && state.pedidoSelecaoCarregando || { manterFila: contexto.manterFila };
     const anterior = contexto.aindaAtual || window.NavegacaoPainel?.iniciarAcao() || (() => true);
     const atual = () => state.pedidoSelecaoCarregando === carga && anterior();
     state.pedidoSelecaoCarregando = carga;
@@ -4384,7 +4483,15 @@ async function enviarParaPedido(itemId, osId, contexto = {}) {
         }
         throw erro;
     } finally {
-        if (state.pedidoSelecaoCarregando === carga) state.pedidoSelecaoCarregando = null;
+        if (state.pedidoSelecaoCarregando === carga) {
+            state.pedidoSelecaoCarregando = null;
+            // Durante a carga drawPedPreview exibe apenas o aviso. Desenhar a
+            // folha pronta sem aguardar a janela de 900 ms do resumo.
+            if (anterior() && state.activeOSItem
+                && String(state.activeOSItem.itemId) === String(itemId)
+                && String(state.activeOSItem.osId) === String(osId)
+                && typeof drawPedPreview === 'function') drawPedPreview();
+        }
         if (typeof updatePedImprimirButtonsVisibility === 'function') updatePedImprimirButtonsVisibility();
     }
 }
@@ -4419,7 +4526,10 @@ async function carregarModeloParaPedido(itemId, osId, contexto = {}) {
 
     // Abrir OUTRO modelo tranca o que estava liberado: a senha da gerencia vale
     // para um modelo so', ate a janela dele fechar.
-    if (trocouDeModelo) state.modeloLiberado = null;
+    if (trocouDeModelo) {
+        state.modeloLiberado = null;
+        state.pedidoMostrarMontagem = false;
+    }
 
     // O pedido que a fila desenha e' guardado a parte do modelo aberto: sem
     // isso a fila sumiria da tela ao fechar a janela, porque ela se desenhava
@@ -4429,6 +4539,7 @@ async function carregarModeloParaPedido(itemId, osId, contexto = {}) {
     // A previa se apaga AGORA, antes de qualquer espera, para nunca mostrar a
     // folha do modelo anterior debaixo do nome do modelo novo.
     if (trocouDeModelo) {
+        if (state.pedArtPdfDoc) liberarPdfDaPrevia(state.pedArtPdfDoc);
         state.pedArtImage = null;
         state.pedArtPdfDoc = null;
         state.pedArtFile = null;
@@ -4594,7 +4705,7 @@ async function carregarModeloParaPedido(itemId, osId, contexto = {}) {
     }, 800);
 
     // --- ATUALIZAR PAINEL DE ITENS OS ---
-    agendar(() => { renderPedOSQueue({ somenteLeitura: !!contexto.restaurandoNavegacao }); }, 600);
+    if (!contexto.manterFila) agendar(() => { renderPedOSQueue({ somenteLeitura: !!contexto.restaurandoNavegacao }); }, 600);
 
     // --- MATCHING AUTOMÁTICO DE NUMERAÇÃO ---
     agendar(() => {
@@ -4667,7 +4778,10 @@ async function carregarModeloParaPedido(itemId, osId, contexto = {}) {
                     if (contexto.pacoteLocal && item.verso_arte_url) {
                         leituraVerso = lerVerso().catch(erro => ({erro}));
                     }
-                    await loadPedArtFile(file, aindaAtual);
+                    await loadPedArtFile(file, aindaAtual, contexto.pacoteLocal && {
+                        revisao: window.PilotoSelecao.revisaoPedido?.(osId),
+                        hash: contexto.pacoteLocal.hashes?.frente
+                    });
                     if (!aindaAtual()) return;
                     
                     const pedInfo = document.getElementById('ped-file-info');
@@ -4766,6 +4880,7 @@ async function carregarModeloParaPedido(itemId, osId, contexto = {}) {
         } else {
             state.isColorTemplate = false;
             state.pedArtFile = null;
+            if (state.pedArtPdfDoc) liberarPdfDaPrevia(state.pedArtPdfDoc);
             state.pedArtPdfDoc = null;
             guardarPdfDoVersoDaPrevia(null);   // zera o doc e a medida da pagina
             state.pedArtVersoFile = null;
@@ -5436,9 +5551,8 @@ function renderPedOSQueue(opcoes = {}) {
             if (rawStatus.includes('IMPRESSO')) {
                 statusBg = '#090b19'; // Impresso
             }
-            if (isSelected || isActive) {
-                statusBg = '#2c1669'; // Selecionado / Aberto
-            }
+            // O CSS de .aberta e .marcada cobre a cor de status só enquanto
+            // durar o destaque. Ao sair da linha, a cor original reaparece.
 
             // O contorno saiu do style inline e virou classe: `marcada` (entra na
             // folha combinada) e `aberta` (a janela esta logo abaixo) passaram a
@@ -5701,6 +5815,7 @@ function renderPedOSQueue(opcoes = {}) {
     }
 
     wrapper.innerHTML = html;
+    wrapper._itensPedido = itens;
     aplicarFiltrosDaFila();
 
     // A janela volta para baixo do modelo aberto. Depois do filtro, de
