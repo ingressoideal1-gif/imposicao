@@ -135,3 +135,80 @@ def test_gabarito_exportado_mescla_depois_da_numeracao(marcado, op, azul, sobrep
         assert len(doc) == 2
         assert max(abs(a-b) for a,b in zip(pixel(doc[0]), (0,0,azul))) <= 3
         assert max(abs(a-b) for a,b in zip(pixel(doc[1]), (0,0,255))) <= 3
+
+
+def _trabalho_mescla(tmp_path, elementos, entregar=None, resolver=None):
+    base = tmp_path / "base.pdf"
+    base.write_bytes(pdf_cor((0.2, 0.4, 0.8)))
+    cfg = engine.ImpositionConfig(
+        base_file=str(base), out_pdf=str(tmp_path / "saida.pdf"),
+        formato=dict(width_mm=100, height_mm=50, cols=1, rows=2),
+        numeracao=dict(elements=elementos), saida=dict(width_mm=100, height_mm=100),
+        seq_end=5, layout_schema="cut_stack", cut_stack_mode="strict_assembly",
+        sheets_per_block=3, folha_a_folha=True)
+    return engine.ImpositionEngine(cfg, entregar, resolver_recurso=resolver)
+
+
+@pytest.fixture
+def origens(monkeypatch):
+    origens = []
+    colar = engine._colar_arte_pdf
+
+    def observar(doc, page, rect, origem, *args):
+        origens.append(origem)
+        return colar(doc, page, rect, origem, *args)
+
+    monkeypatch.setattr(engine, "_colar_arte_pdf", observar)
+    return origens
+
+
+@pytest.mark.parametrize("cancelar", [False, True])
+def test_mescla_reutiliza_documento_por_conteudo_ate_a_ultima_entrega(tmp_path, origens, cancelar):
+    camada = elemento((1, 1, 0), mesclar_com_arte=True)
+    dados = base64.b64decode(camada["pdf_content"])
+    remota = dict(camada, pdf_content="https://example.invalid/camada.pdf", opacity=0.5)
+    outra = elemento((0, 1, 1), mesclar_com_arte=True)
+    entregas = []
+
+    def entregar(item):
+        entregas.append(item)
+        if cancelar:
+            raise InterruptedError("cancelado")
+
+    motor = _trabalho_mescla(tmp_path, [camada, remota, outra], entregar, lambda url: dados)
+    if cancelar:
+        with pytest.raises(InterruptedError, match="cancelado"):
+            motor.process()
+    else:
+        motor.process()
+    assert len(entregas) == (1 if cancelar else 3)
+    assert len(origens) == 3 * (1 + (2 if cancelar else 5))  # pré-validação e peças
+    assert origens[0] is not origens[2]
+    for i, origem in enumerate(origens):
+        assert origem is origens[2 if i % 3 == 2 else 0]
+        assert origem.is_closed
+
+
+def test_falha_de_prevalidacao_fecha_mescla_ja_aberta(tmp_path, origens):
+    camada = elemento((1, 1, 0), mesclar_com_arte=True)
+    invalida = dict(camada, pdf_content=base64.b64encode(b"invalido").decode())
+    entregas = []
+    motor = _trabalho_mescla(tmp_path, [camada, invalida], entregas.append)
+    with pytest.raises(RuntimeError, match="elemento PDF"):
+        motor.process()
+    assert not entregas and len(origens) == 1 and origens[0].is_closed
+
+
+def test_mescla_nao_compartilha_documento_com_pdf_normal_ou_outro_trabalho(tmp_path, origens):
+    camada = elemento((1, 1, 0), mesclar_com_arte=True)
+    normal = dict(camada, mesclar_com_arte=False)
+    for _ in range(2):
+        _trabalho_mescla(tmp_path, [normal, camada]).process()
+    assert len(origens) == 24
+    assert all(doc.is_closed for doc in origens)
+    assert origens[1] is not origens[13]
+    for inicio in (0, 12):
+        mescla = origens[inicio + 1]
+        for i in range(inicio, inicio + 12, 2):
+            assert origens[i] is not mescla
+            assert origens[i + 1] is mescla

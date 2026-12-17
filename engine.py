@@ -1,3 +1,4 @@
+from contextlib import ExitStack, nullcontext
 import base64
 import hashlib
 import math
@@ -571,6 +572,23 @@ def _recortar_celula(page, inicio, rect):
     doc = page.parent
     doc.update_stream(novos[0], abertura + doc.xref_stream(novos[0]))
     doc.update_stream(novos[-1], doc.xref_stream(novos[-1]) + b"\nQ\n")
+
+
+class _PDFsMescla(ExitStack):
+    """Mantém as origens vetoriais abertas só durante uma imposição."""
+
+    def __init__(self):
+        super().__init__()
+        self._origens = {}
+        self.callback(self._origens.clear)
+
+    def abrir(self, dados):
+        # Os bytes já passaram pela verificação do recurso. URLs diferentes
+        # podem trazer a mesma camada. Opacidade e giro pertencem à aplicação.
+        chave = hashlib.sha256(dados).digest()
+        if chave not in self._origens:
+            self._origens[chave] = self.enter_context(fitz.open(stream=dados, filetype="pdf"))
+        return self._origens[chave]
 
 
 def _mesclar_com_arte(el):
@@ -2902,19 +2920,22 @@ class ImpositionEngine:
                             pdf_content = pdf_content.split(",", 1)[-1]
                         pdf_bytes = base64.b64decode(pdf_content)
                         
-                    pdf_doc = fitz.open(stream=pdf_bytes, filetype="pdf")
-                    w_mm = el.get("width_mm")
-                    if w_mm is not None:
-                        w_pt = w_mm * MM2PT
-                        h_pt = el.get("height_mm") * MM2PT
-                    else:
-                        w_pt = pdf_doc[0].rect.width
-                        h_pt = pdf_doc[0].rect.height
-                    rect = _caixa_girada(cx, cy, w_pt, h_pt, angle)
-                    py_rotate = (360 - angle) % 360
-                    # keep_proportion=True: encaixa sem distorcer, igual ao canvas.
-                    _colar_arte_pdf(page.parent, page, rect, pdf_doc, py_rotate, _opacidade_arte(el), _mesclar_com_arte(el))
-                    pdf_doc.close()
+                    mesclar = _mesclar_com_arte(el)
+                    cache = getattr(self, "_pdfs_mescla", None) if mesclar else None
+                    origem = (nullcontext(cache.abrir(pdf_bytes)) if cache is not None
+                              else fitz.open(stream=pdf_bytes, filetype="pdf"))
+                    with origem as pdf_doc:
+                        w_mm = el.get("width_mm")
+                        if w_mm is not None:
+                            w_pt = w_mm * MM2PT
+                            h_pt = el.get("height_mm") * MM2PT
+                        else:
+                            w_pt = pdf_doc[0].rect.width
+                            h_pt = pdf_doc[0].rect.height
+                        rect = _caixa_girada(cx, cy, w_pt, h_pt, angle)
+                        py_rotate = (360 - angle) % 360
+                        # keep_proportion=True: encaixa sem distorcer, igual ao canvas.
+                        _colar_arte_pdf(page.parent, page, rect, pdf_doc, py_rotate, _opacidade_arte(el), mesclar)
                 except Exception as ex:
                     # Nao engolir: um PDF impresso sem a arte custa papel e tempo.
                     traceback.print_exc()
@@ -2949,8 +2970,10 @@ class ImpositionEngine:
     def process(self):
         self._perfis_saida = color_profiles.IntencoesDaImposicao()
         try:
-            return self._process()
+            with _PDFsMescla() as self._pdfs_mescla:
+                return self._process()
         finally:
+            self._pdfs_mescla = None
             self._perfis_saida.fechar()
             self._fechar_fontes_temporarias()
             if hasattr(getattr(self, "_url_cache", None), "close"):

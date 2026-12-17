@@ -58,6 +58,79 @@ da conferência na estação. Para reverter, publicar a fonte anterior sob vers�
 superior pelo fluxo oficial e conferir a adoção. A mudança dispensa migração
 e recuperação do banco.
 
+## Mescla vetorial na impressão de Braceletes em 17/12/2026
+
+NewProd 1.4.34, mudança em [engine.py](../engine.py) sobre o NewProd oficial
+1.4.33 (`2c64a138`). A opção [Mesclar com a arte](pdf-mesclar-com-arte-2026-09-28.md)
+continua marcada no gabarito. O operador mantém o fluxo habitual.
+A prévia Amostra e o botão Visualizar montagem funcionam separadamente
+da preparação do PDF de impressão.
+
+O motor identifica cada PDF de Mescla pelo SHA-256 dos bytes, depois da
+verificação do recurso. A pré-validação e as peças do mesmo trabalho
+reutilizam o documento vetorial aberto, inclusive em lotes distintos.
+Posição, giro, opacidade e ordem de desenho continuam sendo aplicados por
+elemento. A arte comum e os PDFs sem Mescla seguem independentes. Ao sair
+do processamento por conclusão, erro ou cancelamento recebido pelo motor,
+os documentos são fechados e as referências liberadas.
+
+### Medição local
+
+A O.S. 26506 forneceu os dois gabaritos e uma arte de cada tipo.
+Os dados variáveis do banco e os QR foram simulados. A comparação usou
+a mesma geometria e os mesmos recursos em memória em ambas as versões.
+Os tempos incluem a preparação e a gravação do PDF em memória. A leitura
+pela rede, a gravação na pasta observada e a impressora ficaram fora do ensaio.
+
+| Cenário | Aberturas da Mescla | Geração na 1.4.33 | Geração com reaproveitamento |
+|---|---:|---:|---:|
+| Camarote 1013155, 50 peças em 8 folhas | 51 → 1 | 9,24 s | 1,22 s |
+| Sequencial, 70 peças em 10 folhas | 71 → 1 | 13,23 s | 1,29 s |
+
+Em 350 peças sequenciais, o motor reutilizou uma única origem nos cinco
+arquivos de dez folhas. A primeira entrega ficou pronta em 1,32 s e o
+conjunto em 6,00 s. São medições pontuais, sujeitas à carga da estação.
+A comparação RGB coincidiu nas oito folhas de Camarote a 150 dpi e nas
+duas primeiras sequenciais a 300 dpi.
+Em uma segunda execução, as 18 folhas coincidiram pixel a pixel em CMYK
+a 300 dpi. A comparação também conferiu o texto extraído e os hashes das
+imagens incorporadas, incluindo os QR de teste. A validação física de
+cores e leitura dos códigos depende do equipamento.
+
+Os 217 testes específicos passaram, incluindo cancelamento, falha na
+pré-validação, isolamento dos documentos por trabalho, QR, Camarote,
+opacidade e blocos. O ensaio de Camarote no navegador passou a carregar
+as funções atuais de espaço do texto, ausentes no teste da 1.4.33.
+Em verificação adicional, duas asserções de código-fonte em
+`tests/test_gabarito_elemento_pdf.py` falharam igualmente na base e na
+cópia local. O exportador web já separava os PDFs com e sem Mescla
+em dois laços e ajustava a página em `adicionarArteOriginalAoPdf`.
+O exportador e esses dois testes permaneceram inalterados.
+
+### Processamento na impressora e aceite
+
+A camada da numeração tem 26.450 segmentos vetoriais. O documento de saída
+já tinha um único grupo de transparência compartilhado na amostra. O ganho
+medido ocorre na geração. Em ensaio separado no MuPDF, isolar o grupo de
+transparência acelerou a renderização mas mudou pixels. A conversão da
+camada para imagem também alterou cores. Ambas as alternativas foram
+descartadas. A Mescla continua vetorial em Multiply.
+
+Para o aceite em estação, registrar a versão, o modo de entrega e os horários
+do clique, do primeiro PDF na Hot Folder, da importação pelo RIP e da
+primeira folha. Comparar trabalhos equivalentes na mesma fila, mídia,
+perfil de cor e resolução. Conferir quantidade, ordem dos blocos, leitura
+dos QR, numeração e cor. A ausência do arquivo na pasta não comprova impressão.
+
+A preparação da versão 1.4.34 foi validada nos canais oficial, produção
+e Piloto. A publicação exige conferir os dois manifestos e baixar o MSI
+com hash e tamanho iguais aos do pacote auditado. O aceite na estação
+e a impressão física são conferências separadas. Para recuperar a
+geração anterior, usar a implementação de `engine.py` da base 1.4.33,
+preservar as alterações posteriores e repetir os testes. Caso já distribuída,
+publicar a correção pelo canal oficial com versão superior. A mudança
+dispensa migração e alterações nos gabaritos.
+
 ## 1. A janela de visualização abre abaixo do modelo
 
 Antes, a janela morava num card no **fim da página**. O operador escolhia o

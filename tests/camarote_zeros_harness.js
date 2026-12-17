@@ -31,6 +31,10 @@ function extract(src, name) {
             function renderBoxArquivos() {}
             function escapeHtml(s) { return s; }
             function isElSelected() { return false; }
+            ${script.slice(script.indexOf('const CORPO_MINIMO_PT ='), script.indexOf('function conferirEstouroDoElemento('))}
+            ${extract(script, 'conferirEstouroDoElemento')}
+            ${extract(script, 'resumoEstouroHTML')}
+            ${extract(script, 'boxEspacoDoTextoHTML')}
             ${extract(script, 'renderElementsList')}
             ${script.slice(updateStart, script.indexOf('\n};', updateStart) + 3)}
         ` });
