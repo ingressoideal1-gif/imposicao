@@ -1,12 +1,20 @@
 # Ponte, CorelDRAW e TraceDraw
 
-[Índice geral](../README.md) · Guia de consulta · Revisão de 15/12/2026
+[Índice geral](../README.md) · Guia de consulta · Revisão de 17/12/2026
 
 ## Abrir o documento correto e conferir a publicação
 
 O grupo inicial mantém o documento conjunto. Cada modelo acrescentado recebe um documento próprio no fluxo por modelo. O vínculo segue o ID. Uma retirada preserva o histórico e exclui as faces retiradas da próxima publicação. Confira a capacidade `documentos-arte-v2` na estação e no serviço.
 
 Compare as revisões antes e depois de Atualizar. Verifique o recibo de cada face e o backup do nativo. A abertura no TraceDraw e a abertura no CorelDRAW são aceites distintos. Veja o [resultado da entrega e os testes pendentes](entrega-2026-12-11.md).
+
+## Abertura sem banco na Ponte 1.10.49 · 17/12/2026
+
+O CorelDRAW e o TraceDraw podem abrir o documento mesmo quando um modelo ainda aguarda o banco, uma seleção de linhas ou o vínculo das colunas. O cartão avisa sobre a pendência. A referência desse modelo omite os dados variáveis e mantém os elementos fixos. Os demais modelos conservam suas referências. A Ponte continua exigindo acesso autorizado e as conferências de atualização e impressão permanecem em vigor.
+
+**Conferência na estação.** Verifique a versão ativa e abra o pedido pela Lista de Arte. Para o 26852, confira as 20 páginas em ordem nos dois editores. Salve o trabalho e feche o documento antes de reabrir com as colunas vinculadas. Confira os dados antes de usar **Atualizar**. Preserve os rascunhos individuais existentes.
+
+**Validação e recuperação.** O [patch](../../ferramentas/ponte-1.10.49/ponte-1.10.49.patch) parte da versão pública 1.10.47. Confira os nove hashes de fonte do [manifesto](../../ferramentas/ponte-1.10.49/fontes.json) com finais de linha LF. Os testes usam dados sintéticos, o conversor do TraceDraw e automação simulada do CorelDRAW. Cobrem a falta do banco, 100 linhas sem duas colunas vinculadas, seleção vazia, proteção da prévia e recusa de acesso. A instalação e a abertura real precisam de conferência em cada estação. Para recuperar a instalação, aguarde o serviço ficar livre e reative a versão anterior verificada, preservando a pasta de dados.
 
 ## Atualizar uma frente quando o verso usa só o gabarito · 15/12/2026
 
