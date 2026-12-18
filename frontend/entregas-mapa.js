@@ -9,7 +9,7 @@
     let resumoMapa = null;
     const cores = new Map(), locais = new Map(), caminhos = new Map();
     const palette = ['#8b3fd6', '#e8590c', '#00856a', '#ce3067', '#b18200', '#007eaa', '#783f23'];
-    const situacao = row => row.entregador_id ? row.entregador || 'Atribuído' : row.status_erp === 'EXPEDICAO' ? 'Pronto para expedir' : row.status_erp === 'EM TRANSITO' ? 'Em deslocamento' : row.status_erp === 'EM PRODUCAO' ? 'Em produção' : 'Em preparação';
+    const situacao = row => row.entregue ? (row.tipo_conclusao==='repasse'?'Repassado':'Concluído') : row.entregador_id ? row.entregador || 'Atribuído' : row.status_erp === 'EXPEDICAO' ? 'Pronto para expedir' : row.status_erp === 'EM TRANSITO' ? 'Em deslocamento' : row.status_erp === 'EM PRODUCAO' ? 'Em produção' : 'Em preparação';
     const corPedido = row => row.entregador_id ? cor(row.entregador_id) : ['EXPEDICAO', 'EM TRANSITO'].includes(row.status_erp) ? '#2563eb' : '#64748b';
     function cor(id) {
         if (!id) return '#64748b';
@@ -32,7 +32,36 @@
         mapa.setZoom?.(16);
         apagarGPS=setTimeout(limparGPS,validade);
     }
+    const valido = pos => Number.isFinite(pos?.lat) && Math.abs(pos.lat)<=90 &&
+        Number.isFinite(pos.lng) && Math.abs(pos.lng)<=180;
+    let cancelarEscolha, selecionarPosicao;
+    function escolherPonto(aoEscolher) {
+        cancelarEscolha?.();
+        if (!mapa?.addListener || !api || !permitido()) throw Error('Atualize o mapa antes de marcar o ponto.');
+        let previa;
+        selecionarPosicao = position => {
+            if (!valido(position) || !permitido()) return;
+            if (previa) previa.map = null;
+            previa = new api.AdvancedMarkerElement({map:mapa,position,zIndex:11000,
+                content:node('span','Novo ponto','ve-map-pin ve-previa-ponto'),title:'Ponto a confirmar'});
+            aoEscolher(position);
+        };
+        const clique = mapa.addListener('click', e => {
+            e.stop?.();
+            selecionarPosicao?.(e.latLng?.toJSON());
+        });
+        mapa.setOptions?.({draggableCursor:'crosshair'});
+        cancelarEscolha = () => {
+            clique.remove();
+            if (previa) previa.map = null;
+            mapa.setOptions?.({draggableCursor:null});
+            cancelarEscolha = selecionarPosicao = null;
+        };
+        return cancelarEscolha;
+    }
     function apagarDesenho() {
+        cancelarEscolha?.();
+        $('ve-mapa-status')?.classList.remove('ve-incompleto');
         limparGPS();
         popupGeracao++;
         marcadores.forEach(m => { m.marker.map = null; }); linhas.forEach(l => l.line.setMap(null));
@@ -101,6 +130,7 @@
         // O período restringe somente as pendências, também em "Ver todas".
         const incluir = p => selecionado === null ? !!p.entregador_id || pendente(p)
             : selecionado === '' ? pendente(p) : p.entregador_id === selecionado;
+        let temConcluido = false;
         for (const m of marcadores) {
             let visivel = m.origem || selecionado === null || m.id === selecionado || m.ids?.includes(selecionado);
             if (m.grupo) {
@@ -111,10 +141,13 @@
                     const donos = new Set(itens.map(p => p.entregador_id));
                     const ordem = [...new Set(itens.map(p => p.numero).filter(Boolean))];
                     const pedidos = itens.map(p => p.pedido).join(' · ');
+                    const concluido = itens.every(p=>p.entregue);
+                    if (concluido) temConcluido = true;
+                    m.badge.classList.toggle('ve-pin-concluido', concluido);
                     m.badge.replaceChildren();
                     if (ordem.length) m.badge.append(node('span', ordem.join(' / '), 've-pin-ordem'));
                     m.badge.append(node('span', pedidos, 've-pin-pedidos'));
-                    m.badge.style.background = donos.size === 1 ? corPedido(itens[0]) : '#475569';
+                    m.badge.style.background = concluido ? '#04733e' : donos.size === 1 ? corPedido(itens[0]) : '#475569';
                     m.marker.title = itens.map(p => 'Pedido '+p.pedido+' · '+situacao(p)).join(' / ');
                 }
             }
@@ -129,13 +162,17 @@
             const trajetos=linhas.filter(l=>selecionado===null || l.id===selecionado).length;
             const erros=resumoMapa.erros.filter(e=>incluir(e.item));
             mostrarErros(erros);
+            const incompleto = itens.some(p=>resumoMapa.incompletas.has(p.rota_id));
+            const faltantes = itens.filter(p=>p.rota_id && !resumoMapa.posicoes.has(p.chave)).map(p=>p.pedido);
+            $('ve-mapa-status').classList.toggle('ve-incompleto',incompleto);
             $('ve-mapa-status').textContent=itens.length
-                ? [encontrados+' de '+itens.length+(itens.length===1?' pedido':' pedidos')+' no mapa',
+                ? [incompleto && 'Trajeto incompleto', faltantes.length && ('Sem localização precisa: '+faltantes.join(', ')), encontrados+' de '+itens.length+(itens.length===1?' pedido':' pedidos')+' no mapa',
                     selecionado!=='' && trajetos+(trajetos===1?' rota':' rotas')+' pelas ruas',
                     erros.length?'Confira as pendências.':'Clique em um ponto para ver os pedidos.'].filter(Boolean).join(' · ')
                 : selecionado===''?'Nenhum pedido sem entregador nestes filtros.':'Nenhum ponto disponível nesta seleção.';
         }
         if (!b.isEmpty()) mapa?.fitBounds(b, 50);
+        return temConcluido;
     }
     function mostrarErros(erros) {
         $('ve-mapa-erros').replaceChildren(...erros.map(e=>node('li',e.mensagem)));
@@ -148,6 +185,7 @@
         const abrir = async () => {
             if (!row || !permitido()) return;
             if (row.painel) {
+                if (selecionarPosicao && marker.map) return selecionarPosicao(pos);
                 if (marker.map && ponto.visiveis?.length) window.EntregasOperacao.abrirPonto(ponto.visiveis);
                 return;
             }
@@ -234,7 +272,7 @@
     // Uma única consulta por endereço em cada desenho, inclusive em caso de
     // falha. Montar os marcadores na ordem da rota e não na ordem das respostas.
     async function localizarEnderecos(contexto, turno, atual) {
-        const fila = [...new Set([origem, ...contexto.filter(p => p.endereco_completo && p.endereco).map(p => p.endereco)])];
+        const fila = [...new Set([origem, ...contexto.filter(p => !valido(p.ponto_mapa) && p.endereco_completo && p.endereco).map(p => p.endereco)])];
         const pontos = new Map();
         let cursor = 0, falhouOrigem = false;
         async function buscar() {
@@ -243,7 +281,7 @@
                 try { pontos.set(endereco, await localizar(endereco, turno)); }
                 catch (erro) {
                     if (endereco === origem) { falhouOrigem = true; throw erro; }
-                    // O desenho abaixo indica cada pedido afetado, sem traçar a rota parcial.
+                    // Manter os demais pontos na sequência original.
                 }
             }
         }
@@ -288,7 +326,8 @@
             for (const row of contexto) {
                 if (!atual()) return;
                 try {
-                    const pos = row.endereco_completo && enderecos.get(row.endereco);
+                    const pos = valido(row.ponto_mapa) ? {lat:row.ponto_mapa.lat,lng:row.ponto_mapa.lng}
+                        : row.endereco_completo && enderecos.get(row.endereco);
                     if (!pos) throw new Error('Endereço sem localização precisa');
                     posicoes.set(row.chave, pos);
                     if (!chavesVisiveis.has(row.chave)) continue;
@@ -296,7 +335,7 @@
                     if(['veppo','aereo'].includes(row.modalidade)){
                         if(!gruposMarcados.has(row.modalidade)){gruposMarcados.add(row.modalidade);const grupo=visiveis.filter(p=>p.modalidade===row.modalidade);marcar(pos,{...row,grupo},`${row.modalidade==='veppo'?'Veppo':'Aéreo'} · ${grupo.map(p=>'#'+p.pedido).join(', ')}`,grupo.every(p=>p.entregador_id===row.entregador_id)?corPedido(row):'#64748b');}
                     }else marcar(pos, row, '#' + row.pedido, corPedido(row));
-                } catch { if (!atual()) return; falhas.add(row.chave); registrarErro(row,`Pedido ${row.pedido}: confira o endereço no ERP (${row.endereco || 'não informado'}).`); }
+                } catch { if (!atual()) return; falhas.add(row.chave); registrarErro(row,`Pedido ${row.pedido}: sem localização precisa (${row.endereco || 'endereço não informado'}).`); }
             }
             if (painel) {
                 const pontos = new Map();
@@ -314,7 +353,7 @@
                 }
                 painel.localizados(inicio, posicoes, falhas);
             }
-            const rotas = new Map();
+            const rotas = new Map(), incompletas = new Set();
             for (const row of contexto) {
                 if (row.rota_id) { if (!rotas.has(row.rota_id)) rotas.set(row.rota_id, []); rotas.get(row.rota_id).push(row); }
                 else if (row.entregador_id) registrarErro(row,`Pedido ${row.pedido}: atribuído, mas sem sequência em uma rota ativa.`);
@@ -323,27 +362,34 @@
             for (const paradas of rotas.values()) {
                 if (!atual()) return;
                 paradas.sort((a, b) => a.ordem - b.ordem);
-                const d = paradas[0], pontos = paradas.filter((p,i)=>!i||!['veppo','aereo'].includes(p.modalidade)||paradas[i-1].modalidade!==p.modalidade||paradas[i-1].endereco!==p.endereco).map(p => posicoes.get(p.chave));
-                if (pontos.some(p => !p)) { registrarErro(d,`${d.entregador}: rota não desenhada porque há endereço para conferir.`); continue; }
+                const d = paradas[0], destinos = paradas.filter((p,i)=>!i||!['veppo','aereo'].includes(p.modalidade)||paradas[i-1].modalidade!==p.modalidade||paradas[i-1].endereco!==p.endereco).map(p => posicoes.get(p.chave));
+                const pontos = destinos.filter(Boolean);
+                if (pontos.length !== destinos.length) {
+                    incompletas.add(d.rota_id);
+                    registrarErro(d, d.entregador + (pontos.length
+                        ? ' · Trajeto incompleto. Somente paradas localizadas entram no cálculo.'
+                        : ' · Trajeto incompleto. Nenhuma parada localizada.'));
+                    if (!pontos.length) continue;
+                }
                 try {
                     const request = { origin: inicio, destination: d.retorno ? inicio : pontos[pontos.length - 1], intermediates: (d.retorno ? pontos : pontos.slice(0, -1)).map(location => ({ location })), travelMode: 'DRIVING', optimizeWaypointOrder: false, fields: ['path'] };
                     const key = JSON.stringify(request); let path = caminhos.get(key);
                     if (!path) { const { routes } = await api.Route.computeRoutes(request); path = routes?.[0]?.path; if (!path?.length) throw new Error('Sem trajeto'); if (atual()) caminhos.set(key, path); }
                     if (!atual()) return;
-                    const line = new api.Polyline({ map: painel ? null : mapa, path, strokeColor: cor(d.entregador_id), strokeOpacity: .85, strokeWeight: 5 });
+                    const line = new api.Polyline({ map: painel ? null : mapa, path, clickable:false, strokeColor: cor(d.entregador_id), strokeOpacity: .85, strokeWeight: 5 });
                     linhas.push({ line, path, id: d.entregador_id }); path.forEach(p => bounds.extend(p)); desenhadas++;
                 } catch { if (!atual()) return; registrarErro(d,`${d.entregador}: não foi possível calcular o trajeto. A sequência planejada foi preservada.`); }
             }
             if (!atual()) return;
             $('ve-total-rotas').textContent = desenhadas;
             if (painel) {
-                resumoMapa={visiveis,posicoes,erros};
+                resumoMapa={visiveis,posicoes,erros,incompletas};
                 painel.enquadrar();
                 return;
             }
             mostrarErros(erros);
             mapa.fitBounds(bounds, 50);
-            $('ve-mapa-status').textContent = `${posicoes.size} de ${rows.length} entrega(s) localizada(s) · ${desenhadas} rota(s) pelas ruas · saída na Ideal. ${erros.length ? 'Confira as pendências de endereço.' : 'Clique em uma parada para ver o pedido.'}`;
+            $('ve-mapa-status').textContent = `${incompletas.size?'Trajeto incompleto · ':''}${posicoes.size} de ${rows.length} entrega(s) localizada(s) · ${desenhadas} rota(s) pelas ruas · saída na Ideal. ${erros.length ? 'Confira as pendências de endereço.' : 'Clique em uma parada para ver o pedido.'}`;
         } catch (e) { if (atual()) falha(e.message); }
     }
     function iniciar() { if ($('ve-mapa-atualizar') && !window.EntregasOperacao) $('ve-mapa-atualizar').onclick = atualizar; }
@@ -354,7 +400,7 @@
             if (ativo) mapa?.panTo?.(m.pos);
         }
     }
-    window.EntregasMapa = { mostrarGPS, limparGPS, atualizar, limpar, consultar, prepararMapa, cor, destacar, cancelar() { geracao++; apagarDesenho(); }, focar: (id,pendente) => enquadrar(id, true,pendente) };
+    window.EntregasMapa = { escolherPonto, mostrarGPS, limparGPS, atualizar, limpar, consultar, prepararMapa, cor, destacar, cancelar() { geracao++; apagarDesenho(); }, focar: (id,pendente) => enquadrar(id, true,pendente) };
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', iniciar); else iniciar();
 })();
 
@@ -455,7 +501,7 @@ window.EntregasMapa.iniciarOperacao = function () {
         itens.some(i=>i.chave===p.chave && i.agendaLida));
     const emEdicao = 'dialog[open],input:focus,' + (CSS.supports('selector(select:open)')?'select:open':'select:focus');
     const livre = () => permitido() && ativo() && !document.hidden && $('view-entregas').classList.contains('active') &&
-        !calculando && !window.EntregasGestao?.ocupada() && !$('view-entregas').querySelector(emEdicao);
+        !edicaoPonto && !calculando && !window.EntregasGestao?.ocupada() && !$('view-entregas').querySelector(emEdicao);
     function indicadores(lista, resumo, agendaOk) {
         const box=$('ve-indicadores');
         box.hidden=false;
@@ -498,7 +544,7 @@ window.EntregasMapa.iniciarOperacao = function () {
     }
     function limpar() {
         geracao++;
-        cancelarGPS(); $('ve-devolver').close(); $('ve-retornos').hidden=true; soRetornos=false;
+        cancelarPonto(); cancelarGPS(); $('ve-devolver').close(); $('ve-retornos').hidden=true; soRetornos=false;
         assinatura=''; carregando=false; prazosFila=null;
         $('ve-indicadores').hidden=true;
         $('ve-indicadores').replaceChildren();
@@ -514,6 +560,7 @@ window.EntregasMapa.iniciarOperacao = function () {
     }
     function prepararArea(destino, busca='', filtro) {
         if (!permitido()) return;
+        cancelarPonto();
         area = destino;
         const historico = area === 'historico';
         for (const b of document.querySelectorAll('#ve-cabecalho [data-area]')) b.setAttribute('aria-pressed', String(b.dataset.area === area));
@@ -754,7 +801,7 @@ window.EntregasMapa.iniciarOperacao = function () {
             for (const r of rotas) {
                 r.paradas = r.paradas.map((p,i) => ({
                     ...porChave.get(p.chave),...p,entregador_id:r.usuario,rota_id:r.id,ordem:i+1,retorno:r.retorno,
-                    endereco_completo:!!p.endereco, iniciada_em:r.iniciada_em, somenteConsulta:!!r.conferir
+                    ponto_mapa:r.pontos_mapa?.[p.chave], endereco_completo:!!p.endereco, iniciada_em:r.iniciada_em, somenteConsulta:!!r.conferir
                 }));
                 r.grupos = agrupar(r.paradas);
                 r.grupos.forEach((g,i) => g.forEach(p => { p.numero = i+1; }));
@@ -1003,7 +1050,7 @@ window.EntregasMapa.iniciarOperacao = function () {
             no('small','Prazos do ERP incompletos. Atualize para conferir os atrasos.','ve-conflito'));
     }
     function enquadrar() {
-        mapa.focar(todas ? null : usuario,pendente);
+        const temConcluido = mapa.focar(todas ? null : usuario,pendente);
         for (const b of $('ve-cartoes').querySelectorAll('[data-usuario]')) {
             b.setAttribute('aria-pressed',String(!todas && b.dataset.usuario===String(usuario)));
         }
@@ -1014,6 +1061,11 @@ window.EntregasMapa.iniciarOperacao = function () {
         for (const r of rotas.filter(r=>todas || r.usuario===usuario)) {
             const label = no('span',motorista(r)+(r.conferir?' · Somente consulta':''));
             label.style.setProperty('--cor',mapa.cor(r.usuario));
+            legenda.append(label);
+        }
+        if (temConcluido) {
+            const label = no('span','Concluído');
+            label.style.setProperty('--cor','#22c55e');
             legenda.append(label);
         }
         if (todas || usuario==='') for (const [nome,cor] of [['Pronto','#2563eb'],['Em produção','#64748b']]) {
@@ -1045,6 +1097,7 @@ window.EntregasMapa.iniciarOperacao = function () {
         painel.querySelector('.ve-selecionado')?.scrollIntoView({block:'nearest'});
     }
     function desenhar() {
+        cancelarPonto();
         const cartoes = $('ve-cartoes');
         cartoes.replaceChildren();
         for (const r of rotas) {
@@ -1188,6 +1241,78 @@ window.EntregasMapa.iniciarOperacao = function () {
         }catch(e){if(vigente())status.textContent=e.message;}
         finally{b.disabled=false;}
     }
+    let edicaoPonto = null;
+    const editor = no('div',null,'ve-editor-ponto');
+    editor.hidden = true;
+    $('ve-mapa').before(editor);
+    function cancelarPonto(){
+        edicaoPonto?.encerrar?.();
+        edicaoPonto = null;
+        editor.hidden = true;
+        editor.replaceChildren();
+    }
+    function corrigirPonto(r,g){
+        if (!editar() || !ativo() || selecionada()!==r || r.conferir || edicaoPonto?.salvando) return;
+        cancelarPonto();
+        const p = g[0], estado = {};
+        const instrucao = no('small','Clique no mapa para marcar o destino. A mudança vale para a expedição nesta rota.');
+        instrucao.setAttribute('role','status');
+        const salvar = botao('Salvar ponto',()=>gravar(estado.pos),'btn btn-primary');
+        salvar.disabled = true;
+        try {
+            estado.encerrar = mapa.escolherPonto(pos=>{
+                if (estado.salvando) return;
+                estado.pos = pos;
+                instrucao.textContent = 'Confira o novo ponto. Clique novamente para mudar a posição.';
+                salvar.disabled = false;
+            });
+        } catch (e) { aviso(e.message); return; }
+        edicaoPonto = estado;
+        editor.append(no('strong','Parada '+p.numero+' · '+g.map(ref).join(' · ')),
+            no('small',detalhe(p)),instrucao,salvar);
+        if (p.ponto_mapa) editor.append(botao('Restaurar automático',()=>{
+            if (confirm('Voltar à localização automática desta parada para toda a expedição?')) gravar(null);
+        }));
+        editor.append(botao('Cancelar',cancelarPonto));
+        editor.hidden = false;
+        editor.scrollIntoView({block:'nearest'});
+        async function gravar(pos){
+            if (edicaoPonto!==estado || estado.salvando || !editar() || !ativo() || selecionada()!==r) return;
+            estado.salvando = true;
+            estado.encerrar();
+            estado.encerrar = null;
+            for (const b of editor.querySelectorAll('button')) b.disabled = true;
+            instrucao.textContent = 'Salvando ponto…';
+            try {
+                const {data,error} = await vibeClient.rpc('ve_admin_corrigir_ponto',{
+                    p_rota:r.id,p_proposta:p.chave,p_endereco:p.endereco??null,
+                    p_revisao:p.ponto_mapa?.revisao??null,p_lat:pos?.lat??null,p_lng:pos?.lng??null
+                });
+                if (edicaoPonto!==estado) return;
+                if (error || !data?.confirmado) throw Error(error?.message || 'Não foi possível confirmar o ponto.');
+                cancelarPonto();
+                await atualizar();
+                const lida = rotas.find(x=>x.id===r.id);
+                if (!ativo() || !permitido() || !lida) return;
+                const revisao = lida.pontos_mapa?.[p.chave]?.revisao;
+                const msg = (pos ? revisao===data.revisao : !revisao)
+                    ? (pos ? 'Ponto compartilhado nesta rota.' : 'Localização automática restaurada.')
+                    : 'O ponto mudou durante a atualização. Confira a rota.';
+                aviso([msg,$('ve-mensagem').textContent].filter(Boolean).join(' '));
+            } catch (e) {
+                if (edicaoPonto!==estado) return;
+                instrucao.textContent = e.message;
+                editor.replaceChildren(instrucao,botao('Atualizar operação',atualizar),botao('Fechar',cancelarPonto));
+            }
+        }
+    }
+    function sinalizarPontos(){
+        for (const item of $('ve-itinerario').querySelectorAll('.ve-parada')) {
+            const erro = falhas.has(item.dataset.chave);
+            item.classList.toggle('ve-sem-ponto',erro);
+            item.querySelector('.ve-erro-ponto').hidden = !erro;
+        }
+    }
     function itinerario() {
         if(rotaGPS && (selecionada()?.id!==rotaGPS || !editar() || selecionada()?.conferir))cancelarGPS();
         const box = $('ve-itinerario'), r = selecionada();
@@ -1227,7 +1352,10 @@ window.EntregasMapa.iniciarOperacao = function () {
             const hora = !r.conferir && pendente && agenda(pendente);
             if (hora) b.append(hora);
             const conteudo = no('div',null,'ve-dados-parada');
-            conteudo.append(b);
+            conteudo.append(b,no('small','Sem localização precisa','ve-erro-ponto'));
+            if (p.ponto_mapa) conteudo.append(no('small','Ponto manual nesta rota'));
+            if (editar() && !r.conferir) conteudo.append(botao(p.ponto_mapa?'Ajustar ponto':'Corrigir ponto',
+                ()=>corrigirPonto(r,g),'btn btn-ghost ve-corrigir-ponto'));
             if(pendente && editar()){
                 const acao=botaoDevolver(pendente);
                 if(acao)conteudo.append(acao);
@@ -1269,6 +1397,7 @@ window.EntregasMapa.iniciarOperacao = function () {
             acoes.append(botao('Editar rota',()=>window.EntregasGestao.editarRota(r.id)),otimizar,saida);
         } else if (r.iniciada_em) acoes.append(no('small',`Saída ${data(r.iniciada_em)} · Ordem bloqueada`));
         box.append(cab,lista,acoes);
+        sinalizarPontos();
     }
     function revisar(r,ordem,titulo,descricao='') {
         if (!editar() || r.conferir || r.iniciada_em || selecionada() !== r) return;
@@ -1382,6 +1511,7 @@ window.EntregasMapa.iniciarOperacao = function () {
         },
         localizados(inicio, posicoes, erros) {
             falhas=erros;
+            sinalizarPontos();
             fila(); enquadrar();
         }
     };
