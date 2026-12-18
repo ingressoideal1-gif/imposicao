@@ -10,6 +10,20 @@ Localize o pedido pela OS. Nas entregas e coletas avulsas, preserve o identifica
 
 Separe as decisões do portal das ações do entregador. Confira o lote e o histórico do comprovante antes de repetir uma entrega ou repasse. As operações comerciais de frete pertencem à integração com o Vibe.
 
+## Trajeto parcial e pontos compartilhados · 18/12/2026
+
+Na **Operação**, o mapa liga a Ideal às paradas localizadas na ordem salva e respeita o retorno à gráfica. Se a parada 3 estiver imprecisa, o mapa pode ligar 2 a 4 e exibe **Trajeto incompleto**. A parada 3 continua na sequência com destaque vermelho. Sem nenhum destino localizado não há linha. O traçado é uma previsão pelas ruas, independente da posição do celular.
+
+O marcador verde com ✓ indica que todos os itens visíveis naquele ponto estão concluídos, inclusive repasses e coletas. Um ponto com pendência conserva a cor da rota ou a cor de grupo. Confira o tipo de conclusão na sequência.
+
+1. Na rota, use **Corrigir ponto**. Confira a parada, clique no mapa e ajuste a prévia com outro clique. **Cancelar** descarta a prévia.
+2. **Salvar ponto** compartilha o destino com a expedição apenas nessa rota. Outra tela recebe a mudança em **Atualizar** ou na atualização automática. Os repasses do mesmo destino fixo usam o mesmo ponto.
+3. Use **Ajustar ponto** e **Restaurar automático** para voltar à busca por endereço. Se outra pessoa alterou o ponto, atualize a operação antes de decidir. Uma mudança de endereço invalida a correção anterior.
+
+A edição exige permissão da expedição e rota ativa sem divergência. A alteração é exclusiva do mapa administrativo. Endereço no ERP, ordem, previsões, navegação do PWA, GPS e comprovantes permanecem independentes.
+
+**Validação e recuperação.** A [migração do mapa](../../sql/vibe_entregas_pontos_mapa.sql) depende da segunda tentativa. Os [testes em banco local](../../tests/vibe_entregas_pontos_cases.cjs) cobrem autorização, revisão concorrente e invalidação. O [teste de operação](../../tests/entregas_operacao_browser_harness.cjs) simula mapa, cores, trecho ausente, correção e retorno. Para aceite, conferir a rota real em duas sessões da expedição. Em caso de regressão, republicar o painel anterior e restaurar a definição anterior de `ve_admin_rotas` com a cópia verificada, preservando a tabela e a auditoria. Integração, aplicação no Vibe e publicação dependem dos respectivos registros de execução.
+
 ## Segunda tentativa e localização pontual · PWA v17
 
 **Entrega de 18/12/2026.** A [migração](../../sql/vibe_entregas_segunda_tentativa.sql) do [PR 426](https://github.com/ingressoideal1-gif/imposicao/pull/426) foi aplicada ao Vibe. A publicação das telas depende da Entrega Segura. No celular, termine o registro em andamento, toque em **Verificar atualização** e confira **v17** no rodapé.
@@ -138,7 +152,7 @@ O teste funcional cobre espera do histórico, AV, repasse agrupado, virada de di
 
 ## Consultar uma rota com divergências · 15/12/2026
 
-**Decisão.** Sobre a versão `v20261213`, o cartão **Conferir** passa a exibir a sequência registrada em **Somente consulta**. A lista e o mapa mantêm a ordem das paradas, inclusive quando uma OS saiu da fila por já constar como entregue no ERP. Esse percurso serve para conferência. A edição, a transferência e a saída pela rota divergente continuam bloqueadas. Se faltar uma localização precisa, confira o aviso no mapa. O sistema conserva os pontos localizados e evita traçar uma rota incompleta.
+**Decisão.** Sobre a versão `v20261213`, o cartão **Conferir** passa a exibir a sequência registrada em **Somente consulta**. A lista e o mapa mantêm a ordem das paradas, inclusive quando uma OS saiu da fila por já constar como entregue no ERP. Esse percurso serve para conferência. A edição, a transferência e a saída pela rota divergente continuam bloqueadas. Se faltar uma localização precisa, confira o aviso no mapa. Desde 18/12, o mapa liga os pontos localizados e avisa quando o trajeto está incompleto.
 
 **Operação.** Abra um pedido pronto em **Sem entregador**. É possível abrir a lista de entregadores autorizados mesmo se todos estiverem impedidos. As opções bloqueadas indicam o motivo. Só a escolha de um nome disponível atribui o pedido. Quando não há rotas ativas, a tela abre nas pendências. Os cartões de rota aparecem após a atribuição. Encerrar rotas antigas é uma ação de produção separada da publicação web.
 

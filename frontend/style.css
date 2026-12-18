@@ -6690,6 +6690,18 @@ tr.linha-da-janela:hover { opacity: 1 !important; }
 .ve-novo .ve-pin-ativo{outline:5px solid #60a5fa99;box-shadow:0 0 12px #18243e}
 .ve-map-pin:has(.ve-pin-pedidos){position:relative;display:flex;align-items:center;padding:3px;border-radius:13px;transform:translateY(-6px);line-height:1.25}
 .ve-map-pin:has(.ve-pin-pedidos)::after{content:"";position:absolute;top:100%;left:50%;transform:translateX(-50%);border:7px solid transparent;border-bottom:0;border-top-color:white}
+.ve-pin-concluido .ve-pin-pedidos{background:#d1fae5;color:#064e3b}
+.ve-pin-concluido .ve-pin-pedidos::before{content:"✓ "}
+#ve-operacao #ve-mapa-status.ve-incompleto,.ve-novo .ve-sem-ponto .ve-erro-ponto{color:#ffaaa8;font-weight:700}
+.ve-novo .ve-parada.ve-sem-ponto{box-shadow:inset 4px 0 #ef4444;background:#391d2a}
+.ve-novo .ve-sem-ponto .ve-numero{background:#b91c1c}
+.ve-novo .ve-corrigir-ponto{font-size:11px;padding:4px 6px;color:#a8ceff}
+.ve-novo .ve-sem-ponto .ve-corrigir-ponto{color:#fff;border:1px solid #ef7777}
+.ve-novo .ve-erro-ponto[hidden]{display:none}
+.ve-novo .ve-editor-ponto:not([hidden]){padding:8px 12px;background:#1d3250;font-size:13px;overflow:auto;max-height:38%}
+.ve-novo .ve-editor-ponto small{display:block;line-height:1.4;color:#e2ecff}
+.ve-novo .ve-editor-ponto .btn{font-size:12px;padding:5px 8px;margin:4px 5px 0 0}
+.ve-map-pin.ve-previa-ponto{background:#b91c1c;color:white}
 .ve-pin-ordem{padding:0 6px;max-width:72px;white-space:normal}
 .ve-pin-pedidos{padding:3px 7px;background:#101c30;color:#ffdf54;border-radius:9px;max-width:152px;white-space:normal;font-variant-numeric:tabular-nums}
 #ve-fila-itens .ve-ref-fila{color:#ffdf54;font-size:150%;font-weight:700}

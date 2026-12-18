@@ -94,7 +94,9 @@ const fonte = nome => fs.readFileSync(path.join(__dirname,'../frontend',nome),'u
                 }}
             };
             class Bounds { extend(){} isEmpty(){return false;} }
-            class MapMock {panTo(pos){window.centro=pos;} constructor(el){el.textContent='Mapa simulado';} fitBounds(){}}
+            class MapMock {
+                addListener(_,fn){window.cliquePonto=fn;return {remove(){window.cliquePonto=null;}};}
+                panTo(pos){window.centro=pos;} constructor(el){el.textContent='Mapa simulado';} fitBounds(){}}
             class Marker {constructor(o){Object.assign(this,o);pins.push(this);} addListener(_,fn){this.click=fn;}}
             class Line {constructor(o){Object.assign(this,o);lines.push(this);} setMap(m){this.map=m;}}
             window.geo={ativas:0,max:0,buscas:[]};
@@ -103,10 +105,11 @@ const fonte = nome => fs.readFileSync(path.join(__dirname,'../frontend',nome),'u
                 geo.max=Math.max(geo.max,++geo.ativas);
                 await Promise.resolve();
                 geo.ativas--;
+                if(address==='Impreciso') return {results:[]};
                 const x=address.startsWith('Rua Teste')?Number(address.split(', ')[1]):0;
                 return {results:[{geometry:{location_type:'ROOFTOP',location:{toJSON:()=>({lat:-30-x/1000,lng:-51})}}}]};}}
             class Info {close(){}}
-            const Route={computeRoutes:async r=>({routes:[{path:[r.origin,r.destination]}]})};
+            const Route={computeRoutes:async r=>{window.trajeto=r;return {routes:[{path:[r.origin,r.destination]}]};}};
             window.google={maps:{LatLngBounds:Bounds,importLibrary:async()=>({Map:MapMock,AdvancedMarkerElement:Marker,Polyline:Line,Geocoder,InfoWindow:Info,Route})}};
         });
         for (const nome of ['entregas-mapa.js','entregas-avulsas.js']) await p.addScriptTag({content:fonte(nome)});
@@ -420,9 +423,10 @@ const fonte = nome => fs.readFileSync(path.join(__dirname,'../frontend',nome),'u
         assert.match(await texto('#ve-itinerario'),/8107/);
         assert.ok((await visiveis()).some(t=>t.includes('8107')));
         await testarPrazos(p);
+        await testarPonto(p);
         await p.evaluate(async()=>{perm.editar=false;await EntregasAcesso.atualizar();showView('view-entregas');});
         await esperar('.ve-parada');
-        assert.equal(await contar('.ve-mais,.ve-mover'),0);
+        assert.equal(await contar('.ve-mais,.ve-mover,.ve-corrigir-ponto'),0);
         // Operação em consulta com uma AV, dois repasses no mesmo endereço e uma OS fora do dia.
         // Segurar o resumo e o histórico não deve bloquear a montagem da rota.
         await p.evaluate(()=>{
@@ -516,6 +520,91 @@ const fonte = nome => fs.readFileSync(path.join(__dirname,'../frontend',nome),'u
         console.log('PASS: fila, mapa, rotas mistas, AV, conflitos, otimização revisável, histórico, horários, fotos, F5, carga progressiva, prazos do ERP e atrasos.');
     } finally {await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});
+
+async function testarPonto(p) {
+    await p.evaluate(async()=>{
+        window.salvas={itens,rotas,rpc:vibeClient.rpc};
+        const parada=(n,entregue=true)=>({...itens[0],chave:'d'+n,pedido:9100+n,modalidade:'motoboy',
+            avulsa:false,entregue,entregador_id:1,entregador:'Lucas',rota_id:'r9',endereco:'Rua Teste, '+(60+n)});
+        itens=[{...parada(3,false),endereco:'Impreciso'}];
+        rotas=[{id:'r9',usuario:1,iniciada_em:'2030-01-01T12:00:00Z',paradas:[parada(1),parada(2),itens[0],parada(4)]}];
+        window.gravacoes=[];
+        vibeClient.rpc=async(n,a)=>{
+            if(n!=='ve_admin_corrigir_ponto') return salvas.rpc(n,a);
+            gravacoes.push(a);
+            if(window.conflitoPonto) return {error:{message:'Outro operador alterou o ponto.'}};
+            rotas[0].pontos_mapa=a.p_lat===null?{}:{d3:{lat:a.p_lat,lng:a.p_lng,revisao:'rev1'}};
+            return {data:{confirmado:true,revisao:'rev1'}};
+        };
+        await EntregasOperacao.abrirRota(1);
+    });
+    await p.waitForSelector('.ve-sem-ponto[data-chave="d3"]');
+    await p.waitForSelector('#ve-mapa-status.ve-incompleto');
+    assert.deepEqual(await p.evaluate(()=>[
+        getComputedStyle(document.querySelector('.ve-sem-ponto .ve-numero')).backgroundColor,
+        pins.find(m=>m.map && m.title.includes('9101')).content.style.backgroundColor,
+        document.querySelector('#ve-legenda').textContent.includes('Concluído'),
+        document.querySelector('#ve-mapa-status').textContent.includes('9103')
+    ]),['rgb(185, 28, 28)','rgb(4, 115, 62)',true,true]);
+    const estado=()=>p.evaluate(()=>({
+        numeros:[...document.querySelectorAll('.ve-numero')].map(n=>n.textContent),
+        verdes:pins.filter(m=>m.map && m.content.classList.contains('ve-pin-concluido')).map(m=>m.content.textContent),
+        caminho:[...trajeto.intermediates.map(x=>x.location.lat),trajeto.destination.lat],
+        otimizar:trajeto.optimizeWaypointOrder
+    }));
+    assert.deepEqual(await estado(),{numeros:['1','2','3','4'],verdes:['19101','29102','49104'],
+        caminho:[-30.061,-30.062,-30.064],otimizar:false});
+    const iniciar=()=>p.evaluate(()=>{
+        document.querySelector('[data-chave="d3"] .ve-corrigir-ponto').click();
+        cliquePonto({latLng:{toJSON:()=>({lat:-30.063,lng:-51})}});
+    });
+    const salvar=()=>p.$eval('.ve-editor-ponto .btn-primary',e=>e.click());
+    await iniciar();
+    await p.evaluate(async()=>{await tick();document.querySelector('.ve-editor-ponto button:last-child').click();});
+    assert.deepEqual(await p.evaluate(()=>[cliquePonto,gravacoes.length,pins.some(m=>m.map && m.title==='Ponto a confirmar')]),[null,0,false]);
+    await iniciar();
+    await salvar();
+    await p.waitForFunction(()=>document.querySelector('#ve-mapa-status').textContent.includes('4 de 4'));
+    assert.deepEqual((await estado()).caminho,[-30.061,-30.062,-30.063,-30.064]);
+    assert.equal((await estado()).verdes.length,3);
+    assert.deepEqual(await p.evaluate(()=>gravacoes),[{p_rota:'r9',p_proposta:'d3',p_endereco:'Impreciso',
+        p_revisao:null,p_lat:-30.063,p_lng:-51}]);
+    await p.evaluate(async()=>{
+        rotas[0].pontos_mapa.d3.lat=-30.061;
+        rotas[0].retorno=true;
+        await tick();
+    });
+    await p.waitForFunction(()=>document.querySelector('#ve-mapa-status').textContent.includes('4 de 4') && trajeto.destination.lat===-30);
+    assert.deepEqual((await estado()).verdes,['29102','49104']);
+    assert.equal((await estado()).caminho.at(-1),-30);
+    await iniciar();
+    await p.evaluate(()=>{window.conflitoPonto=true;});
+    await salvar();
+    await p.waitForFunction(()=>document.querySelector('.ve-editor-ponto').textContent.includes('Outro operador'));
+    assert.equal(await p.evaluate(()=>gravacoes.at(-1).p_revisao),'rev1');
+    await p.evaluate(async()=>{
+        document.querySelector('.ve-editor-ponto button:last-child').click();
+        window.conflitoPonto=false;
+        document.querySelector('[data-chave="d3"] .ve-corrigir-ponto').click();
+        const confirmar=window.confirm;
+        window.confirm=()=>true;
+        document.querySelector('.ve-editor-ponto .btn-ghost').click();
+        window.confirm=confirmar;
+    });
+    await p.waitForSelector('#ve-mapa-status.ve-incompleto');
+    assert.equal(await p.evaluate(()=>gravacoes.at(-1).p_lat),null);
+    await p.evaluate(async()=>{
+        rotas[0].paradas=itens.slice();
+        await EntregasOperacao.atualizar();
+    });
+    await p.waitForSelector('#ve-mapa-status.ve-incompleto');
+    assert.equal(await p.evaluate(()=>lines.filter(l=>l.map).length),0);
+    await p.evaluate(async()=>{
+        itens=salvas.itens;rotas=salvas.rotas;vibeClient.rpc=salvas.rpc;
+        await EntregasOperacao.atualizar();
+    });
+    console.log('PASS: rota parcial 1,2,4, verdes, grupo misto, retorno, correção, cancelamento e conflito.');
+}
 
 async function testarRecarga(browser,html,js,erros) {
     const aba=await browser.newPage();
