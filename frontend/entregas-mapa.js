@@ -16,7 +16,24 @@
         if (!cores.has(id)) cores.set(id, palette[cores.size] || `hsl(${(cores.size * 137.508) % 360} 65% 40%)`);
         return cores.get(id);
     }
+    let pinGPS, apagarGPS;
+    function limparGPS(){
+        clearTimeout(apagarGPS);
+        if(pinGPS)pinGPS.map=null;
+        pinGPS=null;
+    }
+    function mostrarGPS(pos,nome,validade){
+        if(!mapa || !api || !permitido())throw Error('Mapa indisponível. Atualize e tente novamente.');
+        limparGPS();
+        const position={lat:pos.lat,lng:pos.lng};
+        const badge=node('span','GPS · '+nome,'ve-gps-pin');
+        pinGPS=new api.AdvancedMarkerElement({map:mapa,position,content:badge,title:badge.textContent,zIndex:10000});
+        mapa.panTo(position);
+        mapa.setZoom?.(16);
+        apagarGPS=setTimeout(limparGPS,validade);
+    }
     function apagarDesenho() {
+        limparGPS();
         popupGeracao++;
         marcadores.forEach(m => { m.marker.map = null; }); linhas.forEach(l => l.line.setMap(null));
         resumoMapa = null; marcadores = []; linhas = []; info?.close(); bounds = null; selecionado = null;
@@ -337,7 +354,7 @@
             if (ativo) mapa?.panTo?.(m.pos);
         }
     }
-    window.EntregasMapa = { atualizar, limpar, consultar, prepararMapa, cor, destacar, cancelar() { geracao++; apagarDesenho(); }, focar: (id,pendente) => enquadrar(id, true,pendente) };
+    window.EntregasMapa = { mostrarGPS, limparGPS, atualizar, limpar, consultar, prepararMapa, cor, destacar, cancelar() { geracao++; apagarDesenho(); }, focar: (id,pendente) => enquadrar(id, true,pendente) };
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', iniciar); else iniciar();
 })();
 
@@ -481,6 +498,7 @@ window.EntregasMapa.iniciarOperacao = function () {
     }
     function limpar() {
         geracao++;
+        cancelarGPS(); $('ve-devolver').close(); $('ve-retornos').hidden=true; soRetornos=false;
         assinatura=''; carregando=false; prazosFila=null;
         $('ve-indicadores').hidden=true;
         $('ve-indicadores').replaceChildren();
@@ -514,7 +532,7 @@ window.EntregasMapa.iniciarOperacao = function () {
         }
         if (!ativo()) {
             geracao++;
-            mapa.limpar();
+            cancelarGPS(); mapa.limpar();
             window.EntregasModalidade.atual = 'todas';
             for (const b of document.querySelectorAll('[data-ve-modalidade]')) b.setAttribute('aria-pressed',String(b.dataset.veModalidade === 'todas'));
             $('ve-modalidade-info').textContent = filtro==='global' ? 'Busca em todas as situações e datas. Selecione uma situação para voltar à lista.' : historico ? 'Consulte conclusões, repasses e tentativas por período.' : 'Consulte pedidos, atribuições e comprovantes.';
@@ -786,6 +804,77 @@ window.EntregasMapa.iniciarOperacao = function () {
         if (p.entregue) return p.tipo_conclusao==='repasse' ? 'Repassado à transportadora' : 'Concluído';
         return p.status_erp==='ENTREGUE' ? 'Entregue no ERP' : 'Conferir vínculo';
     }
+    const motivos={ausente:'Destinatário ausente',endereco:'Endereço incorreto',recusa:'Entrega recusada'};
+    function mostrarTentativa(item,box,p){
+        const t=p.nova_tentativa;
+        if(!t || p.entregue || p.concluida_em)return;
+        item.classList.add('ve-retorno');
+        box.append(no('strong',t.numero+'ª TENTATIVA'+(!p.entregador_id?' · Aguardando expedição':''),'ve-tentativa'),
+            no('small',[data(t.hora),t.entregador,motivos[t.motivo]].filter(Boolean).join(' · ')),
+            no('small',t.observacao,'ve-orientacao'));
+    }
+    function podeDevolver(p){
+        if(!permitido() || !window.EntregasAcesso.editar || (p.avulsa && p.tipo!=='entrega') || p.somenteConsulta || p.entregue || p.concluida_em ||
+            p.tipo==='coleta' || p.modalidade!=='motoboy' || p.status_erp!=='EM TRANSITO' || !p.entregador_id || !p.rota_id)return false;
+        return true;
+    }
+    function botaoDevolver(p){
+        if(!podeDevolver(p))return null;
+        return botao('Não entregue',()=>devolver(p),'btn btn-ghost ve-nao-entregue');
+    }
+    function devolver(p){
+        if(!podeDevolver(p))return;
+        $('ve-revisao').close();
+        const d=$('ve-devolver'), motivo=$('ve-motivo'), obs=$('ve-observacao'), erro=$('ve-devolver-erro');
+        const formulario=$('ve-devolver-form'), confirmar=$('ve-devolver-confirmar'), voltar=$('ve-devolver-voltar');
+        const op=crypto.randomUUID(), titulo=ref(p)+' · '+(p.entregador || 'Em rota');
+        let revisao=false, enviando=false;
+        function editarDados(){
+            revisao=false; motivo.disabled=obs.disabled=false;
+            $('ve-devolver-titulo').textContent='Não entregue · '+titulo;
+            $('ve-devolver-info').textContent='Informe o motivo e as instruções para a próxima tentativa.';
+            confirmar.textContent='Revisar tentativa'; voltar.textContent='Cancelar'; erro.textContent='';
+        }
+        formulario.reset(); editarDados(); d.showModal();
+        d.oncancel=e=>{if(enviando)e.preventDefault();};
+        voltar.onclick=()=>{if(!enviando){if(revisao)editarDados();else d.close();}};
+        formulario.onsubmit=async e=>{
+            e.preventDefault();
+            if(enviando || !permitido() || !window.EntregasAcesso.editar)return;
+            if(!motivo.value || !obs.value.trim()){erro.textContent='Escolha o motivo e preencha a observação.';return;}
+            if(!revisao){
+                revisao=true; motivo.disabled=obs.disabled=true;
+                $('ve-devolver-titulo').textContent='Devolver à fila? · '+titulo;
+                $('ve-devolver-info').textContent='O pedido sairá da rota e voltará à fila pendente. Confira a devolução dos volumes.';
+                confirmar.textContent='Confirmar e devolver à fila'; voltar.textContent='Voltar'; erro.textContent='';
+                return;
+            }
+            enviando=confirmar.disabled=voltar.disabled=true; erro.textContent='Registrando…';
+            try{
+                const {data:res,error}=await vibeClient.rpc('ve_devolver_fila',{p_proposta:p.chave,p_rota:p.rota_id,
+                    p_entregador:p.entregador_id,p_operacao:op,p_motivo:motivo.value,p_observacao:obs.value.trim(),p_canal:'painel'});
+                if(error || !res?.devolvida || !res.confirmada)throw Error(error?.message || 'Sem confirmação. Atualize a lista antes de repetir.');
+                if(!d.open || !permitido())return;
+                d.close();
+                if(ativo()){grupo='prontos';usuario='';todas=false;await atualizar();}
+                else await window.EntregasPainel.recarregar();
+                if(!permitido())return;
+                const mensagem=ref(p)+' voltou à fila pendente · '+res.numero+'ª tentativa.';
+                aviso(mensagem);
+                // A remoção já foi confirmada. A falha das previsões não deve repetir a tentativa.
+                try{
+                    const abertas=ativo()?rotas:(await vibeClient.rpc('ve_admin_rotas',{})).data;
+                    const rota=abertas?.find(r=>r.id===p.rota_id && r.previsao_pendente);
+                    if(rota){
+                        const ret=await vibeClient.functions.invoke('vibe-entregas-previsoes',{body:{id:rota.id,acao:'atualizar'}});
+                        if(ret.error)throw ret.error;
+                        if(ativo() && permitido())await atualizar(true);
+                    }
+                }catch{if(permitido())aviso(mensagem+' Previsões pendentes de atualização.');}
+            }catch(e){erro.textContent=e.message;}
+            finally{enviando=confirmar.disabled=voltar.disabled=false;}
+        };
+    }
     function abrirPonto(lista) {
         if (!permitido() || !ativo()) return;
         const corpo = modal('Pedidos neste endereço');
@@ -793,6 +882,9 @@ window.EntregasMapa.iniciarOperacao = function () {
             const box = no('article',null,'ve-local');
             box.append(no('b',`${ref(p)} · ${frete(p)}${p.numero ? ` · Parada ${p.numero}` : ''}`));
             inserir(box,p);
+            mostrarTentativa(box,box,p);
+            const devolverItem=botaoDevolver(p);
+            if(devolverItem && editar())box.append(devolverItem);
             if (p.informacoes) box.append(no('p',p.informacoes));
             if (p.somenteConsulta) box.append(no('p',estadoConsulta(p)+' · Somente consulta'));
             else if (p.entregue) box.append(no('p',estadoConsulta(p)));
@@ -844,16 +936,27 @@ window.EntregasMapa.iniciarOperacao = function () {
             default: return dia<=hoje;
         }
     }
+    let soRetornos=false;
+    function aceitaModalidade(p){
+        const f=$('ve-filtro-fila').value;
+        return f==='todas' || (f==='avulsa' ? p.avulsa : p.modalidade===f);
+    }
     function pendente(p) {
-        const filtro=$('ve-filtro-fila').value;
-        return !p.entregador_id && noPeriodo(p) &&
-            (filtro==='todas' || (filtro==='avulsa' ? p.avulsa : p.modalidade===filtro));
+        return !p.entregador_id && noPeriodo(p) && aceitaModalidade(p) && (!soRetornos || !!p.nova_tentativa);
     }
     function fila() {
         const r = selecionada();
         const alternativa = r && !r.conferir && (r.iniciada_em || r.paradas.length>=20) &&
             !rotas.some(x=>!x.conferir && !x.iniciada_em && x.paradas.length<20) &&
             contexto?.entregadores.some(d=>d.ativo && !rotas.some(x=>String(x.usuario)===String(d.usuario)));
+        const retornos=itens.filter(p=>!p.entregador_id && p.nova_tentativa && aceitaModalidade(p));
+        const ocultos=retornos.filter(p=>!noPeriodo(p)).length;
+        if(!retornos.length)soRetornos=false;
+        $('ve-retornos').hidden=!retornos.length;
+        $('ve-filtrar-retornos').textContent='Novas tentativas · '+retornos.length;
+        $('ve-filtrar-retornos').setAttribute('aria-pressed',String(soRetornos));
+        $('ve-retornos-datas').hidden=!ocultos;
+        $('ve-retornos-datas').textContent=ocultos+' fora do período · Ver todas as datas';
         const lista = itens.filter(pendente);
         const abas = $('ve-grupos'), box = $('ve-fila-itens'), outros = [];
         abas.replaceChildren(); box.replaceChildren();
@@ -872,6 +975,7 @@ window.EntregasMapa.iniciarOperacao = function () {
             titulo.append(referenciaFila(p), ' · ' + (p.avulsa ? 'Avulsa' : frete(p)));
             b.append(titulo);
             b.append(no('strong',nome(p)),no('small',detalhe(p)));
+            mostrarTentativa(item,b,p);
             mostrarPrazo(item,b,p);
             item.dataset.chave = p.chave;
             item.append(b);
@@ -1043,7 +1147,49 @@ window.EntregasMapa.iniciarOperacao = function () {
             }
         });
     }
+    let consultaGPS=0, rotaGPS=null, validadeGPS;
+    function cancelarGPS(){
+        consultaGPS++; rotaGPS=null; clearTimeout(validadeGPS);
+        mapa.limparGPS?.();
+        $('ve-gps-status').textContent='';
+    }
+    async function localizarEntregador(r,b){
+        if(!editar() || !ativo() || !r.iniciada_em || r.conferir || selecionada()?.id!==r.id)return;
+        cancelarGPS();
+        const turno=consultaGPS, status=$('ve-gps-status'), nome=motorista(r);
+        rotaGPS=r.id; b.disabled=true;
+        const vigente=()=>turno===consultaGPS && editar() && ativo() && selecionada()?.id===r.id;
+        const ler=async(acao,pedido)=>{
+            const {data,error}=await vibeClient.rpc('ve_posicao',{p_rota:r.id,p_acao:acao,p_pedido:pedido});
+            if(error || !data)throw Error(error?.message || 'Não foi possível consultar o aparelho.');
+            return data;
+        };
+        try{
+            status.textContent='Aguardando '+nome+' · mantenha o PWA aberto no celular.';
+            const {pedido}=await ler('solicitar',null);
+            if(!pedido)throw Error('Solicitação não confirmada.');
+            const limite=Date.now()+60000;
+            while(vigente() && Date.now()<limite){
+                await new Promise(ok=>setTimeout(ok,2500));
+                if(!vigente())return;
+                const pos=await ler('consultar',pedido);
+                if(!vigente())return;
+                if(pos.estado==='aguardando')continue;
+                if(pos.estado!=='ok')throw Error(({bloqueada:'Localização bloqueada no aparelho. Confira a permissão do navegador.',
+                    tempo:'O GPS demorou para responder.',indisponivel:'GPS indisponível no aparelho.'})[pos.estado] || 'Sem resposta. Confira a conexão e abra o PWA.');
+                const tempo=Math.min(60000,Date.parse(pos.expira)-Date.now());
+                if(!(tempo>0) || ![pos.lat,pos.lng,pos.precisao].every(Number.isFinite))throw Error('Posição inválida ou expirada.');
+                mapa.mostrarGPS(pos,nome,tempo);
+                status.textContent=nome+' · '+new Date(pos.hora).toLocaleTimeString('pt-BR',{timeZone:'America/Sao_Paulo'})+' · precisão de '+Math.ceil(pos.precisao)+' m · posição pontual';
+                validadeGPS=setTimeout(cancelarGPS,tempo);
+                return;
+            }
+            if(vigente())status.textContent='Sem resposta do aparelho. Abra o PWA e confira a conexão.';
+        }catch(e){if(vigente())status.textContent=e.message;}
+        finally{b.disabled=false;}
+    }
     function itinerario() {
+        if(rotaGPS && (selecionada()?.id!==rotaGPS || !editar() || selecionada()?.conferir))cancelarGPS();
         const box = $('ve-itinerario'), r = selecionada();
         box.replaceChildren();
         if (!r) {
@@ -1057,6 +1203,10 @@ window.EntregasMapa.iniciarOperacao = function () {
             no('small',r.conferir?'Somente consulta':resumo(r)));
         const planejar = editar() && !r.conferir && !r.iniciada_em;
         box.style.setProperty('--rota',mapa.cor(r.usuario));
+        if(editar() && !r.conferir && r.iniciada_em){
+            const gps=botao('Localizar entregador',()=>localizarEntregador(r,gps),'btn btn-ghost ve-localizar-gps');
+            acoes.append(gps);
+        }
         const conclusoes = [];
         r.grupos.forEach((g,i) => {
             const p = g[0], item = no('div',null,'ve-parada');
@@ -1078,6 +1228,10 @@ window.EntregasMapa.iniciarOperacao = function () {
             if (hora) b.append(hora);
             const conteudo = no('div',null,'ve-dados-parada');
             conteudo.append(b);
+            if(pendente && editar()){
+                const acao=botaoDevolver(pendente);
+                if(acao)conteudo.append(acao);
+            }
             for (const concluida of g.filter(x => x.entregue)) {
                 const titulo = (g.length > 1 ? ref(concluida) + ' · ' : '') + estadoConsulta(concluida);
                 const linha = no('div',null,'ve-conclusao');
@@ -1183,10 +1337,13 @@ window.EntregasMapa.iniciarOperacao = function () {
     card.append($('ve-mapa-pendencias'));
     const legenda = no('div',null,'ve-legenda');
     legenda.id = 've-legenda';
-    $('ve-mapa-status').before(legenda);
+    const posicao=no('p',''); posicao.id='ve-gps-status'; posicao.setAttribute('role','status');
+    $('ve-mapa-status').before(posicao,legenda);
+    $('ve-filtrar-retornos').onclick=()=>{soRetornos=!soRetornos;grupo='prontos';fila();enquadrar();};
+    $('ve-retornos-datas').onclick=()=>{$('ve-periodo').value='todos';$('ve-periodo').onchange();};
     const titulo = card.querySelector('.ve-mapa-cabecalho');
     titulo.querySelector('h3').textContent = 'Mapa das rotas';
-    titulo.querySelector('p').textContent = 'Saída da Ideal · Sem GPS ao vivo';
+    titulo.querySelector('p').textContent = 'Saída da Ideal · GPS sob demanda';
     const alternar = botao('Ver todas',()=>{ todas=!todas; focado=null; enquadrar(); });
     alternar.id = 've-todas';
     $('ve-mapa-atualizar').before(alternar);
@@ -1211,7 +1368,7 @@ window.EntregasMapa.iniciarOperacao = function () {
         else navegar('consulta',q,'global');
     };
     window.EntregasOperacao = {
-        atualizar, limpar, agendaDisponivel, ativa:ativo, prepararArea, area:()=>area, enquadrar, abrirPonto, resumoSaida, previsao,
+        botaoDevolver, mostrarTentativa, atualizar, limpar, agendaDisponivel, ativa:ativo, prepararArea, area:()=>area, enquadrar, abrirPonto, resumoSaida, previsao,
         abrirRota(id) {
             usuario = id;
             todas = false;

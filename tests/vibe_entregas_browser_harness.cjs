@@ -15,7 +15,7 @@ const root = path.resolve(__dirname, '../frontend');
     if(!file.startsWith(root + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()){res.writeHead(404);res.end();return;}
     const mime = {'.html':'text/html','.js':'text/javascript','.css':'text/css','.png':'image/png','.svg':'image/svg+xml','.webmanifest':'application/manifest+json'};
     res.setHeader('Content-Type',mime[path.extname(file)] || 'application/octet-stream');const body=fs.readFileSync(file);
-    res.end(atualizarCache && pathname==='/entregas/sw.js'?body.toString().replace('vibe-entregas-v16','vibe-entregas-v17-teste'):body);
+    res.end(atualizarCache && pathname==='/entregas/sw.js'?body.toString().replace('vibe-entregas-v17','vibe-entregas-v18-teste'):body);
   });
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -35,7 +35,7 @@ const root = path.resolve(__dirname, '../frontend');
       if(req.url().endsWith('/entregas/api.js')) return req.respond({contentType:'text/javascript',body:`
         window.VibeEntregas={ativo:true,entrar:async()=>{localStorage.setItem('sessao-teste','ativa');return{id:'driver-a',email:'teste@example.invalid'};},restaurarSessao:async()=>localStorage.getItem('sessao-teste')?{id:'driver-a',email:'teste@example.invalid'}:null,sair:async()=>{localStorage.removeItem('sessao-teste');},
         minhas:async()=>window.fixture.filter(p=>p.estado==='minha'),listar:async()=>window.fixture.filter(p=>p.estado==='concluida'),
-        rotasAtivas:async()=>[{minha:true,iniciada_em:'2026-10-18',paradas:[{chave:'b',pedido:1002,entregue:fixture.find(x=>x.chave==='b')?.estado==='concluida',entregador:'Motorista teste'},{chave:'a',pedido:1001},{chave:'c',pedido:1003}]}],
+        rotasAtivas:async()=>[{id:'rota-teste',minha:true,iniciada_em:'2026-10-18',paradas:[{chave:'b',pedido:1002,entregue:fixture.find(x=>x.chave==='b')?.estado==='concluida',entregador:'Motorista teste'},{chave:'a',pedido:1001},{chave:'c',pedido:1003}]}],
         avisaComprador:(p,r)=>p.chave==='b'&&!p.avulsa&&r==='entregue',
         registrar:async(p)=>{if(window.falhar)throw Error('Falha de conexão simulada');window.fixture.find(x=>x.chave===p.chave).estado='concluida';return{confirmada:true,hora:new Date().toISOString(),avisoComprador:Promise.resolve('aguardando')};}};
         window.fixture=[{chave:'a',id:'1001',nome:'Cliente A',endereco:'Endereço A',estado:'minha',status_erp:'EM TRANSITO',volumes:1},{chave:'b',id:'1002',nome:'Cliente B',endereco:'Endereço B',estado:'minha',status_erp:'EM TRANSITO',volumes:2},{chave:'c',id:'1003',nome:'Cliente C',estado:'minha',status_erp:'EM PRODUCAO'}];
@@ -46,7 +46,22 @@ const root = path.resolve(__dirname, '../frontend');
     await page.goto(base+'/entregas/',{waitUntil:'networkidle0'});await login();
     assert.equal(await page.$eval('#titulo',e=>e.textContent),'Minha rota');
     assert.match(await page.$eval('.proxima-entrega',e=>e.textContent),/1002/);
-    assert.match(await page.$eval('footer',e=>e.textContent),/v16/);
+    assert.match(await page.$eval('footer',e=>e.textContent),/v17/);
+    await page.evaluate(()=>{
+      window.gps=[];
+      VibeEntregas.posicao=async(id,acao,dados)=>{
+        if(acao==='pendente')return gps.length?{}:{pedido:'g1'};
+        gps.push({id,acao,dados});return {confirmada:true};
+      };
+      Object.defineProperty(navigator,'geolocation',{configurable:true,value:{
+        getCurrentPosition(ok){ok({coords:{latitude:1,longitude:2,accuracy:10}});}
+      }});
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await page.waitForFunction(()=>gps.length===1);
+    assert.equal(await page.evaluate(()=>gps[0].dados.p_precisao),10);
+    await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+    assert.equal(await page.evaluate(()=>gps.length),1);
     await page.type('#busca','1001');
     await page.waitForFunction(()=>document.querySelectorAll('.card').length===1);
     assert.equal(await page.$('.proxima-entrega'),null);
@@ -103,6 +118,23 @@ const root = path.resolve(__dirname, '../frontend');
     assert.match(await page.$eval('#aviso-comprador',e=>e.textContent),/OS 1002.*Entrega confirmada.*ChatGuru aceitou/);
     assert.match(await page.$eval('.proxima-entrega',e=>e.textContent),/1001/);
     assert.equal(await page.evaluate(()=>RascunhosEntregas.ler('driver-a','b')),undefined);
+    await page.evaluate(()=>{
+      VibeEntregas.registrar=async(p,r)=>{window.enviada={p,r};return {confirmada:true,devolvida:true};};
+    });
+    await page.click('.proxima-entrega button:last-child');
+    await page.waitForSelector('#formulario[open]');
+    assert.equal(await page.$eval('#resultado',e=>e.value),'');
+    await page.select('#resultado','ausente');
+    await page.type('#observacao','   ');
+    await page.click('#revisar-registro');
+    assert.match(await page.$eval('#erro',e=>e.textContent),/observação/);
+    await page.type('#observacao','Portaria fechada');
+    await page.click('#revisar-registro');
+    assert.match(await page.$eval('#confirmar-resumo',e=>e.textContent),/Portaria fechada/);
+    await page.click('#confirmar');
+    await page.waitForFunction(()=>document.getElementById('mensagem').textContent.includes('devolvido'));
+    assert.equal(await page.evaluate(()=>enviada.p.rota_id),'rota-teste');
+    assert.equal(await page.evaluate(()=>enviada.r.observacao),'Portaria fechada');
     await page.evaluate(()=>{VibeEntregas.rotasAtivas=async()=>[{minha:true,paradas:[{chave:'a',pedido:1001}]}];});
     await page.click('#atualizar');await page.waitForFunction(()=>document.getElementById('rota-progresso').textContent.includes('Rota pronta para iniciar'));
     assert.equal(await page.$$eval('.card button',e=>e.length),0);
@@ -210,7 +242,7 @@ const root = path.resolve(__dirname, '../frontend');
     await reaberta.evaluate(()=>navigator.serviceWorker.ready.then(()=>true));
     await reaberta.click('#versao');
     await reaberta.waitForFunction(()=>document.getElementById('versao-status').textContent.includes('atualizado'));
-    assert.ok(await reaberta.evaluate(async()=> (await caches.keys()).includes('vibe-entregas-v16')));
+    assert.ok(await reaberta.evaluate(async()=> (await caches.keys()).includes('vibe-entregas-v17')));
     const aba=await browser.newPage();
     await aba.goto(base+'/entregas/aba.html');
     await aba.waitForFunction(()=>!!navigator.serviceWorker.controller);
@@ -222,7 +254,7 @@ const root = path.resolve(__dirname, '../frontend');
     assert.equal(await reaberta.evaluate(async()=>!!(await navigator.serviceWorker.ready).waiting),true);
     reaberta.once('dialog',d=>d.accept());
     await Promise.all([reaberta.waitForNavigation(),reaberta.click('#versao')]);
-    await reaberta.waitForFunction(async()=> (await caches.keys()).includes('vibe-entregas-v17-teste') && !document.getElementById('operacao').hidden);
+    await reaberta.waitForFunction(async()=> (await caches.keys()).includes('vibe-entregas-v18-teste') && !document.getElementById('operacao').hidden);
     await aba.close();
     assert.deepEqual(errors,[]);assert.deepEqual(external,[]);
     console.log('PASS: prazos, antecipação, conferência, atualização de versão, ordem ADM, próxima parada, produção bloqueada, rascunho com foto após recarregar, isolamento por usuário, falha/reenvio, próxima entrega, limpeza ao sair e layout móvel.');

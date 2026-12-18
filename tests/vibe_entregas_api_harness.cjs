@@ -42,7 +42,13 @@ function ambiente(ativar=false){
     assert.equal(a.api.avisaComprador({...motoboy,...extra},'entregue'),false);
   }
   a=ambiente(true);
-  await a.api.registrar(motoboy,{...registro,resultado:'ausente'});
+  a.state.rpc={data:{confirmada:true,devolvida:true}};
+  await a.api.registrar({...motoboy,rota_id:'teste'},{...registro,resultado:'ausente',observacao:'Fechado'});
+  assert.equal(a.calls[0].n,'ve_devolver_fila');
+  assert.equal(a.calls[0].args.p_entregador,'usuario');
+  assert.equal(a.calls[0].args.p_rota,'teste');
+  assert.equal(a.calls[0].args.p_observacao,'Fechado');
+  assert.ok(!a.calls.some(c=>c.n==='vibe-entregas-chatguru'));
   a.state.rpc={data:{confirmada:false}};
   await assert.rejects(()=>a.api.registrar(motoboy,registro,new Blob(['foto'])),/não confirmada/);
   assert.ok(!a.calls.some(c=>c.n==='vibe-entregas-chatguru'));

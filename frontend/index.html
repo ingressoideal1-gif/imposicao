@@ -16,7 +16,7 @@
     <meta name="description"
         content="Ideal Imposition — Sistema profissional de imposição gráfica com dados variáveis (VDP): numeração, QR Code, código de barras.">
     <link rel="stylesheet" href="/vendor/quill-2.0.3/quill.core.css">
-    <link rel="stylesheet" href="/style.css?v=20261222">
+    <link rel="stylesheet" href="/style.css?v=20261228">
     <link rel="stylesheet" href="/producao-por-cor.css?v=948">
     <link rel="stylesheet" href="/pedido-colunas.css?v=982">
     <script src="pdf-lib.min.js?v=948"></script>
@@ -4575,6 +4575,7 @@
                           <option value="atrasados">Atrasados</option><option value="hoje">Hoje</option>
                           <option value="futuro">Próximos dias</option><option value="todos">Todas as datas</option>
                         </select>
+                        <div id="ve-retornos" hidden><button type="button" id="ve-filtrar-retornos" aria-pressed="false"></button><button type="button" id="ve-retornos-datas" hidden></button></div>
                         <div id="ve-grupos" class="ve-abas" aria-label="Situação dos pedidos"></div>
                         <div id="ve-fila-itens" class="ve-scroll"></div>
                         <p class="ve-rodape" id="ve-fila-info"></p>
@@ -4582,6 +4583,24 @@
                       <div id="ve-cartoes" aria-label="Rotas por entregador"></div>
                       <aside id="ve-itinerario" class="ve-box" aria-label="Sequência da rota"></aside>
                     </div>
+                    <dialog id="ve-devolver" class="ve-dialogo" aria-labelledby="ve-devolver-titulo">
+                      <form id="ve-devolver-form">
+                        <header class="ve-dialogo-topo"><h3 id="ve-devolver-titulo"></h3></header>
+                        <div class="ve-dialogo-conteudo">
+                          <p id="ve-devolver-info"></p>
+                          <label>Motivo<select required id="ve-motivo">
+                            <option value="">Selecione o motivo</option>
+                            <option value="ausente">Destinatário ausente</option>
+                            <option value="endereco">Endereço incorreto</option>
+                            <option value="recusa">Entrega recusada</option>
+                          </select></label>
+                          <label>Observação obrigatória<textarea id="ve-observacao" rows="4" required maxlength="500"></textarea></label>
+                          <p role="alert" id="ve-devolver-erro"></p>
+                        </div>
+                        <footer><button type="button" id="ve-devolver-voltar" class="btn btn-ghost">Cancelar</button>
+                          <button type="submit" id="ve-devolver-confirmar" class="btn btn-primary">Revisar tentativa</button></footer>
+                      </form>
+                    </dialog>
                     <dialog id="ve-revisao" class="ve-dialogo" aria-labelledby="ve-revisao-titulo">
                       <header class="ve-dialogo-topo"><h3 id="ve-revisao-titulo"></h3></header>
                       <div class="ve-dialogo-conteudo" id="ve-revisao-corpo"></div>
@@ -4753,9 +4772,9 @@
     <script src="/briefing-editor.js?v=948"></script>
     <script src="navegacao-painel.js?v=20261219"></script>
     <script src="origem-aprovacao.js?v=967"></script>
-    <script src="/entregas-mapa.js?v=20261222"></script>
+    <script src="/entregas-mapa.js?v=20261228"></script>
     <script src="/entregas-avulsas.js?v=20261205"></script>
-    <script src="script.js?v=20261227"></script>
+    <script src="script.js?v=20261228"></script>
     <script src="acesso-estacao.js?v=1400"></script>
     <script src="dashboard-arte.js?v=20261227"></script>
     <script src="qr-evento-envio.js?v=948"></script>

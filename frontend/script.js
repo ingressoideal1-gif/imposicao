@@ -50057,7 +50057,7 @@ window.EntregasAcesso = { consultar:false, editar:false, geracao:0,
             }
         }
         if (row.observacao) el('ve-historico').append(texto('p', row.observacao));
-        for (const t of row.tentativas || []) el('ve-historico').append(texto('p', `${data(t.registrada_em)} · ${t.motivo} · ${t.observacao || ''}`));
+        for (const t of row.tentativas || []) el('ve-historico').append(texto('p', `${data(t.registrada_em)} · ${[t.entregador,t.canal,t.motivo,t.observacao].filter(Boolean).join(' · ')}`));
         el('ve-foto-erro').textContent = ''; el('ve-detalhe').showModal();
         prepararExclusaoAvulsa(row, turno);
         if (!row.foto || demonstracao) { el('ve-foto-erro').textContent = demonstracao ? 'Demonstração sem foto real.' : 'Sem comprovante fotográfico.'; return; }
@@ -50096,6 +50096,7 @@ window.EntregasAcesso = { consultar:false, editar:false, geracao:0,
             } else {
                 pedido.append(texto('small', row.cliente));
             }
+            if(!demonstracao)window.EntregasOperacao?.mostrarTentativa?.(tr,pedido,row);
             const envio = texto('td', ''), modalidade = {motoboy:'Motoboy', veppo:'Veppo', aereo:'Aéreo'}[row.modalidade];
             envio.className = 've-forma-envio';
             // Aéreo reutiliza a logo Azul Cargo/SVT do painel de produção.
@@ -50119,6 +50120,8 @@ window.EntregasAcesso = { consultar:false, editar:false, geracao:0,
             tr.append(pedido, envio, entregador, texto('td', data(row.assumida_em)), texto('td', situacao), texto('td', data(row.prevista_em)));
             const entrega = texto('td', data(row.concluida_em)); entrega.append(texto('small', row.recebedor || '—')); tr.append(entrega);
             const td = document.createElement('td'), b = texto('button', 'Ver detalhes'); b.className = 'btn btn-ghost'; b.onclick = () => detalhes(row); td.append(b);
+            const devolver=!demonstracao && window.EntregasOperacao?.area?.()==='consulta' && window.EntregasOperacao.botaoDevolver?.(row);
+            if(devolver)td.append(devolver);
             const foto = texto('button', '📷'); foto.type='button'; foto.className='btn btn-ghost'; foto.title=row.foto?'Visualizar comprovante':'Sem foto de entrega'; foto.setAttribute('aria-label',row.foto?'Visualizar foto do pedido '+row.pedido:'Pedido sem foto'); foto.disabled=!row.foto; foto.onclick=()=>detalhes(row); td.append(foto); tr.append(td); el('ve-linhas').append(tr);
         }
         if (!rows.length) { const tr = document.createElement('tr'), td = texto('td', 'Nenhuma entrega neste filtro.'); td.colSpan = 8; tr.append(td); el('ve-linhas').append(tr); }
@@ -50300,6 +50303,10 @@ window.EntregasAcesso = { consultar:false, editar:false, geracao:0,
             if (!usuario || select.selectedOptions[0]?.disabled) { select.value=anterior || ''; return; }
             if (atribuindo || !permitido() || !ctx.editar || row.concluida_em || !['EXPEDICAO','EM TRANSITO'].includes(row.status_erp)) { select.value = anterior || ''; return; }
             const retirar=usuario==='__retirar__';
+            const retorno=!retirar && !anterior && row.nova_tentativa;
+            if(retorno && !window.confirm('Confirmar a '+retorno.numero+'ª tentativa de '+row.pedido+' com '+select.selectedOptions[0].textContent+'?\n'+retorno.observacao+'\nConfirme que os volumes estão disponíveis para o entregador selecionado.')){
+                select.value=''; return;
+            }
             if(!retirar && row.status_erp!=='EXPEDICAO'){select.value=anterior||'';return;}
             if(retirar && (!anterior || !window.confirm(`Retirar o pedido ${row.pedido} de ${row.entregador || 'seu entregador'} e voltar à lista de disponíveis?${row.status_erp==='EM TRANSITO' ? ' Confirme que o pacote está disponível para nova saída. O status voltará para Pronto para Expedir.' : ''}`))){select.value=anterior||'';return;}
             atribuindo = true;
@@ -50307,7 +50314,8 @@ window.EntregasAcesso = { consultar:false, editar:false, geracao:0,
             controles.forEach(([n])=>{n.disabled=true;});
             aviso(retirar ? 'Retirando entregador e atualizando a rota…' : 'Atribuindo pedido e atualizando a rota…');
             try {
-                const r = retirar ? await rpc('ve_admin_retirar_entregador',{p_proposta:row.chave,p_anterior:anterior}) : await rpc('ve_admin_atribuir_rota', {p_proposta:row.chave,p_usuario:usuario,p_anterior:anterior});
+                const r = retorno ? await rpc('ve_admin_reatribuir',{p_proposta:row.chave,p_usuario:usuario,p_tentativa:retorno.operacao}) :
+                    retirar ? await rpc('ve_admin_retirar_entregador',{p_proposta:row.chave,p_anterior:anterior}) : await rpc('ve_admin_atribuir_rota', {p_proposta:row.chave,p_usuario:usuario,p_anterior:anterior});
                 if (r.confirmado !== true || (retirar ? r.proposta !== row.chave || r.retirada !== true : r.usuario !== usuario || !r.id)) throw new Error('Atribuição não confirmada. Atualize a lista antes de tentar novamente.');
                 if (turno !== geracao || !permitido()) return;
                 atribuindo = false;
