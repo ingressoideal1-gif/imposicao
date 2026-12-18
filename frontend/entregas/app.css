@@ -45,3 +45,5 @@ nav[aria-label="Filtrar entregas"] button{flex:1 0 auto}
 @media(max-width:440px){nav[aria-label="Filtrar entregas"] button{flex-basis:45%}}
 .actions button:disabled{cursor:not-allowed}
 #paginacao:not([hidden]){display:flex;gap:8px;flex-wrap:wrap}
+
+.card .retorno{background:#fff3ce;color:#713b05;border-left:4px solid #e99511;padding:10px;border-radius:6px;white-space:pre-wrap;overflow-wrap:anywhere;font-weight:650}

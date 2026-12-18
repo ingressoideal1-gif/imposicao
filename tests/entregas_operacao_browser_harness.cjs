@@ -57,6 +57,9 @@ const fonte = nome => fs.readFileSync(path.join(__dirname,'../frontend',nome),'u
                 auth:{getSession:async()=>({data:{session:{}}})},
                 rpc:async(n,a)=>{
                     calls.push([n,a]);
+                    if (n==='ve_posicao')return {data:a.p_acao==='solicitar'?{pedido:'g1'}:
+                        {estado:'ok',lat:1,lng:2,precisao:10,hora:new Date().toISOString(),expira:new Date(Date.now()+60000).toISOString()}};
+                    if (n==='ve_devolver_fila')return {data:{confirmada:true,devolvida:true,numero:2}};
                     if (n==='ve_resumo_dia')return {data:{tentativas:4,concluidas:8}};
                     if (n==='ve_buscar_referencia')return {data:[{pedido:a.p_busca,status_erp:'CANCELADO',cliente:'Anterior'}]};
                     if (n==='ve_acompanhar_modalidades_agendadas' && window.falhaAgenda)return {error:{}};
@@ -91,7 +94,7 @@ const fonte = nome => fs.readFileSync(path.join(__dirname,'../frontend',nome),'u
                 }}
             };
             class Bounds { extend(){} isEmpty(){return false;} }
-            class MapMock {constructor(el){el.textContent='Mapa simulado';} fitBounds(){}}
+            class MapMock {panTo(pos){window.centro=pos;} constructor(el){el.textContent='Mapa simulado';} fitBounds(){}}
             class Marker {constructor(o){Object.assign(this,o);pins.push(this);} addListener(_,fn){this.click=fn;}}
             class Line {constructor(o){Object.assign(this,o);lines.push(this);} setMap(m){this.map=m;}}
             window.geo={ativas:0,max:0,buscas:[]};
@@ -172,6 +175,32 @@ const fonte = nome => fs.readFileSync(path.join(__dirname,'../frontend',nome),'u
         assert.equal((await visiveis()).length,2);
         assert.match(await texto('#ve-mapa-status'),/1 de 1 pedido no mapa.*1 rota pelas ruas/);
         assert.equal(await contar('#ve-mapa-erros li'),0);
+        await clicar('.ve-localizar-gps');
+        await p.waitForFunction(()=>document.getElementById('ve-gps-status').textContent.includes('precisão de 10 m'));
+        assert.deepEqual(await p.evaluate(()=>centro),{lat:1,lng:2});
+        await clicar('#ve-itinerario .ve-nao-entregue');
+        await p.select('#ve-motivo','ausente');
+        await p.type('#ve-observacao','  ');
+        await clicar('#ve-devolver-confirmar');
+        assert.match(await texto('#ve-devolver-erro'),/observação/);
+        await p.type('#ve-observacao','Portaria fechada');
+        await clicar('#ve-devolver-confirmar');
+        assert.match(await texto('#ve-devolver-confirmar'),/devolver à fila/);
+        await clicar('#ve-devolver-confirmar');
+        await p.waitForFunction(()=>calls.some(([n])=>n==='ve_devolver_fila') && !document.querySelector('#ve-devolver').open);
+        const devolucao=await p.evaluate(()=>calls.find(([n])=>n==='ve_devolver_fila')[1]);
+        assert.equal(devolucao.p_rota,'r2');
+        assert.equal(devolucao.p_observacao,'Portaria fechada');
+        await p.evaluate(async()=>{
+            itens[1].nova_tentativa={numero:2,hora:new Date().toISOString(),motivo:'ausente',observacao:'Portaria fechada'};
+            await EntregasPainel.abrir();
+        });
+        await clicar('#ve-filtrar-retornos');
+        assert.equal(await contar('.ve-item'),1);
+        assert.match(await texto('.ve-retorno'),/2ª TENTATIVA.*Portaria fechada/);
+        await clicar('#ve-filtrar-retornos');
+        await p.evaluate(async()=>{delete itens[1].nova_tentativa;await EntregasPainel.abrir();});
+        await clicar('.ve-motorista[data-usuario="2"]');
         await compartilhado();
         assert.match(await texto('#ve-revisao-corpo'),/8106/);
         assert.doesNotMatch(await texto('#ve-revisao-corpo'),/8101|8107/);

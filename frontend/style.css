@@ -6774,3 +6774,17 @@ tr.linha-da-janela:hover { opacity: 1 !important; }
 #view-entregas select[data-ve-entregador]{color-scheme:dark;background-color:#111c30;color:#f1f5f9}
 #view-entregas select[data-ve-entregador] option{color:#f1f5f9;background:#111c30}
 #view-entregas select[data-ve-entregador] option:disabled{color:#a3b4ca}
+
+/* Entregas · devolução à expedição e consulta pontual */
+#ve-retornos:not([hidden]){display:flex;gap:5px;padding:5px 10px;flex-wrap:wrap}
+#ve-retornos button,.ve-novo .ve-nao-entregue{font:inherit;font-size:12px;cursor:pointer;color:#ffce85;background:#402d17;border:1px solid #9c662b;border-radius:7px;padding:6px 9px}
+#ve-retornos button[aria-pressed=true]{background:#ffd28d;color:#392602}
+#ve-fila-itens .ve-retorno,#view-entregas .ve-tabela tr.ve-retorno>td:first-child{border-left:4px solid #ffb443;background:#3a291c}
+#view-entregas .ve-tentativa{display:block;color:#ffd08a;font-size:12px;margin-top:6px}
+.ve-orientacao{display:block;white-space:pre-wrap;overflow-wrap:anywhere}
+#ve-devolver :is(select,textarea){display:block;width:100%;margin:6px 0 14px;padding:10px;background:#102039;color:white;border:1px solid #60708a;border-radius:8px;font:inherit}
+#ve-devolver footer{display:flex;justify-content:flex-end;padding:14px;gap:8px;flex-wrap:wrap}
+#ve-devolver-erro{color:#ffc58d}
+#ve-gps-status:not(:empty){padding:6px 14px;color:#8ff0d6;font-size:13px}
+#ve-gps-status:empty{display:none}
+.ve-gps-pin{display:block;background:#005b54;border:3px solid white;color:white;box-shadow:0 3px 10px #0006;border-radius:14px 14px 14px 0;font:bold 13px system-ui;padding:7px 10px;white-space:nowrap}

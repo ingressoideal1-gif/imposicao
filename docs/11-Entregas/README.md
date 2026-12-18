@@ -2,13 +2,33 @@
 
 **Conferência em produção.** Em 16/12/2026, após a integração do [PR 412](https://github.com/ingressoideal1-gif/imposicao/pull/412), os dois gatilhos ficaram ativos no Vibe. O acerto autorizado de cinco OS Veppo em uma rota preservou os cinco horários de entrega do ERP de 15/12 e encerrou a rota. A releitura confirmou cinco baixas, sem gerar repasses, comprovantes ou avisos do PWA. A migração versionada não executa o acerto retroativo.
 
-[Índice geral](../README.md) · Guia de consulta · Revisão de 16/12/2026
+[Índice geral](../README.md) · Guia de consulta · Revisão de 18/12/2026
 
 ## Identificar uma OS, uma avulsa e sua rota
 
 Localize o pedido pela OS. Nas entregas e coletas avulsas, preserve o identificador AV pesquisável e a identificação do solicitante. Confira modalidade, categoria, atribuição e rota antes de interpretar a fila.
 
 Separe as decisões do portal das ações do entregador. Confira o lote e o histórico do comprovante antes de repetir uma entrega ou repasse. As operações comerciais de frete pertencem à integração com o Vibe.
+
+## Segunda tentativa e localização pontual · PWA v17
+
+**Entrega de 18/12/2026.** A [migração](../../sql/vibe_entregas_segunda_tentativa.sql) do [PR 426](https://github.com/ingressoideal1-gif/imposicao/pull/426) foi aplicada ao Vibe. A publicação das telas depende da Entrega Segura. No celular, termine o registro em andamento, toque em **Verificar atualização** e confira **v17** no rodapé.
+
+### Registrar e reatribuir uma entrega
+
+Na parada de Motoboy em deslocamento, use **Não entregue** em Operação ou na linha de Pedidos. No PWA, abra **Minha rota → Não consegui entregar**. Escolha destinatário ausente, endereço incorreto ou recusa. Registre uma orientação de até 500 caracteres, revise a referência e selecione **Confirmar e devolver à fila**. A ação vale para OS e entregas avulsas. Coletas e repasses mantêm seus fluxos. Para corrigir apenas a atribuição, use **Retirar entregador**.
+
+Após a confirmação do servidor, a parada volta à expedição sem entregador, sem baixa ou WhatsApp de entrega. As demais paradas mantêm a ordem e aguardam novas previsões. A última pendência encerra a rota. Em caso de perda de conexão, mantenha o formulário e repita o mesmo envio. Antes de abrir outro registro, atualize a lista e consulte **Histórico → Tentativas**.
+
+Na Fila pendente, **Novas tentativas** filtra as linhas em âmbar dentro da modalidade. O contador inclui os prazos ocultos pelo período. Use **Ver todas as datas** para revelá-los. Confira o entregador anterior, o motivo e a observação. Resolva o impedimento e confirme com quem estão os volumes ao atribuir pelo **+** ou pelo seletor de Pedidos. O motorista não pode assumir o retorno por conta própria. O novo responsável vê a orientação e o número da tentativa em Minha rota. A próxima falha aumenta o número. Uma troca administrativa mantém a contagem. A entrega efetiva encerra o destaque.
+
+### Localizar o aparelho da rota
+
+Em **Operação**, selecione uma rota em deslocamento e use **Localizar entregador**. A consulta exige acesso de edição da expedição. Com a v17 aberta em primeiro plano e conectada, o PWA verifica solicitações a cada 15 segundos. Só consulta o GPS em resposta a uma solicitação válida. Informa o envio na tela e responde automaticamente, sem confirmação adicional no aplicativo. O navegador e o sistema do aparelho precisam permitir localização. Se a consulta expirar, confira a conexão, o GPS e a permissão do site. Com o PWA fechado, bloqueado ou em segundo plano, não há garantia de resposta.
+
+O marcador mostra a posição informada pelo aparelho, com horário de Brasília e precisão estimada. A solicitação vence em 60 segundos e a resposta fica disponível ao solicitante por até 60 segundos. Uma nova consulta substitui a anterior. A tabela privada mantém um registro por rota e a tarefa `ve-expirar-posicao` limpa coordenadas expiradas a cada minuto. Não há acompanhamento contínuo. A localização não altera a ordem das paradas ou o registro de tentativa.
+
+**Validação e recuperação.** A [suíte local de banco](../../tests/vibe_entregas_segunda_cases.cjs) simula reenvio, troca de rota, permissões e expiração. Os testes de [Operação](../../tests/entregas_operacao_browser_harness.cjs) e [celular](../../tests/vibe_entregas_browser_harness.cjs) usam GPS e serviços simulados. No Vibe, a releitura conferiu contratos, acesso e execução da limpeza. O aceite real exige conferir a posição em aparelho corporativo durante uma rota e acompanhar uma tentativa legítima até a nova entrega. Em incidente, restringir a função afetada e preservar a limpeza, a auditoria e as tentativas. Para reversão autorizada, comparar os contratos com as definições salvas antes da migração, conciliar pendências e publicar a versão compatível. Não reabrir rotas ou desfazer baixas automaticamente.
 
 ## Histórico por horário de confirmação · 16/12/2026
 

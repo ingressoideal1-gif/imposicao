@@ -83,7 +83,11 @@
     if (!rows.length && filtro==='disponivel') $('lista').append(text('p','Nenhuma parada disponível com estes filtros.','empty'));
     for (const p of rows) {
       const card = text('article', '', 'card');
-      const liberada = !!rotaAtiva?.iniciada_em && ordem.has(p.chave) && p.status_erp === 'EM TRANSITO';
+      if (p.nova_tentativa && p.estado==='minha') {
+        const t=p.nova_tentativa;
+        card.append(text('p',t.numero+'ª TENTATIVA · '+reasons[t.motivo]+' · '+t.observacao,'retorno'));
+      }
+      const liberada = !rotaAtiva?.conferir && !!rotaAtiva?.iniciada_em && ordem.has(p.chave) && p.status_erp === 'EM TRANSITO';
       if (p.estado === 'minha' && p.chave === proxima && liberada) { card.classList.add('proxima-entrega'); card.append(text('p', coleta(p)?'PRÓXIMA COLETA':repasse(p)?'PRÓXIMO REPASSE':'PRÓXIMA ENTREGA', 'eyebrow')); }
       if (['NOVO','AGUARDANDO','EM PRODUCAO'].includes(p.status_erp)) { card.classList.add('aguardando'); card.append(text('p','Aguardando produção')); }
       card.append(text('span', p.estado === 'concluida' ? (p.registro?.resultado==='repasse'?'Repasse confirmado':demo ? 'Entrega simulada' : coleta(p)?'Coleta confirmada':'Entrega confirmada') : p.estado === 'minha' ? (p.status_erp === 'EM TRANSITO' ? 'Em deslocamento' : 'Aguardando início da rota') : (p.status_erp==='EXPEDICAO'?'Pronto para Expedir':'Expedição do dia · aguardando produção'), 'tag'), text('h2', `${coleta(p)?'Coleta':String(p.id).startsWith('AV-')?'Entrega':'Pedido'} ${p.id}`), text('p', p.nome), text('p', p.endereco), text('p', p.volumes == null ? 'Volumes não informados' : `${p.volumes} volume${p.volumes === 1 ? '' : 's'}`), text('p', p.nota));
@@ -106,7 +110,7 @@
           actions.append(botao('Informar repasse deste pedido',()=>repassar([p])));
           if(grupo.length>1&&p===grupo[0])actions.append(botao(`Repassar ${grupo.length} pedidos ${p.modalidade==='veppo'?'Veppo':'Aéreo'} desta rota`,()=>repassar(grupo)));
         } else {
-          actions.append(botao(coleta(p)?'Informar coleta':'Informar entrega', () => abrir(p))); actions.append(botao(coleta(p)?'Não consegui coletar':'Não consegui entregar', () => abrir(p, 'ausente')));
+          actions.append(botao(coleta(p)?'Informar coleta':'Informar entrega', () => abrir(p))); actions.append(botao(coleta(p)?'Não consegui coletar':'Não consegui entregar', () => abrir(p, coleta(p)?'ausente':'')));
         }
       }
       if(p.estado==='disponivel' && p.status_erp==='EXPEDICAO' && !demo && p.periodo!=='futuro'){
@@ -149,7 +153,7 @@
   $('navegacao-voltar').onclick=()=>{destinoNavegacao=null;atualizarAtalho();$('lista').scrollIntoView({block:'start'});};
   $('navegacao-entregar').onclick=()=>{
     const p=pedidos.find(x=>x.chave===destinoNavegacao),r=RotasEntregas.atual();
-    if(!p || p.estado!=='minha' || p.status_erp!=='EM TRANSITO' || !r?.iniciada_em || !r.paradas?.some(x=>x.chave===p.chave)){atualizarAtalho();return;}
+    if(!p || p.estado!=='minha' || p.status_erp!=='EM TRANSITO' || r?.conferir || !r?.iniciada_em || !r.paradas?.some(x=>x.chave===p.chave)){atualizarAtalho();return;}
     abrir(['veppo','aereo'].includes(p.modalidade)?{...p,grupo:[p],rota_id:r.id}:p);
   };
   async function assumir(p, b) {
@@ -190,23 +194,29 @@
     finally{enviando=false;$('iniciar-rota').disabled=false;}
   };
   function limparFoto() { fotoLeitura++; carregandoFoto = false; if (fotoURL) URL.revokeObjectURL(fotoURL); fotoURL = ''; foto = null; $('preview').hidden = true; $('preview').removeAttribute('src'); $('foto-rotulo').textContent='Tirar foto do comprovante'; $('foto-status').textContent='Fotografe o pacote no local da entrega.'; }
-  async function abrir(p, motivo = 'entregue') { atual = p; operacao = crypto.randomUUID(); $('registro').reset(); $('observacao-bloco').open=false; limparFoto(); $('erro').textContent = ''; $('resumo').textContent = `${p.grupo?'Repasse do grupo · ':''}${p.id} · ${p.volumes == null ? 'Volumes não informados' : p.volumes + ' volume(s)'} · ${p.nome}`; $('resultado').value = motivo; $('resultado').disabled=!!p.grupo; $('resultado').querySelector('[value="entregue"]').textContent=p.grupo?'Repasse à transportadora':coleta(p)?'Coletado':'Entregue';
+  async function abrir(p, motivo = 'entregue') { atual = {...p,rota_id:p.rota_id || RotasEntregas.atual()?.id}; operacao = crypto.randomUUID(); $('registro').reset(); $('observacao-bloco').open=false; limparFoto(); $('erro').textContent = ''; $('resumo').textContent = `${p.grupo?'Repasse do grupo · ':''}${p.id} · ${p.volumes == null ? 'Volumes não informados' : p.volumes + ' volume(s)'} · ${p.nome}`; $('resultado').value = motivo; $('resultado').disabled=!!p.grupo; $('resultado').querySelector('[value="entregue"]').textContent=p.grupo?'Repasse à transportadora':coleta(p)?'Coletado':'Entregue';
     $('resultado').querySelector('[value="recusa"]').textContent=coleta(p)?'Coleta recusada':'Entrega recusada';
     $('recebimento').querySelector('label').textContent=coleta(p)?'Nome de quem entregou os volumes':'Nome de quem recebeu';
     $('volumes-texto').textContent=coleta(p)?' Coletei todos os volumes':' Entreguei todos os volumes';
     if(instrucoes(p))$('resumo').textContent+='\n'+instrucoes(p);
     if(coleta(p))$('foto-status').textContent='Fotografe os volumes no local da coleta.';
-    try { const r = await RascunhosEntregas.ler(usuario.id, p.chave); if(r) { operacao=r.operacao; for(const id of ['resultado','recebedor','observacao']) $(id).value=r[id]; $('volumes').checked=r.volumes; foto=r.foto; if(foto){fotoURL=URL.createObjectURL(foto);$('preview').src=fotoURL;$('preview').hidden=false;} $('erro').textContent='Rascunho recuperado. Confira antes de confirmar.'; } } catch { $('erro').textContent='Não foi possível recuperar o rascunho neste aparelho.'; }
+    try { const r = await RascunhosEntregas.ler(usuario.id, p.chave); if(r && r.rota_id===atual.rota_id && (motivo==='entregue')===(r.resultado==='entregue')) { operacao=r.operacao; for(const id of ['resultado','recebedor','observacao']) $(id).value=r[id]; $('volumes').checked=r.volumes; foto=r.foto; if(foto){fotoURL=URL.createObjectURL(foto);$('preview').src=fotoURL;$('preview').hidden=false;} $('erro').textContent='Rascunho recuperado. Confira antes de confirmar.'; } } catch { $('erro').textContent='Não foi possível recuperar o rascunho neste aparelho.'; }
     if(p.grupo)$('resultado').value='entregue';
     $('observacao-bloco').open=!!$('observacao').value; resultado(); $('formulario').showModal(); if($('resultado').value==='entregue')$('recebedor').focus(); }
   function resultado() { const entregue = $('resultado').value === 'entregue'; $('recebimento').hidden = !entregue; $('foto-bloco').hidden = !entregue; $('recebedor').required = entregue; $('volumes').required = entregue;
+    const devolver=!entregue && !coleta(atual);
+    $('resultado').querySelector('[value="entregue"]').disabled=devolver;
+    $('resultado').required=devolver;
+    $('observacao').required=devolver;
+    $('observacao-bloco').querySelector('summary').textContent=devolver?'Observação obrigatória':'Adicionar observação (opcional)';
+    if(devolver)$('observacao-bloco').open=true;
     $('resultado-bloco').hidden=entregue; $('volumes-bloco').hidden=!entregue;
     $('form-titulo').textContent=atual?.grupo?'Confirmar repasse':coleta(atual)?(entregue?'Confirmar coleta':'Não consegui coletar'):entregue?'Confirmar entrega':'Não consegui entregar';
     $('revisar-registro').textContent=entregue?'Continuar':'Revisar tentativa';
     if(foto){$('foto-rotulo').textContent='Trocar foto';$('foto-status').textContent='Foto pronta para enviar.';}
   }
   $('resultado').onchange = () => { resultado(); salvarRascunho(); };
-  async function salvarRascunho(){ if(!atual || !usuario) return; try { await RascunhosEntregas.salvar(usuario.id, atual.chave, {operacao,resultado:$('resultado').value,recebedor:$('recebedor').value,observacao:$('observacao').value,volumes:$('volumes').checked,foto}); } catch { $('erro').textContent='Rascunho não salvo neste aparelho. Mantenha a tela aberta até confirmar.'; } }
+  async function salvarRascunho(){ if(!atual || !usuario) return; try { await RascunhosEntregas.salvar(usuario.id, atual.chave, {operacao,rota_id:atual.rota_id,resultado:$('resultado').value,recebedor:$('recebedor').value,observacao:$('observacao').value,volumes:$('volumes').checked,foto}); } catch { $('erro').textContent='Rascunho não salvo neste aparelho. Mantenha a tela aberta até confirmar.'; } }
   $('registro').addEventListener('input', salvarRascunho);
   $('foto').onchange = async () => {
     limparFoto(); $('erro').textContent = '';
@@ -232,6 +242,10 @@
     event.preventDefault(); $('erro').textContent = '';
     if (carregandoFoto) { $('erro').textContent = 'Aguarde o processamento da foto.'; return; }
     if ($('resultado').value === 'entregue' && (!$('recebedor').value.trim() || !foto || !$('volumes').checked)) { $('erro').textContent = coleta(atual)?'Informe quem entregou os volumes, confira e tire a foto.':'Informe quem recebeu, confira todos os volumes e tire a foto.'; return; }
+    const devolver=$('resultado').value!=='entregue' && !coleta(atual);
+    if(devolver && (!$('resultado').value || !$('observacao').value.trim())){
+      $('observacao-bloco').open=true; $('erro').textContent='Escolha o motivo e preencha a observação.'; return;
+    }
     const confirmarAcao=coleta(atual)?'Confirmar coleta':'Confirmar entrega';
     $('confirmar-titulo').textContent = atual.grupo ? 'Confirmar repasse do grupo?' : $('resultado').value === 'entregue' ? confirmarAcao+'?' : 'Registrar tentativa?';
     $('confirmar-resumo').textContent = `${atual.id} · ${atual.grupo?'Repasse à transportadora':$('resultado').selectedOptions[0].textContent}${$('resultado').value === 'entregue' ? (atual.grupo?' · Transportadora recebeu: ':coleta(atual)?' · Entregue por ':' · Recebido por ') + $('recebedor').value.trim() : ''}`;
@@ -240,6 +254,12 @@
       $('confirmar-aviso').textContent+=' Após a confirmação, o ChatGuru tentará avisar o comprador pelo WhatsApp.';
     }
     $('confirmar').textContent = demo ? 'Confirmar simulação' : atual.grupo ? 'Confirmar repasse' : $('resultado').value==='entregue' ? confirmarAcao : 'Registrar tentativa'; $('envio-erro').textContent = '';
+    if(devolver){
+      $('confirmar-titulo').textContent='Devolver à fila pendente?';
+      $('confirmar-resumo').textContent+=' · '+$('observacao').value.trim();
+      $('confirmar-aviso').textContent='O pedido sairá desta rota. Combine a devolução dos volumes com a expedição.';
+      $('confirmar').textContent='Confirmar e devolver à fila';
+    }
     $('formulario').close(); $('confirmacao').showModal();
   };
   $('confirmar').onclick = async () => {
@@ -255,10 +275,17 @@
         if(r.avisoComprador)acompanharAviso(atual.id,r.avisoComprador);
       }
       if(atual.grupo)registro.resultado='repasse';
+      const devolvida=registro.resultado!=='entregue' && !coleta(atual) && !atual.grupo;
+      if(devolvida){
+        destinoNavegacao=null; filtro='minha'; modalidade='todas';
+        document.querySelectorAll('[data-modalidade]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.modalidade===modalidade)));
+        pedidos=pedidos.filter(p=>p.chave!==atual.chave);
+        RotasEntregas.limpar();
+      }
       atual.registro = registro;
     if (['entregue','repasse'].includes(atual.registro.resultado)) { atual.estado = 'concluida'; filtro = 'minha'; }
       await RascunhosEntregas.remover(usuario.id, atual.chave).catch(()=>{});
-      $('confirmacao').close(); limparFoto(); atual = null; $('busca').value=''; offset=0; render(); await carregar(); aviso(demo ? 'Registro simulado. Nenhum dado foi enviado ao ERP. Os exemplos são reiniciados ao sair ou recarregar.' : 'Registro confirmado pelo servidor.');
+      $('confirmacao').close(); limparFoto(); atual = null; $('busca').value=''; offset=0; render(); await carregar(); aviso(demo ? 'Registro simulado. Nenhum dado foi enviado ao ERP. Os exemplos são reiniciados ao sair ou recarregar.' : devolvida ? 'Pedido devolvido à fila da expedição.' : 'Registro confirmado pelo servidor.');
     } catch(e) { $('envio-erro').textContent = e.message; }
     finally { enviando = false; $('confirmar').disabled = false; $('voltar').disabled = false; }
   };
@@ -266,7 +293,7 @@
   $('confirmacao').addEventListener('cancel', event => { event.preventDefault(); $('voltar').click(); });
   $('fechar').onclick = () => $('formulario').close();
   $('formulario').addEventListener('close', () => { /* Foto preservada ao revisar a confirmação. */ });
-  $('sair').onclick = async () => { try { if(!demo) { await VibeEntregas.sair(); await RascunhosEntregas.limpar(usuario.id); } usuario=null; if($('aviso-comprador')){ $('aviso-comprador').hidden=true; $('aviso-comprador').textContent=''; } destinoNavegacao=null; $('navegacao-atalho').hidden=true; consulta++; window.RotasEntregas?.limpar(); pedidos = []; atual = null; limparFoto(); $('busca').value = ''; $('lista').replaceChildren(); $('operacao').hidden = true; $('inicio').hidden = false; $('login').hidden = !VibeEntregas.ativo; aviso(''); } catch(e) { aviso(e.message); } };
+  $('sair').onclick = async () => { try { if(!demo) { await VibeEntregas.sair(); await RascunhosEntregas.limpar(usuario.id); } usuario=null; $('gps-status').hidden=true; if($('aviso-comprador')){ $('aviso-comprador').hidden=true; $('aviso-comprador').textContent=''; } destinoNavegacao=null; $('navegacao-atalho').hidden=true; consulta++; window.RotasEntregas?.limpar(); pedidos = []; atual = null; limparFoto(); $('busca').value = ''; $('lista').replaceChildren(); $('operacao').hidden = true; $('inicio').hidden = false; $('login').hidden = !VibeEntregas.ativo; aviso(''); } catch(e) { aviso(e.message); } };
   $('busca').oninput = () => { if(demo) render(); else { clearTimeout(debounce); consulta++; offset=0; debounce=setTimeout(carregar,300); } };
   document.querySelectorAll('[data-filtro]').forEach(b => b.onclick = () => { filtro = b.dataset.filtro; offset=0; carregar(); });
   function conexao() { $('conexao').textContent = navigator.onLine ? '' : 'Sem conexão. Você pode preencher o comprovante; tente enviar quando o sinal voltar.'; }
@@ -275,6 +302,35 @@
   document.addEventListener('visibilitychange', atualizar);
   window.addEventListener('online', atualizar);
   setInterval(atualizar, 60000);
+  // O GPS só é consultado quando há um pedido da expedição na rota atual.
+  let localizando=false;
+  async function verificarPosicao(){
+    const rota=RotasEntregas.atual(), dono=usuario?.id;
+    if(demo || !dono || document.hidden || localizando || !rota?.id || !rota.iniciada_em || rota.conferir || !VibeEntregas.posicao) return;
+    const vigente=()=>usuario?.id===dono && RotasEntregas.atual()?.id===rota.id && !document.hidden;
+    const status=$('gps-status');
+    localizando=true;
+    try{
+      const {pedido}=await VibeEntregas.posicao(rota.id,'pendente');
+      if(!pedido || !vigente())return;
+      status.hidden=false;
+      status.textContent='A expedição solicitou a posição deste aparelho. Obtendo GPS…';
+      let dados;
+      try{
+        const {coords}=await new Promise((ok,erro)=>navigator.geolocation.getCurrentPosition(ok,erro,
+          {maximumAge:0,enableHighAccuracy:true,timeout:15000}));
+        dados={p_estado:'ok',p_lat:coords.latitude,p_lng:coords.longitude,p_precisao:coords.accuracy};
+      }catch(e){dados={p_estado:e.code===1?'bloqueada':e.code===3?'tempo':'indisponivel'};}
+      if(!vigente()){status.hidden=true;return;}
+      const resposta=await VibeEntregas.posicao(rota.id,'responder',{p_pedido:pedido,...dados});
+      if(vigente())status.textContent=!resposta.confirmada?'Solicitação encerrada.':dados.p_estado==='ok'
+        ?'Posição enviada à expedição às '+new Date().toLocaleTimeString('pt-BR')
+        :'Localização indisponível. Confira o GPS e a permissão do navegador.';
+    }catch{if(!status.hidden && vigente())status.textContent='Não foi possível confirmar a localização.';}
+    finally{localizando=false;}
+  }
+  setInterval(verificarPosicao,15000);
+  document.addEventListener('visibilitychange',verificarPosicao);
   window.addEventListener('online', conexao); window.addEventListener('offline', conexao); conexao();
   window.addEventListener('beforeinstallprompt', event => { event.preventDefault(); instalacao = event; $('instalar').hidden = false; });
   $('instalar').onclick = async () => { if (instalacao) { await instalacao.prompt(); instalacao = null; $('instalar').hidden = true; } };
