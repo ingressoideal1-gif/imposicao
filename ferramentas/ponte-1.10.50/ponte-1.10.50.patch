@@ -1,0 +1,519 @@
+diff --git a/laboratorio/tracedraw/documentos_arte.py b/laboratorio/tracedraw/documentos_arte.py
+--- a/laboratorio/tracedraw/documentos_arte.py
++++ b/laboratorio/tracedraw/documentos_arte.py
+@@ -5,6 +5,34 @@
+
+ from .oauth_local import AuthError
+ from .pedidos_leitura import BASE
++
++
++def alinhar_paginas(group, saved):
++    """Ordena o grupo desta operação pelo mapa nativo, sem alterar o snapshot do Vibe.
++
++    O armazenamento usa a mesma lista para descrever o backup. Apenas uma
++    permutação exata pode mudar de ordem aqui. Faces, vínculos, revisões e
++    páginas continuam sujeitos às conferências completas de cada editor.
++    """
++    if not isinstance(saved, list) or len(group) < 2 or len(saved) != len(group):
++        return False
++    fields = ('empresa', 'pedido', 'produto', 'id')
++
++    def key(row):
++        return tuple(row[k] for k in fields)
++
++    current = {key(row): row for row in group}
++    if len({row['id'] for row in group}) != len(group) or len({k[:3] for k in current}) != 1:
++        return False
++    # Em .tdraw as quatro primeiras posições de group_source são a identidade.
++    try:
++        keys = [key(row) if isinstance(row, dict) else tuple(row[:4]) for row in saved]
++        if set(keys) != current.keys() or keys == list(current):
++            return False
++    except (KeyError, TypeError):
++        return False
++    group[:] = [current[k] for k in keys]
++    return True
+
+
+ @dataclass(frozen=True)
+@@ -80,6 +108,26 @@
+     return expected
+
+
++def conferir_ordem_comercial(expected, snapshot):
++    """A RPC também confere ordem. Atualizar só essa expectativa se o Vibe
++    mudou a posição entre preparar e confirmar. Manter intactos o journal,
++    a operação de arte e a base de comparação dos demais campos.
++    """
++    current = {row['id']: row for row in snapshot['models']}
++
++    def dados(row):
++        return {k:v for k,v in row.items() if k not in ('ordem', 'updated_at', '_arte_operacao')}
++
++    result = []
++    for old in expected:
++        row = current.get(old['id'])
++        if (row and 'ordem' in row and row['ordem'] != old.get('ordem')
++                and dados(row) == dados(old)):
++            old = {**old, 'ordem':row['ordem']}
++        result.append(old)
++    return result
++
++
+ def fontes_confirmadas(group, result):
+     """Confirma cada face que o editor sincronizou e que ainda corresponde ao cadastro consultado."""
+     declared = result.get('document_sources', {})
+diff --git a/laboratorio/tracedraw/producao_local.py b/laboratorio/tracedraw/producao_local.py
+--- a/laboratorio/tracedraw/producao_local.py
++++ b/laboratorio/tracedraw/producao_local.py
+@@ -26,7 +26,7 @@
+ from .pedidos_leitura import PedidosLeitura
+ from .previa import preview, inspect_pdf
+ from .tempos import etapa, operacao
+-from .documentos_arte import DocumentoArte, expected_rows, fontes_confirmadas, nome_documento
++from .documentos_arte import DocumentoArte, conferir_ordem_comercial, expected_rows, fontes_confirmadas, nome_documento
+ from . import retomar_documento
+
+
+@@ -721,9 +721,10 @@
+         if set(first.get('publication_models',[]))!={v['model'] for v in values}:
+             raise AuthError('Envie todas as paginas preparadas do documento.')
+         if first.get('cdr_copy'):
+-            from ponte_imposition.tracedraw_cdr import check_draft
+-            check_draft(self, group, first)
+-            if any(value.get('cdr_copy') != first['cdr_copy'] for value in values):
++            from ponte_imposition.tracedraw_cdr import check_draft, grupo_preparado
++            check_draft(self, grupo_preparado(group, first), first)
++            if any(value.get('cdr_copy') != first['cdr_copy']
++                   or value['document_models'] != first['document_models'] for value in values):
+                 raise AuthError('As amostras pertencem a cópias TraceDraw diferentes. Prepare o documento novamente.')
+         elif getattr(getattr(self, 'importer', None), 'reconcile_models', False) is True:
+             target = next(contract(row) for row in group if row['id'] == str(model))
+@@ -736,6 +737,8 @@
+         # Incluir os modelos sem alteracao como guardas na mesma transacao.
+         expected=expected_rows(first, ids, scoped=bool(self.active_document))
+         if len(expected)!=len(ids):raise AuthError('Snapshot incompleto.')
++        if self.active_document:
++            expected = conferir_ordem_comercial(expected, snapshot)
+         for part,value in zip(parts,values):value['samples']=part['samples'];self.put(value)
+         def inspect(face,content):
+             report=inspect_pdf(content)
+diff --git a/laboratorio/tracedraw/retomar_documento.py b/laboratorio/tracedraw/retomar_documento.py
+--- a/laboratorio/tracedraw/retomar_documento.py
++++ b/laboratorio/tracedraw/retomar_documento.py
+@@ -5,7 +5,7 @@
+ import httpx
+
+ from .oauth_local import AuthError
+-from .documentos_arte import expected_rows
++from .documentos_arte import conferir_ordem_comercial, expected_rows
+ from tracedraw_publicacao import confirm, DocumentoNaoPublicado
+
+
+@@ -119,6 +119,7 @@
+         except AuthError:
+             mark(service,order,'superada')
+             raise
++        expected = conferir_ordem_comercial(expected, snapshot)
+     try:
+         receipts=service.repository.commit_document(order,expected,items,model=model,document=scope.nome)
+     except DocumentoNaoPublicado:
+diff --git a/ponte_imposition/corel_attachments.py b/ponte_imposition/corel_attachments.py
+--- a/ponte_imposition/corel_attachments.py
++++ b/ponte_imposition/corel_attachments.py
+@@ -5,7 +5,7 @@
+ import tempfile
+ from urllib.parse import quote
+ import fitz
+-from laboratorio.tracedraw.documentos_arte import DocumentoArte
++from laboratorio.tracedraw.documentos_arte import alinhar_paginas, DocumentoArte
+ from laboratorio.tracedraw.importacao_pedido import contract
+ from laboratorio.tracedraw.oauth_local import AuthError
+ from laboratorio.tracedraw.pedidos_leitura import BASE
+@@ -159,6 +159,7 @@
+     group = attachment_group(service, order, model, client_scope=client_scope)
+     if group is None:
+         return
++    alinhar_paginas(group, record['models'])
+     service.storage.select(group)
+     if (service.catalog.root.resolve() != path.parent.parent or linked_art_changed(record, group)
+             or record.get('references_pending')
+diff --git a/ponte_imposition/corel_service.py b/ponte_imposition/corel_service.py
+--- a/ponte_imposition/corel_service.py
++++ b/ponte_imposition/corel_service.py
+@@ -16,7 +16,7 @@
+ import fitz
+
+ from laboratorio.tracedraw.contratos import Documento, Pagina, Modelo, Modo
+-from laboratorio.tracedraw.documentos_arte import fontes_confirmadas, modelo_independente, nome_documento
++from laboratorio.tracedraw.documentos_arte import alinhar_paginas, fontes_confirmadas, modelo_independente, nome_documento
+ from laboratorio.tracedraw.conversao import PERFIL_ICC, separar_pdf
+ from laboratorio.tracedraw.importacao_pedido import assemble, contract, select_group
+ from laboratorio.tracedraw.oauth_local import AuthError
+@@ -476,6 +476,8 @@
+         snapshot = self.source.snapshot(value['order'])
+         group = self.document_group(snapshot, value['model']) if self.active_document else select_group(snapshot,str(value['model']))
+         found = self.catalog.lookup(contract(group[0]))
++        if found:
++            alinhar_paginas(group, found[1]['models'])
+         if found and found[1]['models'] == model_data(map(contract, group)):
+             key,record=found
+             if self.active_document and value.get('confirmed_receipts'):
+@@ -596,6 +598,8 @@
+         if not any(entries):
+             raise AuthError('Abra o modelo no CorelDRAW antes de Atualizar.')
+         found = entries[0]
++        if found and alinhar_paginas(group, found[1]['models']):
++            models = tuple(map(contract, group))
+         if found is None or found[1]['models'] != model_data(models) or any(
+                 entry is None or entry[0] != found[0] for entry in entries):
+             raise AuthError('Os modelos do pedido mudaram. Salve e feche o CDR e reabra pelo botão CorelDRAW. '
+@@ -623,10 +627,12 @@
+     def open_document(self, snapshot, group, data, current):
+         etapa_abertura('localizar o documento no catálogo local')
+         models = tuple(contract(row) for row in group)
++        found = next((entry for model in models if (entry := self.catalog.lookup(model))), None)
++        if found and alinhar_paginas(group, found[1]['models']):
++            models = tuple(map(contract, group))
+         current_map = model_data(models)
+         names = {str(m['id']):m.get('nome_modelo') or 'Modelo' for m in snapshot['models']}
+         labels = page_labels(models, names)
+-        found = next((entry for model in models if (entry := self.catalog.lookup(model))), None)
+         identity = json.dumps(current_map,sort_keys=True)
+         key = found[0] if found else sha256(identity.encode()).hexdigest()[:24]
+         root = self.catalog.root/key; root.mkdir(parents=True,exist_ok=True)
+@@ -759,6 +765,10 @@
+                 record = drive_document_map(meta, models[0])
+                 if record is None:
+                     raise AuthError('CDR do Drive pertence a outro mapa de modelos.')
++                if alinhar_paginas(group, record['models']):
++                    models = tuple(map(contract, group))
++                    current_map = model_data(models)
++                    labels = page_labels(models, names)
+                 confirm_exported_front(record, group, self.source.download_art)
+                 if (not blank_models and not compatible_map(record['models'], current_map)
+                         and reconciliation_blanks(record, group) is None):
+diff --git a/ponte_imposition/runtime.py b/ponte_imposition/runtime.py
+--- a/ponte_imposition/runtime.py
++++ b/ponte_imposition/runtime.py
+@@ -6,7 +6,7 @@
+ import sys
+ import threading
+
+-VERSION = '1.10.49'
++VERSION = '1.10.50'
+
+
+ def resource_root():
+diff --git a/ponte_imposition/tracedraw_attachments.py b/ponte_imposition/tracedraw_attachments.py
+--- a/ponte_imposition/tracedraw_attachments.py
++++ b/ponte_imposition/tracedraw_attachments.py
+@@ -9,7 +9,7 @@
+ from PIL import Image
+
+ from laboratorio.tracedraw.janela_tracedraw import document_lock, focus_process, processes_for, window_call
+-from laboratorio.tracedraw.documentos_arte import modelo_independente
++from laboratorio.tracedraw.documentos_arte import alinhar_paginas, modelo_independente
+ from laboratorio.tracedraw.oauth_local import AuthError
+ from .corel_attachments import (
+     UnmappedAttachment, attachment_group, confirm_attachment, mapped_model, saved_destination, validate_attachment,
+@@ -133,6 +133,7 @@
+         return
+     if record.get('references_pending'):
+         raise AuthError('Reabra pelo modelo para concluir a preparação antes de inserir o anexo.')
++    alinhar_paginas(group, sources)
+     link, current = previous_record(pointer(service, group), group)
+     name = (f'Pedido {order} - Modelo {model}.tdraw' if modelo_independente(group[0])
+             else f'Pedido {order} - Produto {group[0]["produto"]}.tdraw')
+diff --git a/ponte_imposition/tracedraw_cdr.py b/ponte_imposition/tracedraw_cdr.py
+--- a/ponte_imposition/tracedraw_cdr.py
++++ b/ponte_imposition/tracedraw_cdr.py
+@@ -15,7 +15,7 @@
+ import fitz
+
+ from laboratorio.tracedraw.conversao import LIMITE_BYTES
+-from laboratorio.tracedraw.documentos_arte import modelo_independente
++from laboratorio.tracedraw.documentos_arte import alinhar_paginas, modelo_independente
+ from laboratorio.tracedraw.importacao_pedido import assemble, contract
+ from laboratorio.tracedraw.janela_tracedraw import document_lock, is_welcome_only, open_or_focus, processes_for
+ from laboratorio.tracedraw.oauth_local import AuthError
+@@ -411,17 +411,24 @@
+             validate_saved_pages(document, record['pages'])
+         except AuthError as error:
+             raise CurrentPdfRequired from error
+-        pages, blanks = reconcile_pages(service, group, geometries, record, document, folder)
+         current = group_source(group)
++        # Outra estação pode ter salvo a mesma sequência física antes da mudança
++        # comercial. Conservar inclusive os nomes das páginas editáveis.
++        intact = (sources == current and len(rows) == len(group)
++                  and not needs_resize(record['pages'], page_models(group), geometries))
++        if intact:
++            pages, blanks = record['pages'], []
++        else:
++            pages, blanks = reconcile_pages(service, group, geometries, record, document, folder)
+         key = sha256(json.dumps(['modelos-drive', receipt['sha256'], current, pages], sort_keys=True).encode()).hexdigest()
+         output = link.parent/key/name
+         output.parent.mkdir(parents=True, exist_ok=True)
+         if output.is_symlink():
+             raise AuthError('Vínculo local inválido.')
+-        created = save_document_copy(document, compressed, output, folder)
++        created = install_copy(original, output) if intact else save_document_copy(document, compressed, output, folder)
+         validate_saved_pages(read_document(output)[0], pages)
+     updated = {'key':key, 'sources':current, 'pages':pages, 'blank_models':blanks,
+-               'reconciled':True, 'references_pending':True}
++               'reconciled':not intact, 'references_pending':True}
+     return output, updated, created
+
+
+@@ -498,6 +505,10 @@
+     candidate = temporary/'copia.tdraw'
+     with (gzip.open(candidate, 'wb') if compressed else candidate.open('wb')) as handle:
+         handle.write(data)
++    return install_copy(candidate, output)
++
++
++def install_copy(candidate, output):
+     try:
+         os.link(candidate, output)
+         return True
+@@ -581,12 +592,16 @@
+
+ def locate_copy(service, group, geometries, *, create, origin=None, selection_token=None):
+     link = pointer(service, group)
+-    sources = group_source(group)
+     name = native_filename(group)
+     saved_link, record = previous_record(link, group)
++    if record:
++        alinhar_paginas(group, record.get('sources'))
++    sources = group_source(group)
+     changed = bool(record and (record.get('ambiguous') or page_contract(record['sources']) != page_contract(sources)))
+     remote = remote_map(service, group) if create and record is None else None
+     if remote is not None:
++        if alinhar_paginas(group, remote[2].get('models')):
++            sources = group_source(group)
+         changed = True
+         record = {'drive':remote[1]['sha256']}
+         if origin is None:
+@@ -886,13 +901,13 @@
+     from laboratorio.tracedraw.producao_local import ProductionLocal, protected_model_ids
+     from laboratorio.tracedraw.reconciliacao_modelos import model_map, source_map
+     from tracedraw_publicacao import LIMIT
+-    models = tuple(contract(row) for row in group)
+     protected = protected_model_ids(snapshot,scoped=bool(group[0].get('_documento')))
+     scoped = bool(group[0].get('_documento'))
+-    if not scoped and any(model.aprovado or model.id in protected for model in models):
++    if not scoped and any(model.aprovado or model.id in protected for model in map(contract, group)):
+         raise AuthError('O documento contém modelo aprovado ou impresso. Confira o pedido antes de atualizar.')
+     geometries = load_editing_geometries(service.source, group, snapshot)
+     output, record, _ = locate_copy(service, group, geometries, create=False)
++    models = tuple(map(contract, group))
+     if record.get('references_pending'):
+         raise AuthError('Reabra pelo botão TraceDraw para concluir a preparação das páginas antes de Atualizar.')
+     order = int(group[0]['pedido'])
+@@ -952,6 +967,15 @@
+             'unchanged_models':[i for i in ids if i not in changed]}
+
+
++def grupo_preparado(group, first):
++    """Reconstrói a sequência preparada com os dados atuais antes da conferência estrita."""
++    ids = first.get('document_models') or []
++    by_id = {int(row['id']): row for row in group}
++    if len(by_id) != len(group) or len(ids) != len(group) or set(ids) != by_id.keys():
++        raise AuthError('O mapa do documento TraceDraw mudou. Reabra pelo modelo.')
++    return [by_id[i] for i in ids]
++
++
+ def check_draft(service, group, first):
+     link = pointer(service, group)
+     _, record = previous_record(link, group)
+@@ -962,7 +986,8 @@
+
+
+ def published(service, group, first, receipts):
+-    link, record = check_draft(service, group, first)
++    # A retomada pode receber o snapshot comercial anterior à confirmação.
++    link, record = check_draft(service, grupo_preparado(group, first), first)
+     by_model = {str(receipt['modelo']):receipt['arquivos'] for receipt in receipts}
+     for row in record['sources']:
+         if row[3] in by_model:
+diff --git a/tests/test_corel_reconciliar_modelos.py b/tests/test_corel_reconciliar_modelos.py
+--- a/tests/test_corel_reconciliar_modelos.py
++++ b/tests/test_corel_reconciliar_modelos.py
+@@ -82,6 +82,30 @@
+     reopened = service.open_document(snapshot, group, {'model': 7, 'origin': 'disk'}, {})
+     assert reopened['document_models'] == current
+     assert calls.count('compose_native') == 1
++
++
++@pytest.mark.parametrize('origin', ['disk', 'drive'])
++def test_apenas_ordem_vibe_conserva_cdr_e_atualiza_por_id(tmp_path, monkeypatch, origin):
++    service, group, snapshot, path, calls = grupo_alterado(tmp_path, monkeypatch, origin)
++    group.insert(1, {**group[0], 'id':'8'})
++    snapshot['models'] = [{'id':row['id'], 'ordem':i} for i,row in enumerate(group)]
++    manifest = path.with_name('documento.json')
++    saved = json.loads(manifest.read_bytes())
++    service.source.sample_material.return_value = [{'id':str(i)} for i in (7, 8, 9)]
++    if origin == 'disk':
++        # Atualizar com o arquivo ainda aberto, antes de reabrir.
++        service.refresh_print_boxes(list(group), snapshot)
++    result = service.open_document(snapshot, list(group), {'model':9, 'origin':origin}, {})
++    assert result['document_models'] == [7, 8, 9]
++    service.refresh_print_boxes(list(group), snapshot)
++    record = json.loads(manifest.read_bytes())
++    assert record['models'] == saved['models']
++    assert [p['id'] for p in record['pages']] == [1, 2, 3, 4, 5]
++    assert not set(calls).intersection({'compose_native','create','replace_art','append'})
++    assert 'check_page_map' in calls
++    assert path.read_bytes() == (b'local' if origin == 'disk' else b'cloud')
++    with pytest.raises(AuthError, match='arte vinculada mudou'):
++        service.refresh_print_boxes([{**group[0], 'verso':'novo'}, *group[1:]], snapshot)
+
+
+ def test_falha_ao_reconciliar_preserva_o_original_e_o_mapa(tmp_path, monkeypatch):
+diff --git a/tests/test_documentos_arte_v2.py b/tests/test_documentos_arte_v2.py
+--- a/tests/test_documentos_arte_v2.py
++++ b/tests/test_documentos_arte_v2.py
+@@ -113,6 +113,37 @@
+     action,data,_=service.execute_model.call_args.args
+     assert action=='open' and not data['document_scope_v2'] and service.active_document is None
+     assert set(json.loads((tmp_path/'editores.json').read_text()).values())=={'tracedraw'}
++
++
++def test_novo_documento_segue_vibe_e_mapa_salvo_exige_mesmas_identidades():
++    from laboratorio.tracedraw.documentos_arte import alinhar_paginas
++    data = pedido()
++    data['models'] = [data['models'][i] for i in (2,0,1)]
++    group = DocumentoArte('produto-42',(1,2,3)).selecionar(data,'1')
++    assert [row['id'] for row in group] == ['3','1','2']
++    original = group[1:] + group[:1]
++    for invalid in (original[:2], [*original[:2],original[0]],
++                    [{**original[0],'empresa':'outra'},*original[1:]]):
++        assert not alinhar_paginas(group, invalid)
++        assert [row['id'] for row in group] == ['3','1','2']
++    assert alinhar_paginas(group, original)
++    assert [row['id'] for row in group] == ['1','2','3']
++    assert [row['id'] for row in data['models']] == [3,1,2]
++
++
++def test_ordem_entre_preparo_e_confirmacao_nao_muda_base_nem_revisao():
++    from laboratorio.tracedraw.documentos_arte import conferir_ordem_comercial
++    data = pedido()
++    expected = [dict(row, ordem=i, _arte_operacao='op-'+str(i)) for i,row in enumerate(data['models'])]
++    data['models'].reverse()
++    for i, row in enumerate(data['models']):
++        row.update(ordem=i, updated_at='depois')
++    result = conferir_ordem_comercial(expected, data)
++    assert result == [{**old,'ordem':2-i} for i,old in enumerate(expected)]
++    assert [row['ordem'] for row in expected] == [0,1,2]
++    data['models'][0]['arte_url'] = 'outra.pdf'
++    data['models'][2]['amostra_num_id'] = 8
++    assert conferir_ordem_comercial(expected, data) == expected
+
+
+ def test_resolver_restrito_e_membro_excluido():
+@@ -455,6 +486,8 @@
+     def commit(order,expected,items,*,model,document):
+         assert (order,model,document)==(23,1,'produto-42')
+         assert [r['id'] for r in expected]==[1,2]
++        if response == 'normal' and not sent_payloads:
++            assert [r['ordem'] for r in expected] == [2,1]
+         assert all('_arte_operacao' in r and r['_arte_operacao'] is None for r in expected)
+         item,=items
+         assert item['p_modelo']==1
+@@ -479,7 +512,10 @@
+             svc.commit_document(23,1,data,approved,group)
+         svc.repository.commit_document.assert_not_called()
+         svc.repository.upload_verified.assert_not_called()
+-        sent=svc.commit_document(23,1,data,snapshot,group)
++        # Entre preparar e confirmar, o comercial inverteu A/B. A arte continua em A.
++        reordered = deepcopy(snapshot)
++        reordered['models'][:2] = [dict(b, ordem=1), dict(snapshot['models'][0], ordem=2)]
++        sent=svc.commit_document(23,1,data,reordered,scope.selecionar(reordered,'1'))
+         count=svc.repository.upload_verified.call_count
+         # A estação chegou a receber o recibo. O navegador perdeu a resposta.
+         snapshot['models'][0]['status_arte']='APROVADA'
+diff --git a/tests/test_tracedraw_abrir_cdr.py b/tests/test_tracedraw_abrir_cdr.py
+--- a/tests/test_tracedraw_abrir_cdr.py
++++ b/tests/test_tracedraw_abrir_cdr.py
+@@ -124,6 +124,61 @@
+     monkeypatch.setattr('ponte_imposition.tracedraw_numeracao.refresh', Mock())
+     service.repository = Mock()
+     return service, archive, launch, group, snapshot, link, record, local
++
++
++def test_apenas_ordem_vibe_recupera_tdraw_do_drive_sem_remontar(
++        edicao_duplex_com_artes_excluidas, monkeypatch):
++    from laboratorio.tracedraw.reconciliacao_modelos import model_map, source_map
++    service, _, launch, group, snapshot, _, record, local = edicao_duplex_com_artes_excluidas
++    for row, saved in zip(group, record['sources']):
++        row.update(frente=saved[6], verso=saved[7])
++    raw = local.read_bytes()
++    service.root = service.root/'outra-estacao'
++    service.storage.archive.latest_info.return_value = {
++        'metadata':{'editor':'tracedraw','models':model_map(map(bridge.contract, group)),
++                    'reference':{'tracedraw_cdr_pages':record['pages']}, 'sources':source_map(group)},
++        'receipt':{'id':'sintetico','sha256':sha256(raw).hexdigest()}}
++    service.storage.archive.download.return_value = raw
++    monkeypatch.setattr(bridge, 'reconcile_pages', lambda *_: pytest.fail('remontou o arquivo'))
++    opened = bridge.open_cdr(service, group[::-1], snapshot)
++    assert opened['document_models'] == [101,102]
++    assert launch.call_args.args[1].read_bytes() == raw
++
++
++def test_apenas_ordem_vibe_conserva_tdraw_duplex_e_prepara_por_id(
++        edicao_duplex_com_artes_excluidas, monkeypatch):
++    service, _, launch, group, snapshot, link, record, local = edicao_duplex_com_artes_excluidas
++    for row, saved in zip(group, record['sources']):
++        row.update(frente=saved[6], verso=saved[7], num_id='num-'+row['id'])
++    snapshot['models'].reverse()
++    before = local.read_bytes(), link.read_bytes()
++    monkeypatch.setattr(bridge, 'mapped_copy', lambda *_: pytest.fail('remontou o arquivo'))
++    monkeypatch.setattr(bridge, 'on_page', lambda *_: {})
++    service.state = Mock(return_value={})
++    service.put = Mock()
++    def export(converter, path, saved, models, temp, plan):
++        assert [m.id for m in models] == ['101','102']
++        assert [p['id'] for p in saved['pages']] == [1,2,3,4]
++        return b'editavel', {m.id:{face:'data:application/pdf;base64,' + b64encode(
++            (m.id+face).encode()).decode() for face in ('front','back')} for m in models}
++    monkeypatch.setattr(bridge, 'export_saved', export)
++    prepared = bridge.prepare_saved(service, snapshot, group[::-1])
++    assert prepared['document_models'] == [101,102]
++    for part in prepared['drafts']:
++        assert part['numbering_id'] == 'num-'+str(part['model'])
++        for face in ('front','back'):
++            assert b64decode(part['files'][face].split(',')[1]) == (str(part['model'])+face).encode()
++    first = service.put.call_args_list[0].args[0]
++    bridge.check_draft(service, bridge.grupo_preparado(group[::-1], first), first)
++    with pytest.raises(AuthError):
++        bridge.grupo_preparado(group, {**first, 'document_models':[101,101]})
++    opened = bridge.open_cdr(service, group[::-1], snapshot)
++    assert opened['document_models'] == [101,102]
++    launch.assert_called_once_with(service.catalog.executable, local)
++    assert (local.read_bytes(), link.read_bytes()) == before
++    with pytest.raises(AuthError):
++        changed = [{**group[1], 'frente':'outra'}, group[0]]
++        bridge.check_draft(service, bridge.grupo_preparado(changed, first), first)
+
+
+ def test_reabre_edicao_local_de_dois_modelos_apos_excluir_as_artes(edicao_duplex_com_artes_excluidas):
+@@ -708,7 +763,8 @@
+                 with fitz.open(stream=base64.b64decode(url.split(',')[1]),filetype='pdf') as pdf:
+                     samples[face]='data:image/png;base64,'+base64.b64encode(pdf[0].get_pixmap().tobytes('png')).decode()
+             parts.append({**part,'samples':samples})
+-        result=ProductionLocal.commit_document(service,123,101,{'parts':parts},snapshot,group)
++        # O Vibe mudou de ordem após a exportação. A confirmação continua por ID.
++        result=ProductionLocal.commit_document(service,123,101,{'parts':parts},snapshot,group[::-1])
+         assert result['confirmed'] and len(result['receipts'])==2
+         assert service.repository.commit_document.call_count==1
+         for row,rcpt in zip(group,result['receipts']):
+@@ -717,7 +773,8 @@
+         document['pages'][0]['name']='Marcador de edição local'
+         output.write_text(json.dumps(document),encoding='utf8')
+         edited=output.read_bytes()
+-        bridge.open_cdr(service,group,{})
++        reopened = bridge.open_cdr(service,group[::-1],{})
++        assert reopened['document_models'] == [101,102]
+         assert launch.call_args.args[1]==output and output.read_bytes()==edited
+         assert archive.download_copy.call_count==2 and source.read_bytes()==original
+         group[0]['frente']='origem-alterada'

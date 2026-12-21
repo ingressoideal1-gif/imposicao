@@ -1,12 +1,24 @@
 # Ponte, CorelDRAW e TraceDraw
 
-[Índice geral](../README.md) · Guia de consulta · Revisão de 17/12/2026
+[Índice geral](../README.md) · Guia de consulta · Revisão de 21/12/2026
 
 ## Abrir o documento correto e conferir a publicação
 
 O grupo inicial mantém o documento conjunto. Cada modelo acrescentado recebe um documento próprio no fluxo por modelo. O vínculo segue o ID. Uma retirada preserva o histórico e exclui as faces retiradas da próxima publicação. Confira a capacidade `documentos-arte-v2` na estação e no serviço.
 
 Compare as revisões antes e depois de Atualizar. Verifique o recibo de cada face e o backup do nativo. A abertura no TraceDraw e a abertura no CorelDRAW são aceites distintos. Veja o [resultado da entrega e os testes pendentes](entrega-2026-12-11.md).
+
+## Ordem dos modelos e das páginas · 21/12/2026
+
+**Implementação local da Ponte 1.10.50 e da Lista de Arte.** A primeira criação usa a ordem do Vibe, com desempate por ID. O CorelDRAW e o TraceDraw conservam a sequência do respectivo documento salvo, inclusive ao recuperar o nativo de outra estação. Os [cartões](../05-Lista-de-Arte/README.md#posição-dos-cartões-no-vibe--21122026) podem aparecer em outra ordem. Por exemplo, se B passar à frente de A no Vibe, a frente e o verso de A continuam nas mesmas páginas do documento já salvo.
+
+**Como conferir.** Reabra o pedido para carregar a posição comercial. Confira o ID do modelo e as faces no editor. Pode salvar e usar **Atualizar** sem mover páginas quando a única mudança no Vibe for a posição. O mapa exige os mesmos IDs sem duplicidade na mesma empresa, pedido e produto. A Ponte aplica a sequência salva aos dados atuais antes de conferir faces, arte, medidas e numeração. O botão de anexo continua conferindo a página ativa. A limpeza de arte conserva a validação própria e pode bloquear diante de divergência.
+
+**Limites.** Alterações de participantes, origens, revisões ou páginas físicas seguem as validações anteriores. Não renomeie abas nem remova marcadores para forçar uma abertura. Na confirmação do lote, a Ponte pode atualizar a posição esperada por ID se os demais dados persistidos permanecerem iguais, exceto o horário de atualização. A transação conserva as verificações de concorrência. Se o pedido mudar durante o envio, confira o recibo antes de repetir a operação.
+
+**Fonte e evidência.** Painel baseado em `71406129`. O [patch](../../ferramentas/ponte-1.10.50/ponte-1.10.50.patch) parte da 1.10.49. A aplicação, reversão e reaplicação em cópia isolada conferiram os 11 arquivos do [manifesto](../../ferramentas/ponte-1.10.50/fontes.json) com finais LF. Os testes usam dados sintéticos, o conversor do TraceDraw, CorelDRAW simulado e serviços simulados. Cobrem nova abertura, disco, recuperação do Drive, modelos duplex, envio por ID com irmão protegido, recusa de vínculo divergente e retomada de confirmação. A verificação local de inicialização usou configuração sintética.
+
+**Recuperação e aceite.** Para recuperar a fonte, reverta o patch em uma cópia isolada e confira os hashes da 1.10.49. Preserve os nativos, mapas, rascunhos e recibos. Publicação, instalação e aceite nas estações permanecem pendentes. Após ativar, compare em cada editor um documento A/B salvo e um novo B/A. Confirme as faces e a numeração, depois valide em atualização autorizada que apenas o modelo editado recebeu revisão e que o outro conservou o PDF.
 
 ## Abertura sem banco na Ponte 1.10.49 · 17/12/2026
 
