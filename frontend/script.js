@@ -36356,7 +36356,14 @@ function renderAmostrasOSItens(osId, opcoes = {}) {
         ? {}
         : celulasRepetidasDoPedido(osId);
 
-    const itemsHtml = itens.map((item, idx) => {
+    // O índice interno por ID também identifica uploads, rascunhos e controles da Ponte.
+    // Só o HTML acompanha a posição comercial. Uma ordem em branco vem por último.
+    const posicao = item => item.ordem == null || String(item.ordem).trim() === ''
+        || !Number.isFinite(Number(item.ordem)) ? Infinity : Number(item.ordem);
+    const indicesVisuais = itens.map((_, idx) => idx).sort((a, b) =>
+        posicao(itens[a]) - posicao(itens[b]) || Number(itens[a].id) - Number(itens[b].id));
+    const itemsHtml = indicesVisuais.map(idx => {
+        const item = itens[idx];
         const status = item.amostra_status || 'PENDENTE';
         const obs = item.amostra_obs || '';
         // A escala da camada de arte deste modelo (31/08/2026). Sem nada

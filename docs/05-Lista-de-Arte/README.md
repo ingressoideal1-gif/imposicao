@@ -1,12 +1,20 @@
 # Lista de Arte
 
-[Índice geral](../README.md) · Guia de consulta · Revisão de 17/12/2026
+[Índice geral](../README.md) · Guia de consulta · Revisão de 21/12/2026
 
 ## Entender o cartão, as correções e as prévias
 
 Compare o status de `pedidos_artes`, os modelos e a etapa do link ativo. Identifique a ação de correção e sua origem registrada. O rótulo `REPROVADA_CLIENTE` sozinho não identifica quem pediu a mudança. Uma recarga deve recuperar o que foi salvo.
 
 Confira o ID, a cor, a numeração e as referências de frente e verso. Uma amostra renderizada pode existir sem o PDF da face. Para arte nativa, confira a [Ponte](../09-Ponte-Corel-TraceDraw/README.md). Se houver conflito de revisão, reabra o pedido e confira os modelos antes de repetir a ação.
+
+## Posição dos cartões no Vibe · 21/12/2026
+
+Ao abrir ou recarregar o pedido, a Lista de Arte apresenta os cartões por `pedidos_modelos.ordem` crescente. Empates usam o ID crescente e modelos sem posição ficam no fim. Os controles de arte, rascunhos e botões da Ponte mantêm a associação ao mesmo modelo. Uma mudança no Vibe durante a edição aparece após nova leitura do pedido.
+
+A posição do cartão pode diferir da página de um documento salvo. Confira o ID e as faces antes de atualizar. A ordem da impressão e a distribuição de um PDF em lote permanecem independentes da nova apresentação. Veja a [regra da Ponte para documentos salvos](../09-Ponte-Corel-TraceDraw/README.md#ordem-dos-modelos-e-das-páginas--21122026).
+
+**Validação e recuperação.** O teste `tests/aviso_arte_vibe_harness.js` conferiu no navegador a ordenação de cinco modelos, incluindo posição zero, empate, ausência de posição e nova ordem, com o ID correto no controle de upload. Para recuperar o desenho anterior, reverta a alteração de `renderAmostrasOSItens` na versão do painel. A alteração visual dispensa gravação no pedido.
 
 ## Status do link de aprovação
 
