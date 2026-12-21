@@ -22,6 +22,8 @@ function extract(name) {
         await page.addScriptTag({ content: fs.readFileSync(path.join(root, 'frontend/cor-numeracao-do-modelo.js'), 'utf8') });
         await page.evaluate(() => {
             const noop = () => {};
+            window.idClienteComercialDoPedido = () => 1;
+            window.classificarPedidoNaArte = () => ({fila:'fila'});
             for (const name of ['travarCardsDeModelosAprovados', 'pintarSelectsDeNumeracao', 'loadBriefingBase', 'loadAnexosPedido', 'loadUltimosPedidos', 'loadDadosEntregaInterno', 'desenharBoxDeBancos', 'desenharCardsAoAparecer', 'atualizarNavCsvDaAmostra', 'atualizarBotoesCsvDaAmostra', 'pintarSelectDeNumeracao', 'renderItemAmostraCombinada']) window[name] = noop;
             for (const name of ['modeloEstaAprovado', 'podeDestravarModeloAprovado', 'podeCopiarDeModeloAprovado', 'distribuicaoOrfaDoModelo', 'divergenciaDeCelulasDoModelo', 'bancoDeDadosIncompletoDoModelo', 'fonteSemGlifoDoModelo', 'modeloEmCorrecaoDeArte', 'origemDaArteDoModelo']) window[name] = () => null;
             window.celulasRepetidasDoPedido = () => ({});
@@ -31,6 +33,7 @@ function extract(name) {
             window.tituloDoModeloAprovado = () => '';
             window.seloDeArte = () => '';
             window.renderAcoesEmLoteDoPedido = () => '';
+            window.formularioBancoPorViaDeTicket = () => '';
             window.renderDesignersBoxHTML = () => '';
             window.itemTemArte = () => false;
             window.painelPendenciasBriefingEstaAberto = () => false;
@@ -97,6 +100,22 @@ function extract(name) {
             const conflito = await page.evaluate(tipo => avisoModoVibeDaAmostra({verso_tipo:tipo},{print_mode:'duplex'}), tipo);
             assert(conflito.includes('SÓ FRENTE'), 'conflito usa a categoria assumida, não null/texto desconhecido');
         }
+        const sequencias = await page.evaluate(() => {
+            const modelos = [ [50,null], [40,'1'], [30,0], [20,1], [10,undefined] ]
+                .map(([id,ordem]) => ({...item,id,ordem,nome_modelo:'Modelo '+id}));
+            state.osItens['23291'] = modelos;
+            const ler = () => {
+                renderAmostrasOSItens('23291');
+                return Array.from(document.querySelectorAll('input[id^="amostra-item-arte-"]'))
+                    .filter(el => /^amostra-item-arte-\d+$/.test(el.id))
+                    .map(el => [el.id.split('-').pop(), el.getAttribute('onchange').split("'")[3]]);
+            };
+            const antes = ler();
+            modelos.find(m => m.id === 50).ordem = -1;
+            return [antes, ler()];
+        });
+        assert.deepEqual(sequencias[0], [['2','30'], ['1','20'], ['3','40'], ['0','10'], ['4','50']]);
+        assert.deepEqual(sequencias[1], [['4','50'], ...sequencias[0].slice(0,4)]);
         console.log('OK: cartao real de arte, vinculo por nome, faixa visivel, atualizacao parcial e matriz de compatibilidade.');
     } finally { await browser.close(); }
 })().catch(e => { console.error(e); process.exitCode = 1; });
