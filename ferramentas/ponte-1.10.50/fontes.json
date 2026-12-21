@@ -1,0 +1,62 @@
+{
+  "base": "1.10.49",
+  "candidato": "1.10.50",
+  "patch_sha256": "404d5f66da7dd7e8eeea0187883d9713ccc86ebf7122e1f3df78b11f82005466",
+  "arquivos": [
+    {
+      "arquivo": "laboratorio/tracedraw/documentos_arte.py",
+      "base_sha256_lf": "04812d045635eeec0b0d760d924474fec0861327d2d4a17b3a8fa889a919192a",
+      "candidato_sha256_lf": "1d1736bd63bf7c09ccb80d40ee4542686c700a8524d363b645fa7f1f5d6718d7"
+    },
+    {
+      "arquivo": "laboratorio/tracedraw/producao_local.py",
+      "base_sha256_lf": "d802575fb5d28abd0a902446d5f8111afe03bf607c6f14d4ba02e7990dceee3c",
+      "candidato_sha256_lf": "4771fc84219930e0add7ce14b22f2efd5c6eb719fed68bdaad30236ec59720bd"
+    },
+    {
+      "arquivo": "laboratorio/tracedraw/retomar_documento.py",
+      "base_sha256_lf": "535af1e0e501f2ffc8c8ea4325a6d5224122cd2d741373b9dcb494db409927ae",
+      "candidato_sha256_lf": "83f5843cb80d0010710ba6178452175990dc8e45894622443a78369c72830a5a"
+    },
+    {
+      "arquivo": "ponte_imposition/corel_attachments.py",
+      "base_sha256_lf": "d27efd6640f4f4ccf362da54e497ae8dc03a86e84922c92dea19f22499e0bf9b",
+      "candidato_sha256_lf": "fd224c402e052f35d96a9e4cefa79624f761e33dc77adf3fbd712d0fc3195dc6"
+    },
+    {
+      "arquivo": "ponte_imposition/corel_service.py",
+      "base_sha256_lf": "784ad1ac841e8c43852523168cfbf2cdf494cfcadd737e4da9e9ffa144e2e67b",
+      "candidato_sha256_lf": "17a307f76ee7179eafbcb94ab1e1d15320e1dd076c1a679c86fdb492f72677de"
+    },
+    {
+      "arquivo": "ponte_imposition/runtime.py",
+      "base_sha256_lf": "d12c8b4612d661c8c4caad86b49a0728b6b06faf1e7a473c25b3e2d5148c8549",
+      "candidato_sha256_lf": "2e9502394a4333dc3605c354099e27bc41ced9da564f56d55c1babb8b658a59e"
+    },
+    {
+      "arquivo": "ponte_imposition/tracedraw_attachments.py",
+      "base_sha256_lf": "80c715f24c74ea7041a9cc890849d024f4e941bcdabac7af7f7b3cc8eefa9267",
+      "candidato_sha256_lf": "9485e13ff34a16b4c3a1e3381f0dc249b1ec03c11dcf91560bd9999e446cfeca"
+    },
+    {
+      "arquivo": "ponte_imposition/tracedraw_cdr.py",
+      "base_sha256_lf": "149410b4285a1446044bd6b6ba2b375c8fb1e5da2b7774a8db1f027c1c6004d0",
+      "candidato_sha256_lf": "b97b6925e891ad26a879dd4b7c4720dc87dcb62aec11b014f40eef3bebd87d4c"
+    },
+    {
+      "arquivo": "tests/test_corel_reconciliar_modelos.py",
+      "base_sha256_lf": "984673f97bc21d3b5e8963551868479e2898e06f07e73bdd3de9d866ee7dbf16",
+      "candidato_sha256_lf": "48970593aa2aa9dcc892f9ad653cf387b916b795075afbd922beb5a983b7a29c"
+    },
+    {
+      "arquivo": "tests/test_documentos_arte_v2.py",
+      "base_sha256_lf": "94110a81f4f389326ca994e72b652b3131d60a910f613f0ae946d513240c2f67",
+      "candidato_sha256_lf": "c8e6bc247f95f448e00a3e270c2c36ab9ac8b830d00779338c2d8aaecd082dc5"
+    },
+    {
+      "arquivo": "tests/test_tracedraw_abrir_cdr.py",
+      "base_sha256_lf": "26ab4b76d2cc6bd132b24e0257a1ce2711f7a438af33da7489e949f2ecf75c66",
+      "candidato_sha256_lf": "6bb049d8f6ac367ab1d9ac9aabb60f5f17a05e089ec10e71a6b2c4d5477f0edd"
+    }
+  ]
+}
