@@ -8,6 +8,12 @@ Leia as instruções aplicáveis e confira branch, diferenças e arquivos não r
 
 O encerramento de cada desenvolvimento inclui a revisão documental. Atualize a orientação afetada na mesma entrega e cite os arquivos no relatório. Se a orientação continuar válida, justifique no relatório por que nenhuma edição foi necessária. Para consultas operacionais, confirme antes o alvo e o acesso. A conferência operacional completa acessa serviços reais.
 
+## Encerramento do leitor Git · 28/12/2026
+
+Nas execuções #789 e #795 da `main`, o Pester encontrou uma pasta em uso na limpeza de `ConferirSegredos.Tests.ps1`. Na base `6da11f09`, a ausência de um blob em HEAD pode interromper o lote antes do fechamento da entrada de `git cat-file`. O scanner fecha a entrada também na saída por erro e aguarda até dois segundos antes de recorrer ao encerramento forçado. A verificação continua falhando quando falta um blob.
+
+O teste local exige que seja possível renomear o repositório sintético após o erro. A regressão falhou antes da correção e passou em cinco rodadas com Pester 5.9.0 no Windows. Falta confirmar o resultado no GitHub Actions. Para recuperar o comportamento anterior, reverta a alteração de `ferramentas/conferir-segredos.ps1` junto com a asserção de renomeação.
+
 ## Onde conferir
 
 - [Instruções do projeto](../../AGENTS.md)
