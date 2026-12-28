@@ -1,5 +1,7 @@
 import { comCors, origemPermitida, respostaDePreflight } from "../_compartilhado/cors.ts";
 
+import { enviarFoto } from "./foto.ts";
+
 const uuid = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const digest = /^[0-9a-f]{64}$/;
 const remetente3478 = "6071afff6e66fe3fadecd101";
@@ -128,7 +130,23 @@ export async function atender(req: Request, chamar: typeof fetch = fetch, env = 
     ) {
       return responder("desconhecido", 503);
     }
-    return responder(estado);
+    if (estado !== "aguardando") return responder(estado);
+    // Nada é anexado em consultas de repetição. Esta execução precisa ter confirmado o diálogo acima.
+    let foto = "indisponivel";
+    try {
+      const associada = await rpc("ve_pwa_chatguru_foto_reservar", { ...args, p_revisao: contexto.revisao });
+      if (associada?.estado === "reservado" && typeof associada.os === "string" && /^[1-9]\d*$/.test(associada.os)) {
+        const resultado = await enviarFoto(
+          { chamar, base: url, service, endpoint, key, account, phone, numero },
+          usuario + "/" + e.proposta + "/" + e.operacao + ".jpg",
+          "Comprovante de entrega - OS " + associada.os,
+        );
+        foto = "desconhecida";
+        const confirmado = await rpc("ve_pwa_chatguru_foto_finalizar", { p_chave: chave, p_estado: resultado });
+        if (confirmado === true) foto = resultado;
+      }
+    } catch { /* Falha na foto não desfaz a baixa ou o aceite do diálogo. */ }
+    return responder(estado, 200, { foto });
   } catch {
     return responder(reservada ? "desconhecido" : "indisponivel", 503);
   }

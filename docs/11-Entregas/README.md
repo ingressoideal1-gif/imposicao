@@ -68,6 +68,12 @@ O ponto de entrega de Aéreo é **Avenida Protásio Alves, 3908, Três Figueiras
 
 **Validação e recuperação.** Os [testes de banco](../../tests/vibe_entregas_confirmacao_erp_cases.cjs) conferem a ordem das gravações, duplicidade, foto, repasse, horário, encerramento e histórico. O [teste de Operação](../../tests/entregas_operacao_browser_harness.cjs) verifica a distinção entre repasse e confirmação pelo ERP. Em incidente, suspender os dois gatilhos em ação autorizada. Conferir o histórico privado `vibe_entregas_baixas_erp` antes de qualquer reversão. Ele guarda o vínculo anterior, a previsão, o horário e a rota encerrada. Não reabrir rota com nova atribuição ou desfazer baixas com movimentação posterior.
 
+## Comprovante pelo WhatsApp · 28/12/2026
+
+Na entrega de OS Motoboy, o entregador registra a foto e confirma a baixa como de costume. Após o aceite do diálogo pelo ChatGuru, o servidor tenta enviar o JPEG na mesma conversa com o número da OS. Use a foto apenas para documentar a entrega e evite incluir documentos ou dados de terceiros.
+
+O aviso no PWA continua indicando o resultado do diálogo. A expedição deve consultar o [registro separado da foto](../16-ChatGuru/README.md#diálogo-motoboy) em caso de dúvida. Uma falha na foto não altera a entrega. Não refaça a baixa. Avulsas, coletas, tentativas, repasses e baixas importadas do ERP permanecem fora do envio.
+
 ## Vibe Entregas v15 · Aviso ao comprador · 16/12/2026
 
 **Versão.** A v15 parte da versão web v20261220. No teste isolado de 16/12/2026, o usuário confirmou o recebimento da mensagem do diálogo Motoboy sem variáveis pelo WhatsApp. Falta confirmar o disparo automático na primeira baixa real elegível com o PWA atualizado.
