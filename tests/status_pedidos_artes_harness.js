@@ -10,8 +10,7 @@ function trechoConst(nome) {
     return fonte.slice(inicio, fim);
 }
 
-function trechoFuncao(nome) {
-    let inicio = fonte.indexOf('function ' + nome + '(');
+function trechoFuncao(nome, inicio = fonte.indexOf('function ' + nome + '(')) {
     if (inicio < 0) throw new Error('função não encontrada: ' + nome);
     if (fonte.slice(inicio - 6, inicio) === 'async ') inicio -= 6;
     const abre = fonte.indexOf('{', inicio);
@@ -97,6 +96,94 @@ async function testarConfirmacaoDaGravacao() {
     }
 }
 
+async function testarEdicaoDaEntrega() {
+    const nome = 'alterarEntregaDadosStatus';
+    const inicio = fonte.indexOf('window.' + nome + ' = async function(');
+    const fonteDaEdicao = trechoFuncao('atualizarPedidoArteConfirmado') + '\n' + trechoFuncao(nome, inicio);
+    const recibo = (ids, entrega_dados = 'CORRIGIR') => ({ data: ids.map(id => ({ id, entrega_dados })) });
+    const cenarios = [
+        { caso: 'cliente indisponível', resposta: null },
+        { caso: 'resposta vazia', resposta: { data: [] } },
+        { caso: 'valor divergente', resposta: recibo(['arte-a'], 'ALTERADO'), aviso: 'error' },
+        { caso: 'conflito após gravação', resposta: recibo(['arte-a']), conflito: true, aviso: 'warning' },
+        { caso: 'permissão ausente', resposta: recibo(['arte-a']), permitido: false, aviso: 'warning' },
+        { caso: 'confirmação parcial por ID', resposta: recibo(['arte-b']), alteradas: [1], aviso: 'warning' },
+        { caso: 'ID local repetido', resposta: recibo(['arte-a', 'arte-b', 'arte-c']),
+            idsLocais: ['arte-a', 'arte-a', undefined], alteradas: [0, 1], aviso: 'warning' },
+        { caso: 'recibo sem ID', resposta: recibo([null]), idsLocais: [undefined], aviso: 'warning' },
+        { caso: 'resposta recusada', resposta: { error: { message: 'RLS recusou' } } },
+        {
+            caso: 'duas linhas identificadas confirmadas',
+            resposta: recibo(['arte-a', 'arte-b']), idsLocais: ['arte-a', 'arte-b'], alteradas: [0, 1]
+        },
+        {
+            caso: 'duas linhas sem ID e confirmação completa',
+            resposta: recibo(['arte-a', 'arte-b'], null), idsLocais: [undefined, undefined],
+            atual: 'CORRIGIR', solicitado: null, alteradas: [0, 1]
+        },
+        {
+            caso: 'duas linhas sem ID e confirmação parcial',
+            resposta: recibo(['arte-a', 'arte-a']), idsLocais: [undefined, undefined], aviso: 'warning'
+        },
+        {
+            caso: 'IDs confirmados de mesma quantidade com linha conhecida ausente',
+            resposta: recibo(['arte-a', 'arte-b', 'outra-arte']),
+            idsLocais: ['arte-a', 'arte-c', undefined], alteradas: [0], aviso: 'warning'
+        }
+    ];
+    for (const { caso, resposta, idsLocais = ['arte-a', 'arte-b', 'arte-c'],
+        atual = 'ALTERADO', solicitado = 'CORRIGIR', alteradas = [], aviso, conflito = false, permitido = true } of cenarios) {
+        const linhas = idsLocais.map(id => ({ id, id_int: 22192, entrega_dados: atual }));
+        const outroPedido = { id: 'outro-pedido', id_int: 22193, entrega_dados: 'APROVADO' };
+        const avisos = [];
+        let gravacoes = 0;
+        let sincronizacoes = 0;
+        let renderizacoes = 0;
+        const ctx = {
+            window: { _currentPerms: { perm_lista_arte_edit: permitido } },
+            state: { todasArtes: [...linhas, outroPedido] },
+            supabaseClient: resposta && {
+                from(tabela) {
+                    igual(tabela, 'pedidos_artes', caso + ': tabela');
+                    return {
+                        update(payload) {
+                            gravacoes++;
+                            igual(payload.entrega_dados, solicitado, caso + ': status solicitado');
+                            return this;
+                        },
+                        eq(campo, numero) {
+                            igual(campo, 'id_int', caso + ': coluna do filtro');
+                            igual(numero, 22192, caso + ': pedido do filtro');
+                            return this;
+                        },
+                        async select() { return resposta; }
+                    };
+                }
+            },
+            async sincronizarStatusConsolidadoPedidoArte(numero) {
+                igual(numero, 22192, caso + ': pedido reconciliado');
+                sincronizacoes++;
+                if (conflito) throw Error('outra tela');
+            },
+            toast(_, tipo) { avisos.push(tipo); },
+            renderOrdens() { renderizacoes++; },
+            console: { error() {} }
+        };
+        vm.createContext(ctx);
+        vm.runInContext(fonteDaEdicao, ctx);
+        await ctx.window[nome](22192, atual);
+        igual(gravacoes, permitido && resposta ? 1 : 0, caso + ': gravações');
+        const confirmado = permitido && aviso !== 'error' && (resposta?.data?.length || 0) > 0;
+        linhas.forEach((linha, i) => {
+            igual(linha.entrega_dados, alteradas.includes(i) ? solicitado : atual, caso + ': linha ' + i);
+        });
+        igual(outroPedido.entrega_dados, 'APROVADO', caso + ': outro pedido');
+        igual(sincronizacoes, confirmado ? 1 : 0, caso + ': reconciliação');
+        igual(renderizacoes, confirmado && !conflito ? 1 : 0, caso + ': atualização de tela');
+        igual(avisos.join(','), aviso || (confirmado ? 'info' : 'error'), caso + ': feedback');
+    }
+}
+
 async function testarReconciliacaoComModelosDoBanco() {
     let tentativas = 0;
     const linha = { id_int: 22192, status: 'Enviar Arte' };
@@ -132,10 +219,12 @@ async function testarReconciliacaoDaLista() {
 Promise.all([
     testarRetornoDaCorrecaoComModeloLegado(),
     testarConfirmacaoDaGravacao(),
+    testarEdicaoDaEntrega(),
     testarReconciliacaoComModelosDoBanco(),
     testarReconciliacaoDaLista()
 ]).then(() => {
     console.log('status pedidos_artes: 22 casos OK');
+    console.log('edição de Entrega/Faturamento: 13 casos OK');
 }).catch(erro => {
     console.error(erro);
     process.exit(1);
