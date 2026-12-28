@@ -158,6 +158,94 @@ def preparar_config(repos):
     return config
 
 
+GUIAS = ('docs/11-Entregas/README.md', 'docs/13-Ideal-Control/README.md',
+         'ferramentas/video/README.md')
+
+
+def preparar_guias(repos):
+    publicador, principal = repos
+    for nome in GUIAS:
+        arquivo = publicador / nome
+        arquivo.parent.mkdir(parents=True)
+        arquivo.write_bytes(b'guia original\n')
+    git(publicador, 'add', *GUIAS)
+    preparar_config(repos)
+    for nome in GUIAS:
+        (principal / nome).write_bytes(('edição local ' + nome + '\r\n').encode())
+    return {nome: (principal / nome).read_bytes() for nome in (*GUIAS, sync.CONFIG)}
+
+
+@pytest.mark.parametrize('caso', ['remoto', 'excluido', 'indice', 'outro-md'])
+def test_guias_bloqueiam_conflito_ou_mudanca_fora_do_escopo(repos, caso, monkeypatch):
+    publicador, principal = repos
+    preparar_guias(repos)
+    antes = git(principal, 'rev-parse', 'HEAD')
+    if caso == 'excluido':
+        (principal / GUIAS[0]).unlink()
+    elif caso == 'indice':
+        git(principal, 'add', GUIAS[1])
+    elif caso == 'outro-md':
+        publicar(publicador, principal, 'AGENTS.md')
+        git(principal, 'merge', '--ff-only', 'origin/main')
+        antes = git(principal, 'rev-parse', 'HEAD')
+        (principal / 'AGENTS.md').write_bytes(b'instrucao local')
+    publicar(publicador, principal, GUIAS[0] if caso == 'remoto' else 'base.txt')
+    monkeypatch.setattr(sync, 'backup_automatico', lambda *args: pytest.fail('nao criar backup'))
+    resultado = sync.alinhar(principal, automatico=True)
+    assert resultado['estado'] == 'BLOQUEADO'
+    if caso == 'remoto':
+        assert GUIAS[0] in resultado['motivos'][0]
+    assert git(principal, 'rev-parse', 'HEAD') == antes
+    assert (principal / GUIAS[1]).read_text(encoding='utf-8').startswith('edição local')
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='Backup local com DPAPI')
+def test_guias_e_config_preservados_e_recuperaveis_sem_commit(repos, monkeypatch, tmp_path):
+    publicador, principal = repos
+    monkeypatch.setenv('LOCALAPPDATA', str(tmp_path / 'perfil'))
+    arquivos = preparar_guias(repos)
+    publicar(publicador, principal)
+    resultado = sync.alinhar(principal, automatico=True)
+    assert resultado['estado'] == 'ALINHADO'
+    assert git(principal, 'rev-parse', 'HEAD') == git(publicador, 'rev-parse', 'HEAD')
+    assert not git(principal, 'diff', '--cached', '--name-only')
+    with sync.ler_pacote(Path(resultado['backup'])) as pacote:
+        for nome, esperado in arquivos.items():
+            assert pacote.read(nome) == (principal / nome).read_bytes() == esperado
+    assert not sync.bloqueios(principal, sync.consultar(principal))
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='Backup local com DPAPI')
+@pytest.mark.parametrize('caso', ['durante', 'desatualizado', 'sem-guias'])
+def test_guia_sem_cobertura_atual_bloqueia(repos, monkeypatch, tmp_path, caso):
+    publicador, principal = repos
+    monkeypatch.setenv('LOCALAPPDATA', str(tmp_path / 'perfil'))
+    originais = preparar_guias(repos)
+    publicar(publicador, principal)
+    antes = git(principal, 'rev-parse', 'HEAD')
+    verificar = sync.conferir_backup
+
+    def editar(pasta):
+        (principal / GUIAS[1]).write_bytes(b'nova edicao')
+        return verificar(pasta)
+
+    if caso == 'durante':
+        monkeypatch.setattr(sync, 'conferir_backup', editar)
+        resultado = sync.alinhar(principal, automatico=True)
+    elif caso == 'sem-guias':
+        pasta = sync.backup_automatico(principal, sync.consultar(principal), sync.config_local(principal), {})
+        resultado = sync.alinhar(principal, pasta)
+        assert 'nao cobre' in resultado['motivos'][0]
+    else:
+        pasta = sync.backup_automatico(principal, sync.consultar(principal), sync.config_local(principal))
+        editar(pasta)
+        resultado = sync.alinhar(principal, pasta)
+    assert resultado['estado'] == 'BLOQUEADO'
+    assert git(principal, 'rev-parse', 'HEAD') == antes
+    esperado = originais[GUIAS[1]] if caso == 'sem-guias' else b'nova edicao'
+    assert (principal / GUIAS[1]).read_bytes() == esperado
+
+
 def test_commits_iguais_com_edicoes_locais_nao_exigem_backup(repos):
     config = preparar_config(repos)
     principal = repos[1]
