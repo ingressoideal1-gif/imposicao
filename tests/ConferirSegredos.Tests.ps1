@@ -100,5 +100,7 @@ Describe 'Conferencia de segredos versionados em lote' {
             $resultado.Saida -match 'SEGREDOS_VERSIONADOS=') {
             throw 'Um blob ausente deve impedir qualquer conclusao de sucesso.'
         }
+        # O leitor Git deve ter liberado o diretorio mesmo na excecao.
+        Rename-Item -LiteralPath $raiz -NewName 'leitura-encerrada' -ErrorAction Stop
     }
 }

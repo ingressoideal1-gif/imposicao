@@ -84,7 +84,12 @@ if ($arquivos.Count -gt 0) {
         $null = $stderr.GetAwaiter().GetResult()
         if ($git.ExitCode -ne 0) { throw 'Nao foi possivel concluir a leitura dos arquivos Git.' }
     } finally {
-        if (-not $git.HasExited) { $git.Kill(); $git.WaitForExit() }
+        # Um blob ausente interrompe o lote antes do fechamento normal.
+        # Sinalize EOF ao cat-file antes de encerrar o lancador do Git no Windows.
+        if (-not $git.HasExited) {
+            $git.StandardInput.BaseStream.Close()
+            if (-not $git.WaitForExit(2000)) { $git.Kill(); $git.WaitForExit() }
+        }
         if ($leitor) { $leitor.Dispose() }
         $git.Dispose()
     }
