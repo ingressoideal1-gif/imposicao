@@ -368,9 +368,17 @@ próprio merge do PR.
 
 A conferência distingue a posição dos commits das edições locais. Com a
 `main` já alinhada, nenhuma edição precisa ser movida e nenhum backup novo é
-gerado. Para avançar, a única alteração rastreada admitida é a edição local de
-`formats_db.json` fora do índice, desde que a atualização não altere o arquivo.
-O comando preserva o arquivo no lugar e confere seus bytes antes e depois.
+gerado. Desde 28/12/2026, o avanço admite edições locais fora do índice em
+`formats_db.json`, arquivos Markdown sob `docs/` e guias `README.md` sob
+`ferramentas/`. Arquivos de instruções `AGENTS.md` ficam fora da exceção.
+Os guias precisam ser arquivos regulares já rastreados. O sincronizador
+mantém cada edição no lugar, fora do commit, e confere seus bytes antes e
+depois do avanço.
+
+Se o remoto também mudou um dos guias editados, a sincronização para e
+informa o caminho. Confira as duas versões antes de reconciliar o conteúdo.
+O comando não escolhe entre versões nem combina trechos automaticamente.
+Uma edição durante a criação do backup também interrompe a operação.
 
 Commits exclusivos, outra branch, alterações preparadas para commit, outras
 edições rastreadas e colisões com arquivos locais, inclusive ignorados,
@@ -397,17 +405,21 @@ confirmado antes de encerrar. Essa ação não publica nem instala aplicativos.
 
 Antes de avançar, o modo automático cria um pacote local em
 `%LOCALAPPDATA%\Ideal Imposition\BackupSincronia`. O pacote contém o histórico
-da `main` anterior e, quando editado, o `formats_db.json` local. Exige Python
+da `main` anterior, a configuração local quando editada e os guias modificados
+nos caminhos indicados em `guias_locais` no manifesto. Exige Python
 com `cryptography` e `pywin32`. A chave AES-256-GCM fica protegida pela DPAPI da
 conta Windows. O ensaio abre o pacote salvo, restaura os objetos Git em
-pasta temporária, executa `git fsck` e compara a configuração em memória.
+pasta temporária, executa `git fsck` e compara os bytes da configuração e
+dos guias em memória. Com guias locais, um pacote fornecido por
+`-BackupPrincipal` precisa conter as mesmas versões e corresponder ao avanço.
 A ferramenta não apaga pacotes antigos.
 
 Para recuperar, use a mesma conta, valide a pasta com `conferir_backup` e abra
 o ZIP com `ler_pacote` de [sincronizar_git.py](../ferramentas/sincronizar_git.py).
 Extraia `main.bundle` para uma pasta privada e faça um clone separado com
 `git clone -b main main.bundle recuperacao`. Confira o commit anterior no
-manifesto e compare a configuração em ambiente privado antes de restaurá-la.
+manifesto. Recupere os guias em pasta separada, pelos caminhos relativos
+registrados, e compare cada arquivo e a configuração antes de restaurar.
 
 A opção `-BackupPrincipal` continua aceitando um backup fornecido com hash
 e ensaio validados. Confira a cobertura do clone e das edições locais.

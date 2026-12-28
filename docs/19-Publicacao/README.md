@@ -10,6 +10,17 @@ Registre à parte cada função e migração publicada, o instalador, a adoção
 
 Ao encerrar, confirme que a `main` da pasta principal está no mesmo commit que o GitHub. Para PR integrado fora do comando ou sincronização pendente, siga a [sincronia da pasta principal](../ENTREGA_SEGURA.md#sincronia-da-pasta-principal).
 
+## Guias locais e atualização da main · 28/12/2026
+
+O bloqueio observado em `f7f6cb36` incluía guias sem alteração no remoto.
+A [sincronia da pasta principal](../ENTREGA_SEGURA.md#sincronia-da-pasta-principal)
+agora verifica o backup dos guias locais e mantém o bloqueio quando ambas
+as versões mudaram. Confira a igualdade dos commits e a preservação das
+edições locais separadamente. Os testes em `tests/test_sincronizar_git.py`
+cobrem restauração, conflito e edição concorrente. Para voltar à regra
+anterior, reverta a mudança do sincronizador por uma entrega operacional e
+preserve os backups existentes.
+
 ## Onde conferir
 
 - [PUBLICAR.md](../PUBLICAR.md)
