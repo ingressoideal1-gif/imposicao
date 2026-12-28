@@ -8,6 +8,12 @@ Compare o status de `pedidos_artes`, os modelos e a etapa do link ativo. Identif
 
 Confira o ID, a cor, a numeração e as referências de frente e verso. Uma amostra renderizada pode existir sem o PDF da face. Para arte nativa, confira a [Ponte](../09-Ponte-Corel-TraceDraw/README.md). Se houver conflito de revisão, reabra o pedido e confira os modelos antes de repetir a ação.
 
+## Edição de Entrega e Faturamento · 28/12/2026
+
+Na Lista de Arte, a edição exige permissão e confirmação do valor em `pedidos_artes`. A tela só indica sucesso integral depois de reconciliar o pedido e conferir as linhas. Se o retorno for parcial, confira os registros identificados e reabra o pedido antes de editar de novo. Linhas sem ID só acompanham uma confirmação completa. Se a gravação for confirmada e a reconciliação falhar, confira o pedido antes de repetir a operação.
+
+A correção parte de `43a330d6` e amplia o PR #370. O teste `tests/status_pedidos_artes_harness.js` simula a edição sem acessar o banco. Falta validar a recarga em sessão autorizada. Para recuperar o comportamento anterior, reverta a alteração da tela e do teste. Isso preserva gravações já efetuadas.
+
 ## Posição dos cartões no Vibe · 21/12/2026
 
 Ao abrir ou recarregar o pedido, a Lista de Arte apresenta os cartões por `pedidos_modelos.ordem` crescente. Empates usam o ID crescente e modelos sem posição ficam no fim. Os controles de arte, rascunhos e botões da Ponte mantêm a associação ao mesmo modelo. Uma mudança no Vibe durante a edição aparece após nova leitura do pedido.

@@ -37915,20 +37915,40 @@ window.alterarEntregaDadosStatus = async function(osIntNum, currentStatus) {
     const nextStatus = statusOptions[(currIdx + 1) % statusOptions.length];
     const valToSave = nextStatus === '----' ? null : nextStatus;
 
+    let gravacaoConfirmada = false;
     try {
-        if (typeof supabaseClient !== 'undefined' && supabaseClient) {
-            await atualizarPedidoArteConfirmado(numInt, { entrega_dados: valToSave });
-            await sincronizarStatusConsolidadoPedidoArte(numInt);
+        const artesSalvas = await atualizarPedidoArteConfirmado(numInt, { entrega_dados: valToSave });
+        gravacaoConfirmada = true;
+        await sincronizarStatusConsolidadoPedidoArte(numInt);
+
+        const idsConfirmados = new Set(artesSalvas.map(arte => arte.id).filter(id => id != null));
+        const artesDoPedido = (state.todasArtes || []).filter(arte => Number(arte.id_int) === numInt);
+        // As cargas da lista podem omitir IDs. Nesse caso, só espelhe uma confirmação integral.
+        const idsLocais = artesDoPedido.map(arte => arte.id).filter(id => id != null);
+        const confirmacaoCompleta = idsConfirmados.size === artesSalvas.length
+            && idsConfirmados.size === artesDoPedido.length
+            && new Set(idsLocais).size === idsLocais.length
+            && idsLocais.every(id => idsConfirmados.has(id));
+        for (const arte of artesDoPedido) {
+            if (arte.id == null ? confirmacaoCompleta : idsConfirmados.has(arte.id)) {
+                arte.entrega_dados = valToSave;
+            }
         }
 
-        const arteGlobal = state.todasArtes?.find(a => a.id_int === numInt);
-        if (arteGlobal) arteGlobal.entrega_dados = valToSave;
-
+        if (!confirmacaoCompleta) {
+            toast('A confirmação de Entrega/Faturamento não corresponde a toda a lista. Reabra o pedido para conferir.', 'warning');
+            renderOrdens();
+            return;
+        }
         toast(`Status Entrega/Faturam. do Pedido #${numInt} alterado para "${nextStatus}"`, 'info');
         renderOrdens();
     } catch (e) {
         console.error('Erro ao alterar entrega_dados:', e);
-        toast('Erro ao alterar status: ' + e.message, 'error');
+        if (gravacaoConfirmada) {
+            toast('Entrega/Faturamento gravado. Reabra o pedido para conferir o status antes de tentar outra alteração.', 'warning');
+        } else {
+            toast('Erro ao alterar status: ' + e.message, 'error');
+        }
     }
 };
 
