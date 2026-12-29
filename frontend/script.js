@@ -32221,7 +32221,55 @@ function conferirNovosPedidosDoUsuario() {
 }
 
 let _relogioDaListaLigado = false;
+function statusExibidoNaProducao(modelos) {
+    // O aviso vale só para a tela. O cálculo de progresso continua binário.
+    return modelos.some(modeloEmCorrecaoDeArte) ? STATUS_CORRIGIR_ARTE : calcularStatusImpressaoPedido(modelos);
+}
+
+async function atualizarCorrecoesDaProducao(painel) {
+    if (_cargaOrdensEmAndamento || atualizarCorrecoesDaProducao.emCurso) return;
+    const globais = state.modelosGlobais;
+    const pendentes = new Map();
+    const assinatura = modelos => JSON.stringify(modelos.map(m =>
+        [String(m.id), m.status_impressao, m.impressao, m.status_arte, m.status_impressao_registrado_em]));
+    for (const os of state.ordens || []) {
+        const numero = Number(os.numero);
+        const modelos = globais?.[numero];
+        if (Number.isSafeInteger(numero) && pedidoNaGrafica(os) && modelos?.some(modeloEmCorrecaoDeArte)) {
+            pendentes.set(numero, assinatura(modelos));
+        }
+    }
+    if (!pendentes.size) return;
+    atualizarCorrecoesDaProducao.emCurso = true;
+    try {
+        const novos = await carregarModelosGlobais(true, [...pendentes.keys()]);
+        if (!novos || globais !== state.modelosGlobais || _cargaOrdensEmAndamento
+            || !painel.classList.contains('active') || painel.offsetParent === null) return;
+        let mudou = false;
+        for (const [numero, anterior] of pendentes) {
+            const atuais = globais[numero];
+            const recebidos = novos[numero];
+            if (!atuais || assinatura(atuais) !== anterior || recebidos?.length !== atuais.length) continue;
+            const porId = new Map(recebidos.map(m => [String(m.id), m]));
+            const ordenados = atuais.map(m => porId.get(String(m.id)));
+            if (ordenados.some(m => !m) || assinatura(ordenados) === anterior) continue;
+            // A tela do Pedido conserva a revisão local até a próxima abertura.
+            globais[numero] = ordenados;
+            mudou = true;
+        }
+        if (mudou) renderOrdens();
+    } catch (e) {
+        console.warn('[Produção] Falha ao conferir correções de arte:', e.message);
+    } finally {
+        atualizarCorrecoesDaProducao.emCurso = false;
+    }
+}
+
 async function atualizarListaArteAutomaticamente() {
+    const painel = document.getElementById('view-lista-impressao');
+    if (painel?.classList.contains('active') && painel.offsetParent !== null) {
+        return atualizarCorrecoesDaProducao(painel);
+    }
     const lista = document.getElementById('view-lista-arte');
     // A aba do navegador pode estar oculta; a Lista de Arte continua atualizando.
     if (!lista || !lista.classList.contains('active')
@@ -32922,7 +32970,7 @@ function renderOrdens() {
                 
                 // Calcular status de impressão do pedido de acordo com os modelos
                 const modelosParaStatus = modelosGlobais.length > 0 ? modelosGlobais : osItensList;
-                const statusImpressaoPedido = calcularStatusImpressaoPedido(modelosParaStatus);
+                const statusImpressaoPedido = statusExibidoNaProducao(modelosParaStatus);
 
                 // Barra de progresso do status de impressão
                 const progressBarHtml = `
