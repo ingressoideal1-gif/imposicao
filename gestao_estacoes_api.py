@@ -20,10 +20,11 @@ def operador(request):
 def resumo():
     from canais_newprod import CANAL, PORTA
     from newprod_temp import diagnostico
+    from newprod_legados import disponivel
     from agent_version import AGENT_VERSION
     from controle_producao import controle
     dados=snapshot()
-    dados.update(versao=AGENT_VERSION, canal=CANAL, porta=PORTA,
+    dados.update(limpeza_legados=disponivel(), versao=AGENT_VERSION, canal=CANAL, porta=PORTA,
                 armazenamento=dados.get('armazenamento') or diagnostico(), ocupado=controle.ocupado(),
                 retencao_logs='6 arquivos de ate 5 MiB', retencao_metricas_dias=90,
                 atualizacao='pacote proprio' if CANAL == 'piloto' else 'manifesto oficial')
@@ -171,3 +172,33 @@ async def limpeza(request: Request):
         historico().evento('limpeza_gerenciada',operador=uid)
         return result
     finally: controle.cancelar_atualizacao()
+
+
+@router.post('/temporarios-antigos')
+async def temporarios_antigos(request: Request):
+    from starlette.concurrency import run_in_threadpool
+    from newprod_legados import prever, executar, Recusado
+
+    uid = operador(request)
+    sessao = request.headers.get('x-newprod-sessao')
+    if (not request.client or request.client.host not in ('127.0.0.1', '::1')
+            or not sessao or request.state.operador.get('permissoes', {}).get('perm_admin_edit') is not True):
+        raise HTTPException(403, 'Entre como administrador na própria estação.')
+    identidade = (uid, hashlib.sha256(sessao.encode()).digest())
+    dados = await corpo(request)
+    try:
+        if set(dados) == {'tipo'} and dados['tipo'] in ('fontes', 'pacotes'):
+            return await run_in_threadpool(prever, dados['tipo'], identidade)
+        if (set(dados) != {'previa', 'confirmacao'} or dados['confirmacao'] is not True
+                or not isinstance(dados['previa'], str) or not dados['previa']):
+            raise HTTPException(422, 'Confirme uma prévia válida.')
+        h = historico()
+        h.evento('limpeza_antigos_solicitada', operador=uid)
+        r = await run_in_threadpool(executar, dados['previa'], identidade, spool_do_windows)
+        h.evento('limpeza_antigos', operador=uid, quantidade=r['arquivos'], bytes=r['bytes'], tipo=r['tipo'])
+        h.controle('manutencao', dict(quando=agora(), tipo='temporarios_antigos', resultado=r))
+        return r
+    except Recusado as e:
+        raise HTTPException(409, str(e)) from None
+    except OSError:
+        raise HTTPException(503, 'Falha de acesso local. Confira o disco e gere outra prévia.') from None

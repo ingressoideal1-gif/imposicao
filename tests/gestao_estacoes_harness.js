@@ -13,11 +13,18 @@ const assert=require('assert/strict');
     const p=new URL(r.url()).pathname;
     if(p.startsWith('/api/gestao-estacoes/')){
      assert.equal(r.headers()['x-newprod-sessao'],'sessao-sintetica');
+     if(p.endsWith('/temporarios-antigos')){
+       const dados=JSON.parse(r.postData());
+       comandos.push(dados);
+       const resposta=dados.tipo?{tipo:dados.tipo,arquivos:2,bytes:524288,raiz:'C:/TEMP',amostra:['tmpabcd1234.ttf'],previa:'previa-teste',parcial:true}:
+       {arquivos:1,bytes:262144,preservados:1};
+       return r.respond({contentType:'application/json',body:JSON.stringify(resposta)});
+     }
      if(r.method()==='POST'){comandos.push(JSON.parse(r.postData()));return r.respond({contentType:'application/json',body:'{"ok":true}'});}
      const d=p.endsWith('/fila')?{disponivel:true,trabalhos:[{impressora:'Teste <script>',spool_id:3,estado:'erro_fila',criado:'2026-01-01',assinatura:'sintetica'}]}:
        p.endsWith('/relatorio')?{trabalhos:[{id:'job-sintetico',impressora:'Teste',estado:'incerto'}],eventos:[],totais:[],amostras:[],limite_trabalhos:500}:
        p.endsWith('/logs')?{linhas:['diagnostico sintetico']}:
-       {canal:porta===9001?'piloto':'producao',versao:'teste',armazenamento:{disco_temp_livre_bytes:1000},retencao_metricas_dias:90};
+       {limpeza_legados:porta===9001,canal:porta===9001?'piloto':'producao',versao:'teste',armazenamento:{disco_temp_livre_bytes:1000},retencao_metricas_dias:90};
      return r.respond({contentType:'application/json',body:JSON.stringify(d)});
     }
     r.respond({contentType:'text/html',body:'<html><head></head><body><aside class="sidebar"></aside></body></html>'});
@@ -59,6 +66,9 @@ const assert=require('assert/strict');
      await page.evaluate(()=>window._currentPerms={});await page.waitForFunction(()=>!document.querySelector('dialog'));
      assert.deepEqual(erros,[]);await page.close();continue;
    }
+   await clicar('Disco e manutenção');
+   await page.waitForFunction(()=>document.querySelector('[data-corpo]').textContent.includes('Ver prévia de limpeza'));
+   assert.equal(await page.$eval('[data-corpo]',e=>e.textContent.includes('Duplicatas antigas')),false);
    await clicar('Fila ao vivo');await page.waitForFunction(()=>document.querySelector('dialog')?.textContent.includes('Teste <script>'));
    assert.equal(await page.evaluate(()=>[...document.querySelectorAll('dialog button')].find(b=>b.textContent==='pausar').disabled),true);
    assert.equal(comandos.length,0);
@@ -66,6 +76,19 @@ const assert=require('assert/strict');
    await page.waitForFunction(()=>[...document.querySelectorAll('dialog button')].find(b=>b.textContent==='pausar')?.disabled===false);
    await clicar('pausar');await page.waitForFunction(()=>document.querySelector('[role=status]').textContent.includes('Atualizado'));
    assert.equal(comandos[0].acao,'pausar');assert.equal(comandos[0].confirmacao,true);
+   await clicar('Disco e manutenção');
+   await page.waitForFunction(()=>document.querySelector('[data-corpo]').textContent.includes('Ver prévia de limpeza'));
+   if(porta===9001){
+     await clicar('Analisar — Fontes temporárias');
+     await page.waitForFunction(()=>document.querySelector('[data-corpo]').textContent.includes('tmpabcd1234.ttf'));
+     await clicar('Descartar prévia');
+     assert.deepEqual(comandos.slice(1),[{tipo:'fontes'}]);
+     await clicar('Analisar — Bibliotecas de pacotes antigos');
+     await page.waitForFunction(()=>document.querySelector('[data-corpo]').textContent.includes('Excluir duplicatas verificadas'));
+     await clicar('Excluir duplicatas verificadas');
+     await page.waitForFunction(()=>document.querySelector('[data-corpo]').textContent.includes('Preservados 1'));
+     assert.deepEqual(comandos.slice(2),[{tipo:'pacotes'},{previa:'previa-teste',confirmacao:true}]);
+   } else assert.equal(await page.$eval('[data-corpo]',e=>e.textContent.includes('Duplicatas antigas')),false);
    await clicar('Histórico e relatórios');await page.waitForFunction(()=>document.querySelector('dialog')?.textContent.includes('job-sintetico'));
    await Promise.all([page.waitForResponse(r=>r.url().endsWith('/conferir')&&r.request().method()==='POST'),clicar('Confirmar papel')]);assert.ok(comandos.some(c=>c.resultado==='conferido'));
    await page.evaluate(()=>window._currentPerms={});await page.waitForFunction(()=>!document.querySelector('dialog'));

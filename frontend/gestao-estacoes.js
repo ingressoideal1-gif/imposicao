@@ -46,7 +46,7 @@
         const headers = {'Content-Type':'application/json'};
         const sessao = JSON.parse(sessionStorage.getItem('newprod_acesso_local') || 'null');
         if (sessao?.token) headers['X-NewProd-Sessao'] = sessao.token;
-        const r = await fetch('/api/gestao-estacoes/' + path, {method:dados ? 'POST':'GET', headers, body:dados ? JSON.stringify(dados):undefined, cache:'no-store', signal:AbortSignal.timeout(path === 'backup' ? 120000 : 15000)});
+        const r = await fetch('/api/gestao-estacoes/' + path, {method:dados ? 'POST':'GET', headers, body:dados ? JSON.stringify(dados):undefined, cache:'no-store', signal:AbortSignal.timeout(['backup','temporarios-antigos'].includes(path) ? 120000 : 15000)});
         if (!r.ok) { const d = await r.json().catch(() => ({})); throw Error(d.detail || `Consulta recusada (${r.status})`); }
         return r.json();
     }
@@ -63,6 +63,65 @@
         const body=el('tbody',null,t);
         rows.forEach(row=>{const tr=el('tr',null,body); colunas.forEach(c=>el('td',typeof c[1]==='function'?c[1](row):row[c[1]],tr)); if(acao) acao(row,el('td',null,tr));});
         if(!rows.length) el('p','Nenhum registro no período consultado.',pai);
+    }
+    function temporariosAntigos(body) {
+        const secao=el('section',null,body);
+        el('h3','Duplicatas antigas no TEMP desta estação',secao);
+        el('p','Apenas arquivos com mais de 30 dias e cópia idêntica no NewProd. PDFs, configurações, caches e arquivos em uso ficam protegidos. Faça a limpeza com a produção parada e a fila vazia.',secao);
+        const acoes=el('div',null,secao), resultado=el('div',null,secao);
+        resultado.setAttribute('aria-live','polite');
+        const categorias={fontes:'Fontes temporárias',pacotes:'Bibliotecas de pacotes antigos'};
+        const volume=n=>n>=1073741824?tamanho(n):(n/1048576).toLocaleString('pt-BR',{maximumFractionDigits:2})+' MiB';
+        async function prever(tipo) {
+            if (!editar() || acoes.hidden) return;
+            // A atualização de cinco segundos não pode substituir uma prévia em análise.
+            secao.dataset.lote='aberto';
+            acoes.hidden=true;
+            resultado.replaceChildren();
+            el('p','Verificando duplicatas locais…',resultado);
+            try {
+                const p=await api('temporarios-antigos',{tipo});
+                if (!secao.isConnected) return;
+                resultado.replaceChildren();
+                const resumo=categorias[tipo]+' — '+p.arquivos+' arquivo(s), '+volume(p.bytes);
+                el('p',resumo,resultado);
+                el('p',p.raiz,resultado);
+                if(p.amostra?.length) el('pre',p.amostra.join('\n')+(p.arquivos>p.amostra.length?'\n…':''),resultado);
+                if(p.parcial) el('p','A análise atingiu o limite do lote. Pode haver mais arquivos.',resultado);
+                if(!p.arquivos) {
+                    el('p','Nenhuma duplicata elegível neste lote.',resultado);
+                    acoes.hidden=false;
+                    return;
+                }
+                el('p','Prévia válida por 5 minutos. A exclusão é permanente. O NewProd confere novamente cada arquivo antes de removê-lo.',resultado);
+                botao(resultado,'Excluir duplicatas verificadas',async()=>{
+                    if (!editar() || !confirm(resumo+'\n'+p.raiz+'\nExcluir permanentemente apenas as duplicatas verificadas deste lote?')) return;
+                    resultado.replaceChildren();
+                    el('p','Conferindo a fila e os arquivos…',resultado);
+                    try {
+                        const r=await api('temporarios-antigos',{previa:p.previa,confirmacao:true});
+                        resultado.replaceChildren();
+                        el('p','Removidos '+r.arquivos+' arquivo(s) ('+volume(r.bytes)+'). Preservados '+r.preservados+'.',resultado);
+                        if(r.interrompido_fila) el('p','Limpeza interrompida. Confira a fila de impressão antes de continuar.',resultado);
+                        else if(p.parcial||r.parcial) el('p','Execute outra análise para conferir os arquivos restantes.',resultado);
+                        el('p','O espaço livre será atualizado na próxima coleta. Use Atualizar para consultar novamente.',resultado);
+                    } catch(e) {
+                        resultado.replaceChildren();
+                        el('p',e.message+' Confira o resultado antes de repetir a análise.',resultado);
+                    } finally { acoes.hidden=false; }
+                },true);
+                botao(resultado,'Descartar prévia',()=>{
+                    resultado.replaceChildren();
+                    delete secao.dataset.lote;
+                    acoes.hidden=false;
+                });
+            } catch(e) {
+                acoes.hidden=false;
+                resultado.replaceChildren();
+                el('p',e.message,resultado);
+            }
+        }
+        for(const [tipo,nome] of Object.entries(categorias)) botao(acoes,'Analisar — '+nome,()=>prever(tipo),true);
     }
     function exportar() {
         if (!ultimaResposta) return;
@@ -136,6 +195,7 @@
                 el('p','Backup local diário após cinco minutos de ociosidade: configurações e histórico, sem bloquear a impressão. Recuperação exige a chave DPAPI e a mesma conta Windows; cópia externa e backup portátil completo são controles separados.',body);
                 botao(body,'Criar e verificar backup local',async()=>{if(!confirm('Criar backup cifrado local das configurações e do histórico, com ensaio de leitura?'))return;mensagem='Backup em andamento; aguarde a confirmação.';mostrarMensagem();const b=await api('backup',{confirmacao:true});mensagem='Backup verificado: '+b.arquivo;mostrarMensagem();},true);
                 botao(body,'Ver prévia de limpeza',async()=>{const p=await api('limpeza'); const area=el('section',null,body); el('p',p.descricao+' Candidatos: '+p.candidatos.length+'. Arquivos em uso são preservados.',area); botao(area,'Limpar temporários abandonados',async()=>{if(!confirm('Limpar somente temporários próprios abandonados há pelo menos 24 horas, com trava livre?'))return; await api('limpeza',{confirmacao:true}); await atualizar();},true);});
+                if (aba==='disco' && d.limpeza_legados && editar()) temporariosAntigos(body);
             } else if(aba==='fila') {
                 el('p','Atualização a cada 5 segundos. Páginas informadas pelo driver não comprovam saída física. Pausar/retomar não reenvia o arquivo.',body);
                 if(!d.disponivel) throw Error('Consulta da fila indisponível; nenhum trabalho foi considerado concluído.');
@@ -178,7 +238,7 @@
         const body=el('div',null,modal);body.dataset.corpo='';
         modal.addEventListener('close',()=>{clearInterval(timer);modal.remove();modal=null;ultimaResposta=null;});
         let ciclos=0;
-        modal.showModal();atualizar();timer=setInterval(()=>{ciclos++;if(!document.hidden && !['central','remotos'].includes(tab) && (tab!=='frota'||ciclos%6===0))atualizar();},5000);
+        modal.showModal();atualizar();timer=setInterval(()=>{ciclos++;if(!document.hidden && !modal?.querySelector('[data-lote]') && !['central','remotos'].includes(tab) && (tab!=='frota'||ciclos%6===0))atualizar();},5000);
     }
     const style=el('style',`.gestao-estacoes{width:94vw;max-width:1400px;height:88vh;background:#142132;color:#eef4fb;border:1px solid #688096;border-radius:12px;padding:20px}.gestao-estacoes::backdrop{background:#000a}.gestao-estacoes header,.gestao-estacoes nav{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.gestao-estacoes header{justify-content:space-between}.gestao-estacoes button,.gestao-estacoes select{padding:8px 12px;border:1px solid #688096;border-radius:6px;background:#243c56;color:white;cursor:pointer}.gestao-estacoes button:disabled{opacity:.4}.gestao-estacoes table{width:100%;border-collapse:collapse;margin:18px 0}.gestao-estacoes td,.gestao-estacoes th{text-align:left;padding:9px;border-bottom:1px solid #38516b}.gestao-estacoes pre{white-space:pre-wrap;overflow-wrap:anywhere}.gestao-estacoes [role=status]{color:#ffd37d}`,document.head);
     let entrada;

@@ -1,5 +1,7 @@
 # Ideal Imposition — Documentação detalhada do projeto
 
+[NewProd 1.4.36 · Limpeza controlada de duplicatas antigas](newprod-limpeza-1436.md)
+
 > [!IMPORTANT]
 > A visão arquitetural oficial está em [ARQUITETURA.md](ARQUITETURA.md).
 > Este arquivo preserva detalhes técnicos úteis, mas algumas seções ainda serão

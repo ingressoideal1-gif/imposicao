@@ -1,5 +1,7 @@
 # NewProd Piloto como produto oficial
 
+[Limpeza manual de duplicatas antigas na 1.4.36 · ensaio](newprod-limpeza-1436.md)
+
 Atualização de 14/10/2026: o usuário adotou a 1.3.1 como versão única para
 todas as estações. Ver `newprod-versao-unica-131.md` para as pontes de atualização
 e a fonte vigente. O relato abaixo preserva o histórico da migração.
