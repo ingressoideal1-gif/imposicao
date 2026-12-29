@@ -41,7 +41,8 @@ function Get-EscopoEntrega {
             $tipos += 'NewProd'; continue
         }
         if ($caminho -eq 'entrega-segura.ps1' -or $caminho -like 'ferramentas/*.psm1' -or
-            $caminho -like 'ferramentas/*.ps1' -or $caminho -in @('ferramentas/sincronizar_git.py', 'ferramentas/entrega_impacto.py', 'ferramentas/conferir_duas_versoes.py') -or $caminho -eq '.github/workflows/integridade.yml') {
+            $caminho -like 'ferramentas/*.ps1' -or $caminho -in @('ferramentas/sincronizar_git.py', 'ferramentas/entrega_impacto.py', 'ferramentas/conferir_duas_versoes.py',
+            'ferramentas/testar_linux.py', 'ferramentas/compilacao-windows.txt', '.github/workflows/vps.yml', '.github/workflows/integridade.yml')) {
             $tipos += 'Operacional'; continue
         }
         # Testes e documentacao acompanham o codigo principal. So definem o
@@ -82,7 +83,8 @@ function Test-CaminhoNoEscopo {
         'Documentacao'  { return $p -like 'docs/*' -or $p -match '^[^/]+\.md$' }
         'Operacional'   {
             return $p -eq 'entrega-segura.ps1' -or $p -like 'ferramentas/*.psm1' -or
-                   $p -like 'ferramentas/*.ps1' -or $p -in @('ferramentas/sincronizar_git.py', 'ferramentas/entrega_impacto.py', 'ferramentas/conferir_duas_versoes.py') -or $p -eq '.github/workflows/integridade.yml' -or $p -eq 'AGENTS.md'
+                   $p -like 'ferramentas/*.ps1' -or $p -in @('ferramentas/sincronizar_git.py', 'ferramentas/entrega_impacto.py', 'ferramentas/conferir_duas_versoes.py',
+                   'ferramentas/testar_linux.py', 'ferramentas/compilacao-windows.txt', '.github/workflows/vps.yml', '.github/workflows/integridade.yml') -or $p -eq 'AGENTS.md'
         }
         default         { return $false }
     }

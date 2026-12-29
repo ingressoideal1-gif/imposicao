@@ -1,0 +1,126 @@
+name: Imposition - VPS e pacotes Windows
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: vps-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Linux - motor e navegador isolados
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.14'
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '22'
+      - name: Preparar o isolamento no executor descartável
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap apparmor-profiles apparmor-utils
+          perfil=/etc/apparmor.d/bwrap-userns-restrict
+          if ! bwrap --unshare-all --ro-bind /usr /usr --symlink usr/lib lib --symlink usr/lib64 lib64 /usr/bin/true; then
+            if [[ ! -e "$perfil" ]]; then
+              sudo install -m 0644 /usr/share/apparmor/extra-profiles/bwrap-userns-restrict "$perfil"
+            fi
+            sudo apparmor_parser -r "$perfil"
+          fi
+      - name: Instalar dependências sem executar scripts do npm
+        run: |
+          python -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/python" -m pip install --only-binary :all: -r requirements-dev.txt -c requirements-windows.lock
+          "$RUNNER_TEMP/venv/bin/python" -m pip check
+          npm ci --ignore-scripts
+      - name: Motor PDF e testes de portabilidade
+        run: "$RUNNER_TEMP/venv/bin/python ferramentas/testar_linux.py motor"
+      - name: Navegador com requisições simuladas
+        run: |
+          export PUPPETEER_EXECUTABLE_PATH="$(command -v google-chrome)"
+          "$RUNNER_TEMP/venv/bin/python" ferramentas/testar_linux.py navegador
+
+  windows:
+    name: Windows - NewProd EXE e MSI
+    runs-on: windows-2025
+    timeout-minutes: 40
+    env:
+      PYTHONUTF8: '1'
+      NEWPROD_BUILD_PILOTO: '0'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.14'
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '22'
+      - name: Validar a fonte e preparar ferramentas fixadas
+        shell: pwsh
+        run: |
+          ./ferramentas/conferir-segredos.ps1 -TodosRastreados
+          node tests/documentacao_harness.js
+          if ($LASTEXITCODE) { throw 'Documentação inválida' }
+          python -m venv .venv
+          if ($LASTEXITCODE) { throw 'Erro criando o venv' }
+          ./.venv/Scripts/python.exe -m pip install --only-binary :all: -r requirements-windows.lock -r ferramentas/compilacao-windows.txt
+          if ($LASTEXITCODE) { throw 'Dependências do build indisponíveis' }
+          ./.venv/Scripts/python.exe -m pip check
+          if ($LASTEXITCODE) { throw 'Conflito de dependências' }
+          $zip = Join-Path $env:RUNNER_TEMP 'wix.zip'
+          Invoke-WebRequest https://api.nuget.org/v3-flatcontainer/wix/3.14.1/wix.3.14.1.nupkg -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne '15d50463c73dce31fbea5440ac33af47e92d54d4188166d207e9e39577b8fe0f') {
+            throw 'WiX divergiu do pacote revisado'
+          }
+          Expand-Archive -LiteralPath $zip -DestinationPath "$env:RUNNER_TEMP/wix"
+      - name: Contratos da estação e do instalador
+        shell: pwsh
+        run: |
+          ./.venv/Scripts/python.exe -m pytest -n 0 -q --tb=short tests/test_vps.py tests/test_gdi_id_spool.py tests/test_atualizador_oficial.py tests/test_hotfolder.py tests/test_perfil_oficial.py tests/test_migracao_estacao.py tests/test_runtime_portatil.py tests/test_credencial_publicacao.py
+          if ($LASTEXITCODE) { throw 'Falha nos testes Windows' }
+      - name: Compilar e auditar os pacotes sem publicar
+        shell: pwsh
+        run: |
+          $python = (Resolve-Path .venv/Scripts/python.exe).Path
+          git diff --exit-code HEAD --
+          if ($LASTEXITCODE) { throw 'Árvore alterada pelos testes' }
+          ./build_agent.ps1 -Python $python
+          ./compilar_msi.ps1 -Python $python -WixBin "$env:RUNNER_TEMP/wix/tools"
+          ./ferramentas/compilar-piloto.ps1 -Python $python -PermitirPainel
+          $msi = @(Get-ChildItem -Path 'dist/NewProdPiloto_Oficial_v*.msi' -File)
+          if ($msi.Count -ne 1) { throw 'MSI ausente ou ambíguo' }
+          $arquivos = @('dist/NewProd.exe', 'dist/PreservarNewProd.exe', $msi[0].FullName)
+          $hashes = foreach ($file in $arquivos) {
+            $h = Get-FileHash -LiteralPath $file -Algorithm SHA256
+            "$($h.Hash)  $([IO.Path]::GetFileName($h.Path))"
+          }
+          $hashes | Set-Content dist/SHA256SUMS.txt -Encoding ascii
+          git rev-parse HEAD | Set-Content dist/commit.txt -Encoding ascii
+          if ($LASTEXITCODE) { throw 'Commit indisponível' }
+          $hashes >> $env:GITHUB_STEP_SUMMARY
+      - name: Guardar somente compilação manual da main para revisão
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: NewProd-revisao-${{ github.sha }}
+          retention-days: 5
+          if-no-files-found: error
+          path: |
+            dist/NewProd.exe
+            dist/PreservarNewProd.exe
+            dist/NewProdPiloto_Oficial_v*.msi
+            dist/SHA256SUMS.txt
+            dist/commit.txt

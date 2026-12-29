@@ -1,4 +1,5 @@
-﻿$ErrorActionPreference = "Stop"
+﻿param([string]$Python, [string]$WixBin)
+$ErrorActionPreference = "Stop"
 
 Set-Location $PSScriptRoot
 
@@ -7,12 +8,14 @@ Write-Host "--- COMPILANDO INSTALADOR .MSI DO NEWPROD AGENT ---" -ForegroundColo
 # 1. Verificar se o executavel dist\NewProd.exe existe
 if (-not (Test-Path "dist\NewProd.exe")) {
     Write-Host "Executavel dist\NewProd.exe nao encontrado. Compilando com PyInstaller..." -ForegroundColor Yellow
-    powershell -ExecutionPolicy Bypass -File build_agent.ps1
+    & .\build_agent.ps1 -Python $Python
+    if ($LASTEXITCODE -ne 0) { throw 'Build do agente falhou.' }
 }
 
 # O pacote publico nao contem pool nem credenciais da estacao.
 
-$pythonPacote = if (Test-Path '.venv\Scripts\python.exe') { '.\.venv\Scripts\python.exe' }
+$pythonPacote = if ($Python) { (Resolve-Path -LiteralPath $Python -ErrorAction Stop).Path }
+                elseif (Test-Path '.venv\Scripts\python.exe') { '.\.venv\Scripts\python.exe' }
                 elseif (Test-Path 'venv\Scripts\python.exe') { '.\venv\Scripts\python.exe' }
                 else { throw 'Python do projeto ausente para conferir o pacote publico.' }
 & $pythonPacote -m PyInstaller --onefile --noconsole --noconfirm --name PreservarNewProd --specpath build --paths . --exclude-module acesso_segredo --hidden-import PyInstaller.archive.readers --hidden-import win32timezone ferramentas/migrar_estacao_instalador.py
@@ -32,6 +35,7 @@ $possiblePaths = @(
     "tools\wix"
 )
 
+if ($WixBin) { $possiblePaths = @((Resolve-Path -LiteralPath $WixBin -ErrorAction Stop).Path) }
 foreach ($path in $possiblePaths) {
     $c = Join-Path $path "candle.exe"
     $l = Join-Path $path "light.exe"
@@ -42,6 +46,9 @@ foreach ($path in $possiblePaths) {
     }
 }
 
+if ($null -eq $wixCandle -and ($WixBin -or $env:GITHUB_ACTIONS -eq 'true')) {
+    throw 'WiX ausente ou incompleto. Download alternativo bloqueado na compilacao automatizada.'
+}
 if ($null -eq $wixCandle) {
     Write-Host "WiX Toolset nao encontrado localmente. Baixando binarios portaveis do WiX Toolset..." -ForegroundColor Yellow
     $wixZipUrl = "https://github.com/wixtoolset/wix3/releases/download/wix3112rtm/wix311-binaries.zip"

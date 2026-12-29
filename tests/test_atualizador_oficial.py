@@ -1,6 +1,7 @@
 import base64
 from pathlib import Path
 import subprocess
+import shutil
 import atualizador_oficial as a
 
 
@@ -21,5 +22,7 @@ def test_powershell_do_updater_compila_sem_executar(tmp_path):
     arquivo=tmp_path/'verificar.ps1';arquivo.write_text(texto,encoding='utf-8-sig')
     # Apenas parser AST, nao executa script nem para processo.
     cmd="$e=$null;$t=$null;[System.Management.Automation.Language.Parser]::ParseFile("+a.literal(arquivo)+",[ref]$t,[ref]$e)|Out-Null;if($e.Count){$e|Out-String|Write-Output;exit 1}"
-    r=subprocess.run(['powershell','-NoProfile','-EncodedCommand',base64.b64encode(cmd.encode('utf-16-le')).decode()],capture_output=True,text=True)
+    shell = shutil.which('powershell') or shutil.which('pwsh')
+    assert shell, 'O teste do parser do atualizador requer PowerShell 7 ou Windows PowerShell.'
+    r=subprocess.run([shell,'-NoProfile','-EncodedCommand',base64.b64encode(cmd.encode('utf-16-le')).decode()],capture_output=True,text=True)
     assert r.returncode==0,r.stdout+r.stderr

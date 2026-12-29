@@ -104,9 +104,15 @@ def test_todo_arquivo_de_teste_tem_ao_menos_um_teste():
             and no.name != "test"
             for no in arvore.body
         )
-        # Classe de teste também vale, ainda que o projeto não use hoje.
+        # pytest coleta subclasses de unittest.TestCase mesmo sem o prefixo Test.
         tem = tem or any(
-            isinstance(no, ast.ClassDef) and no.name.startswith("Test")
+            isinstance(no, ast.ClassDef)
+            and (no.name.startswith("Test") or any(
+                ast.unparse(base) in {"unittest.TestCase", "TestCase"}
+                for base in no.bases
+            ))
+            and any(isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef))
+                    and m.name.startswith("test") for m in no.body)
             for no in arvore.body
         )
         if not tem:

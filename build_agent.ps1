@@ -1,3 +1,4 @@
+param([string]$Python)
 $ErrorActionPreference = "Stop"
 
 Set-Location $PSScriptRoot
@@ -5,7 +6,8 @@ Set-Location $PSScriptRoot
 Write-Host "--- INICIANDO BUILD DO AGENTE LOCAL WINDOWS ---" -ForegroundColor Cyan
 
 # Usar somente o ambiente conhecido do projeto.
-$pythonBuild = if (Test-Path '.venv\Scripts\python.exe') { '.\.venv\Scripts\python.exe' }
+$pythonBuild = if ($Python) { (Resolve-Path -LiteralPath $Python -ErrorAction Stop).Path }
+               elseif (Test-Path '.venv\Scripts\python.exe') { '.\.venv\Scripts\python.exe' }
                elseif (Test-Path 'venv\Scripts\python.exe') { '.\venv\Scripts\python.exe' }
                else { throw 'Python do projeto ausente.' }
 
