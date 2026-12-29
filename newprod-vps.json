@@ -1,6 +1,6 @@
 {
-  "modo": "ensaio",
-  "versao": "1.4.35",
-  "branch": "release/newprod-1.4.35-retorno",
-  "commit": "b66f04d7e52b1ad35e29cdd0711390a1c2410c34"
+  "modo": "producao",
+  "versao": "1.4.36",
+  "branch": "release/newprod-1.4.36-limpeza",
+  "commit": "d417f6db1909684b7efeaf4e3aff584474d8bd2e"
 }
