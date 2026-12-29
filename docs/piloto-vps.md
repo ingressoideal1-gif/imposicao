@@ -63,3 +63,5 @@ Só a execução manual na main retém por cinco dias os três binários auditad
 - **Limites.** A suíte completa original na VPS teve 820 falhas e 68 erros. Os grupos selecionados não comprovam a suíte completa. A extensão não distribui instaladores às estações, não lança funções ou migrações e não altera dados de produção.
 - **Recuperação.** Antes do merge, preservar a pasta principal e manter a proposta na branch isolada. Depois de integrada, reverter pelo fluxo protegido em PR próprio. O acesso de leitura, a publicação atual e os artefatos das estações permanecem independentes.
 - **Aceite pendente.** Executar Linux em série, revisar o resultado completo por plataforma, observar os jobs reais do PR, conferir os hashes de uma compilação manual e validar uma publicação autorizada. Conservar o fluxo atual até esse aceite.
+
+Para a proposta de distribuição do agente por pedido Git, consulte [NewProd pela VPS](newprod-vps.md). Os artefatos de revisão deste piloto não são usados no novo fluxo.
