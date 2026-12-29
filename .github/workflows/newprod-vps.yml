@@ -1,0 +1,140 @@
+name: NewProd pela VPS
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - newprod-vps.json
+      - .github/workflows/newprod-vps.yml
+      - ferramentas/*newprod_vps*
+      - tests/test_newprod_vps.py
+  push:
+    branches: [main]
+    paths: [newprod-vps.json]
+
+permissions:
+  contents: read
+
+jobs:
+  pedido:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    outputs:
+      versao: ${{ steps.plano.outputs.versao }}
+      commit: ${{ steps.plano.outputs.commit }}
+      modo: ${{ steps.plano.outputs.modo }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tests -p test_newprod_vps.py
+      - id: plano
+        env:
+          BASE_PEDIDO: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: python3 ferramentas/newprod_vps.py conferir
+
+  validar:
+    needs: pedido
+    runs-on: windows-2025
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        canal: [producao, piloto, oficial]
+    env:
+      PYTHONUTF8: '1'
+      PUPPETEER_EXECUTABLE_PATH: 'C:\Program Files\Google\Chrome\Application\chrome.exe'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ needs.pedido.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.14'
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '22'
+      - run: 'python -m pip install --only-binary :all: -r requirements-windows.lock'
+      - run: npm ci --ignore-scripts
+      - run: python -m pytest -n 0 -q tests/test_compatibilidade_painel.py tests/test_publicar_newprod_unico.py
+      - run: node tests/lista_arte_atualizacao_harness.js
+      - run: node tests/retorno_producao_status_harness.js
+      - run: python ferramentas/conferir_duas_versoes.py ${{ matrix.canal }}
+
+  compilar:
+    needs: pedido
+    runs-on: windows-2025
+    timeout-minutes: 40
+    env:
+      PYTHONUTF8: '1'
+      NEWPROD_BUILD_PILOTO: '0'
+      VERSAO: ${{ needs.pedido.outputs.versao }}
+      FONTE: ${{ needs.pedido.outputs.commit }}
+    outputs:
+      artefato: ${{ steps.pacote.outputs.artifact-id }}
+      sha256: ${{ steps.auditoria.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          path: controle
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          path: fonte
+          ref: ${{ needs.pedido.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.14'
+      - id: auditoria
+        working-directory: fonte
+        run: ../controle/ferramentas/compilar_newprod_vps.ps1
+      - id: pacote
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: NewProd-${{ env.VERSAO }}-${{ github.run_attempt }}
+          path: fonte/dist/NewProdPiloto_Oficial_v${{ env.VERSAO }}.msi
+          retention-days: 5
+          compression-level: 0
+          if-no-files-found: error
+
+  distribuir:
+    needs: [pedido, validar, compilar]
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      github.repository == 'ingressoideal1-gif/imposicao' &&
+      needs.pedido.outputs.modo == 'producao'
+    environment: newprod-producao
+    concurrency:
+      group: newprod-producao
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          artifact-ids: ${{ needs.compilar.outputs.artefato }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/pacote
+      - name: Confirmar que o pedido continua vigente
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/contents/newprod-vps.json?ref=main" --jq .content | base64 -d | cmp newprod-vps.json -
+      - name: Conferir e ativar os manifestos oficiais
+        env:
+          SHA256_MSI: ${{ needs.compilar.outputs.sha256 }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.NEWPROD_STORAGE_KEY }}
+        run: python3 -I ferramentas/distribuir_newprod_vps.py
+      - name: Preservar comprovantes inclusive em falha parcial
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: recibos-newprod-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/recibos/*.json
+          if-no-files-found: ignore
+          retention-days: 30

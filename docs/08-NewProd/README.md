@@ -2,6 +2,8 @@
 
 [Índice geral](../README.md) · Guia de consulta · Revisão de 17/12/2026
 
+[NewProd pela VPS](../newprod-vps.md) · Proposta de distribuição pelo canal oficial, 29/12/2026.
+
 ## Compilação para revisão · 28/12/2026
 
 Os scripts de build aceitam um caminho explícito de Python. Para a geração do MSI, informe o diretório do WiX com `-WixBin`. Se esse diretório não contiver os dois compiladores, a etapa falha. No GitHub Actions também fica bloqueado o download alternativo. A auditoria dos binários continua obrigatória. A validação local sobre `691994b5` gerou EXE e MSI com o WiX 3.11.2, sem instalação ou publicação. Para recuperação, mantenha o artefato já publicado e reverta a alteração dos scripts pelo fluxo protegido.

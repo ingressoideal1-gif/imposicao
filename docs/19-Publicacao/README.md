@@ -3,6 +3,7 @@
 [Índice geral](../README.md) · Guia de consulta · Revisão de 14/12/2026
 
 [Entrega web e GitHub Actions](../piloto-vps.md) · Piloto em revisão, 28/12/2026.
+[NewProd pela VPS](../newprod-vps.md) · Proposta de compilação e distribuição protegida, 29/12/2026.
 
 ## Escolher o escopo e comprovar a entrega
 
