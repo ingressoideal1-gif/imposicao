@@ -70,13 +70,22 @@ def executar(grupo, pasta):
     for pasta_python in (sys.base_prefix, sys.prefix):
         if not Path(pasta_python).is_relative_to("/usr"):
             args.extend(["--ro-bind", pasta_python, pasta_python])
+    # uv pode apontar o venv para um alias 3.14, enquanto base_prefix traz 3.14.x.
+    # Recriar só o alias validado dentro do sandbox, sem montar o perfil do usuário.
+    alias = Path(sys._base_executable).parent.parent
+    base = Path(sys.base_prefix)
+    if alias != base and alias.is_symlink() and alias.resolve() == base and alias.parent == base.parent:
+        args.extend(["--symlink", str(base), str(alias)])
     paths = [str(python.parent), "/usr/bin", "/bin"]
     if not shutil.which("node"):
         raise SystemExit("Node 22 é necessário para os testes com JavaScript.")
     for comando in ("node", "deno"):
         exe = shutil.which(comando)
         if exe:
-            args.extend(["--ro-bind", os.path.realpath(exe), "/opt/bin/" + comando])
+            binario = Path(exe).resolve()
+            if comando == "deno" and binario.name == "bin.cjs":
+                binario = binario.with_name("deno")
+            args.extend(["--ro-bind", str(binario), "/opt/bin/" + comando])
             paths.insert(0, "/opt/bin")
     for pwsh in (Path("/opt/microsoft/powershell/7"),
                  Path.home() / ".local/opt/powershell-7.7.1"):
