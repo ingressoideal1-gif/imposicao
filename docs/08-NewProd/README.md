@@ -2,6 +2,10 @@
 
 [Índice geral](../README.md) · Guia de consulta · Revisão de 17/12/2026
 
+## Compilação para revisão · 28/12/2026
+
+Os scripts de build aceitam um caminho explícito de Python. Para a geração do MSI, informe o diretório do WiX com `-WixBin`. Se esse diretório não contiver os dois compiladores, a etapa falha. No GitHub Actions também fica bloqueado o download alternativo. A auditoria dos binários continua obrigatória. A validação local sobre `691994b5` gerou EXE e MSI com o WiX 3.11.2, sem instalação ou publicação. Para recuperação, mantenha o artefato já publicado e reverta a alteração dos scripts pelo fluxo protegido.
+
 ## Identificar o executável, a porta e a versão efetiva
 
 O produto oficial é `NewProd.exe`, iniciado por `agent_oficial.py` em `127.0.0.1:9001`. O agente original usava a porta 9000. O Piloto independente também usou 9001. Confira executável, canal, versão ativa e identidade da estação em conjunto.

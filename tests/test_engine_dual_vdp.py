@@ -1,8 +1,7 @@
-import os
 import fitz
 from engine import ImpositionConfig, ImpositionEngine
 
-def test_dual_vdp():
+def test_dual_vdp(tmp_path):
     formato = {
         "name": "VIP Ticket 100x50",
         "width_mm": 100,
@@ -22,7 +21,12 @@ def test_dual_vdp():
         "height_mm": 300
     }
 
-    base_file = "base_ticket.pdf"
+    base_file = tmp_path / "base_ticket.pdf"
+    output = tmp_path / "dual.pdf"
+    with fitz.open() as base:
+        page = base.new_page(width=100 * 72 / 25.4, height=50 * 72 / 25.4)
+        page.draw_rect(fitz.Rect(1, 1, 280, 140))
+        base.save(base_file)
     
     # Numeração 1: vermelho no topo esquerdo (10, 10)
     numeracao_1 = {
@@ -55,8 +59,8 @@ def test_dual_vdp():
     }
 
     config = ImpositionConfig(
-        base_file=base_file,
-        out_pdf="output_dual_vdp_test.pdf",
+        base_file=str(base_file),
+        out_pdf=str(output),
         formato=formato,
         numeracao=numeracao_1,
         numeracao_2=numeracao_2,
@@ -69,13 +73,9 @@ def test_dual_vdp():
 
     engine = ImpositionEngine(config)
     engine.process()
-    
-    # Validar que gerou o arquivo e tem elementos de ambas as cores
-    doc = fitz.open("output_dual_vdp_test.pdf")
-    assert len(doc) == 1
-    doc.close()
-    
-    print("Success: dual VDP test ran and output was generated!")
 
-if __name__ == "__main__":
-    test_dual_vdp()
+    with fitz.open(output) as doc:
+        assert len(doc) == 1
+        text = doc[0].get_text()
+        assert "VDP-RED" in text
+        assert "VDP-BLUE" in text

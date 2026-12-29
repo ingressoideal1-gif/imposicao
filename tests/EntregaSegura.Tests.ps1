@@ -47,7 +47,8 @@ Describe 'Nome e escopo da entrega segura' {
     }
 
     It 'aceita as ferramentas de impacto somente no escopo operacional' {
-        foreach ($arquivo in @('ferramentas/entrega_impacto.py', 'ferramentas/conferir_duas_versoes.py', '.github/workflows/integridade.yml')) {
+        foreach ($arquivo in @('ferramentas/entrega_impacto.py', 'ferramentas/conferir_duas_versoes.py', '.github/workflows/integridade.yml',
+            'ferramentas/entrega-vps.ps1', 'ferramentas/testar_linux.py', 'ferramentas/compilacao-windows.txt', '.github/workflows/vps.yml')) {
             Get-EscopoEntrega @($arquivo) | Should -Be 'Operacional'
             Test-CaminhoNoEscopo $arquivo 'Operacional' | Should -Be $true
             Test-CaminhoNoEscopo $arquivo 'Frontend' | Should -Be $false

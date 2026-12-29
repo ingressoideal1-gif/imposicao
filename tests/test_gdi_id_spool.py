@@ -16,6 +16,12 @@ def ambiente(tmp_path,monkeypatch):
     monkeypatch.setattr(p,'HAS_WIN32UI',True)
     monkeypatch.setattr(p,'_apply_devmode_options',lambda *_: object())
     monkeypatch.setattr(p.color_profiles,'resolver_config',lambda _: (None,None))
+    # O teste simula o spool. No Linux, pywin32 não define nem as constantes.
+    if not hasattr(p, 'win32con'):
+        monkeypatch.setattr(p, 'win32con', SimpleNamespace(
+            HORZRES=8, VERTRES=10, LOGPIXELSX=88, LOGPIXELSY=90,
+            PHYSICALWIDTH=110, PHYSICALHEIGHT=111, PHYSICALOFFSETX=112,
+            PHYSICALOFFSETY=113), raising=False)
     caps={p.win32con.HORZRES:300,p.win32con.VERTRES:300,
           p.win32con.LOGPIXELSX:300,p.win32con.LOGPIXELSY:300,
           p.win32con.PHYSICALWIDTH:300,p.win32con.PHYSICALHEIGHT:300,
@@ -28,9 +34,9 @@ def ambiente(tmp_path,monkeypatch):
         assert hdc==123 and info==('capa-sintetica.pdf',None,None,0)
         chamadas.append('inicio');return 347
     monkeypatch.setattr(p,'win32print',SimpleNamespace(OpenPrinter=lambda _:1,
-        GetPrinter=lambda *_:{'pDevMode':object()},ClosePrinter=lambda _:None,StartDoc=iniciar))
-    monkeypatch.setattr(p,'win32gui',SimpleNamespace(CreateDC=lambda *_:123))
-    monkeypatch.setattr(p,'win32ui',SimpleNamespace(CreateDCFromHandle=lambda _:dc))
+        GetPrinter=lambda *_:{'pDevMode':object()},ClosePrinter=lambda _:None,StartDoc=iniciar), raising=False)
+    monkeypatch.setattr(p,'win32gui',SimpleNamespace(CreateDC=lambda *_:123), raising=False)
+    monkeypatch.setattr(p,'win32ui',SimpleNamespace(CreateDCFromHandle=lambda _:dc), raising=False)
     monkeypatch.setattr(ImageWin,'Dib',lambda _:SimpleNamespace(draw=lambda *_:chamadas.append('desenho')))
     pdf=tmp_path/'capa.pdf'
     with fitz.open() as doc:

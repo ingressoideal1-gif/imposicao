@@ -2,6 +2,8 @@
 
 [Índice geral](../README.md) · Guia de consulta · Revisão de 14/12/2026
 
+[Testes em série no Linux](../piloto-vps.md) · Piloto em revisão, 28/12/2026.
+
 ## Preparar uma alteração e validar a documentação
 
 Leia as instruções aplicáveis e confira branch, diferenças e arquivos não rastreados. Escolha o módulo, identifique o contrato, reproduza o caso com dados sintéticos e teste um limite. O fluxo de entrega parte de uma cópia isolada.

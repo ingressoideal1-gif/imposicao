@@ -2,6 +2,8 @@
 
 [Índice geral](../README.md) · Guia de consulta · Revisão de 14/12/2026
 
+[Entrega web e GitHub Actions](../piloto-vps.md) · Piloto em revisão, 28/12/2026.
+
 ## Escolher o escopo e comprovar a entrega
 
 Prepare a alteração em uma worktree isolada. Confira base, escopo, arquivos e testes. Para o painel, confira o commit integrado, a implantação da Cloudflare Pages e os arquivos servidos nos domínios previstos.
