@@ -32253,7 +32253,7 @@ async function atualizarCorrecoesDaProducao(painel) {
             const porId = new Map(recebidos.map(m => [String(m.id), m]));
             const ordenados = atuais.map(m => porId.get(String(m.id)));
             if (ordenados.some(m => !m) || assinatura(ordenados) === anterior) continue;
-            // A tela do Pedido conserva a revisão local até a próxima abertura.
+            // A fila do pedido aberto confere os próprios modelos separadamente.
             globais[numero] = ordenados;
             mudou = true;
         }
@@ -32266,6 +32266,11 @@ async function atualizarCorrecoesDaProducao(painel) {
 }
 
 async function atualizarListaArteAutomaticamente() {
+    const pedido = document.getElementById('view-pedido');
+    if (pedido?.classList.contains('active') && pedido.offsetParent !== null
+        && typeof atualizarCorrecoesDoPedido === 'function') {
+        return atualizarCorrecoesDoPedido();
+    }
     const painel = document.getElementById('view-lista-impressao');
     if (painel?.classList.contains('active') && painel.offsetParent !== null) {
         return atualizarCorrecoesDaProducao(painel);
@@ -35550,6 +35555,10 @@ window.showView = function(viewId) {
         window.IdealControl.iniciar();
     }
     if (viewId === 'view-pedido') {
+        if (typeof atualizarCorrecoesDoPedido === 'function') {
+            ligarRelogioDaLista();
+            atualizarCorrecoesDoPedido();
+        }
         if (state.activeOSItem) {
             const { osId, itemId } = state.activeOSItem;
             const os = typeof findOSInState === 'function' ? findOSInState(osId) : (state.ordens ? state.ordens.find(o => o.id === osId) : null);
