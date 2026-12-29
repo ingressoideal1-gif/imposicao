@@ -1,5 +1,15 @@
 # A tela do Pedido
 
+## Retorno de Corrigir Arte no NewProd · 29/12/2026
+
+Candidata local 1.4.35 sobre a versão 1.4.34 (`ccfabe4f`). A lista de produção e a fila aberta conferem os modelos em correção a cada 60 segundos. A fila também confere ao entrar na tela. O retorno exige o mesmo pedido e modelo, arte aprovada, impressão em Aguardando e arquivos de frente e verso com as mesmas referências. Ao trocar uma referência, reabra e confira a arte. A comparação de URLs não verifica o conteúdo do arquivo.
+
+A estação conserva em memória a confirmação do retorno para impedir que um recibo antigo de Corrigir Arte prevaleça ao reabrir. Uma confirmação de impressão ou uma correção mais recente mantém a proteção. A conferência não grava no banco, não troca os PDFs e não recria os controles da fila.
+
+As simulações de reabertura, atraso, erro de leitura e recibos locais estão em `tests/lista_arte_atualizacao_harness.js`. A simulação de retorno individual e em lote usa as funções de validação do PDF em `tests/retorno_producao_status_harness.js`. Os contratos de painel distinguem o canal oficial dos legados. No Linux, os testes dirigidos passaram com 65 aprovações e um caso pulado em cada canal.
+
+Ainda faltam bateria completa no Windows, compilação e auditoria do EXE e MSI, publicação e aceite. Verifique a versão pública antes de reservar 1.4.35. Preserve a distribuição vigente e a ociosidade das estações. Após instalar, confira a versão em execução na porta 9001, o retorno do modelo na fila aberta e após reabrir, a preservação das configurações e a trava de modelos impressos. Até a publicação, mantenha a 1.4.34. Depois dela, uma reversão exige pacote validado com número superior.
+
 Referência da tela onde o operador escolhe o modelo, confere a prévia e manda
 imprimir. Reformada em 28 e 29 de agosto de 2026, da **v764 à v769**.
 

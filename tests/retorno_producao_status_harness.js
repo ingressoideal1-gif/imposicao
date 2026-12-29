@@ -19,7 +19,7 @@ function constante(nome) {
     assert(inicio >= 0, nome);
     return fonte.slice(inicio, fonte.indexOf(';', inicio) + 1);
 }
-const nomes = ['calcularStatusConsolidadoPedidoArte', 'sincronizarStatusConsolidadoPedidoArte',
+const nomes = ['assinaturaDoPdfParaPronto', 'validarPaginasDoPdfParaPronto', 'calcularStatusConsolidadoPedidoArte', 'sincronizarStatusConsolidadoPedidoArte',
     'atualizarPedidoArteConfirmado', 'marcarEstagioDaArteNoErp', 'devolverArteParaAlteracao',
     'buscarModeloPersistidoDaDecisao', 'salvarSaidaCorrecaoArteConfirmada', 'decisionAmostraItem',
     'promoverPedidoSeTodosProntos', 'reconciliarStatusPersistidosDaListaArte',
@@ -78,6 +78,7 @@ function ambiente(statusInterno = 'EM PRODUCAO', statusArte = 'APROVADO') {
     };
     const contexto = {
         window: {}, state, supabaseClient: cliente, vibeClient: cliente,
+        numeracaoIdDoItem: () => null, modoDeVersoDoModelo: () => 'simplex', pdfImparFrenteVersoParDoModelo: () => false,
         document: { getElementById: () => null }, ESCALA_DA_AMOSTRA: 1,
         console: { warn: (...a) => log.erros.push(a), error: (...a) => log.erros.push(a), log() {} },
         toast: (texto, tipo) => log.avisos.push({ texto, tipo }), confirm: () => true, prompt: () => 'Ajustar o nome',

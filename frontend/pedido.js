@@ -5798,7 +5798,7 @@ function renderPedOSQueue(opcoes = {}) {
                     <td style="padding: 6px; width: 285px; min-width: 285px;" title="Status de Produção">
                         <div style="${estiloCampoDaFila}">
                             ${rot('Status')}
-                            <select style="${selectStyle}" onchange="pedQueueUpdateField('${item.id}', '${osId}', 'status_impressao', this.value)" onclick="event.stopPropagation()">
+                            <select data-status-impressao style="${selectStyle}" onchange="pedQueueUpdateField('${item.id}', '${osId}', 'status_impressao', this.value)" onclick="event.stopPropagation()">
                                 <option value="Aguardando" ${normalizarStatusImpressao(item.status_impressao) === 'Aguardando' ? 'selected' : ''}>${rotuloStatusComHora('Aguardando', 'Aguardando', item)}</option>
                                 <option value="Impresso" ${normalizarStatusImpressao(item.status_impressao) === 'Impresso' ? 'selected' : ''}>${rotuloStatusComHora('Impresso', 'Impresso', item)}</option>
                                 <!-- O terceiro status (02/09/2026): a produção achou erro na
@@ -5834,6 +5834,70 @@ function renderPedOSQueue(opcoes = {}) {
     // Ver o comentário gêmeo em renderImpOSQueue: a barra é um nó fixo do HTML.
     if (typeof atualizarBarraDeSoma === 'function') atualizarBarraDeSoma();
 
+}
+
+// A abertura pode usar o pacote local da estação. Confira o retorno da arte
+// sem recarregar os itens, trocar os PDFs ou reconstruir a janela de impressão.
+async function atualizarCorrecoesDoPedido() {
+    const pedido = state.pedidoAberto;
+    const tela = document.getElementById('view-pedido');
+    const disponivel = () => tela?.classList.contains('active') && tela.offsetParent !== null
+        && !window.isImposing && !state.pedidoSelecaoCarregando && !window.IDGEN_CONTEXTO;
+    if (!pedido || !disponivel() || atualizarCorrecoesDoPedido.emCurso === pedido
+        || typeof supabaseClient === 'undefined' || !supabaseClient) return;
+    const { osId } = pedido;
+    const numero = Number(findOSInState(osId)?.numero);
+    const itens = state.osItens[osId];
+    if (!Number.isSafeInteger(numero) || numero <= 0 || !itens?.length) return;
+    const pendentes = itens.filter(item => item._pedidoModeloId != null && modeloEmCorrecaoDeArte(item))
+        .map(item => ({ item, id: String(item._pedidoModeloId), hora: item.status_impressao_registrado_em }));
+    if (!pendentes.length) return;
+    atualizarCorrecoesDoPedido.emCurso = pedido;
+    try {
+        const { data, error } = await lerDadosLista(supabaseClient.from('pedidos_modelos').select('*')
+            .eq('id_int', numero).order('ordem', { ascending: true }), 'modelos do pedido');
+        if (error) throw error;
+        if (!disponivel() || state.pedidoAberto !== pedido || state.osItens[osId] !== itens
+            || data?.length !== itens.length) return;
+        const modelos = new Map(data.map(m => [String(m.id), m]));
+        if (modelos.size !== itens.length || itens.some(i => !modelos.has(String(i._pedidoModeloId)))) return;
+        let mudou = false;
+        for (const { item, id, hora } of pendentes) {
+            const novo = modelos.get(id);
+            if (!itens.includes(item) || String(item._pedidoModeloId) !== id || !modeloEmCorrecaoDeArte(item)
+                || item.status_impressao_registrado_em !== hora || Number(novo.id_int) !== numero
+                || novo.status_arte !== 'APROVADA' || novo.status_impressao !== 'Aguardando'
+                || (hora && !(Date.parse(novo.status_impressao_registrado_em) > Date.parse(hora)))) continue;
+            const linha = document.getElementById('ped-queue-row-' + item.id);
+            const seletor = linha?.querySelector('[data-status-impressao]');
+            if (!seletor || seletor.value !== 'Corrigir Arte' || seletor === document.activeElement) continue;
+            const frente = novo.arte_url || novo.url_arquivo_arte || novo.url_arquivo || null;
+            const verso = novo.verso_arte_url || novo.url_arquivo_arte_verso || novo.verso_url_arquivo || null;
+            if (frente !== (item.arte_url || null) || verso !== (item.verso_arte_url || null)) {
+                seletor.selectedOptions[0].textContent = 'Arte mudou — reabra o pedido';
+                continue;
+            }
+            if (item._confirmacaoLocalPendente || (window.PilotoOffline
+                && !window.PilotoOffline.registrarRetornoDeArte(novo))) continue;
+            Object.assign(item, {
+                status_arte: novo.status_arte, amostra_status: 'APROVADA',
+                status_impressao: novo.status_impressao, impressao: novo.status_impressao,
+                status_impressao_em: novo.status_impressao_em,
+                status_impressao_registrado_em: novo.status_impressao_registrado_em
+            });
+            for (const opcao of seletor.options) {
+                const rotulo = opcao.value === 'Corrigir Arte' ? '🎨 Corrigir Arte' : opcao.value;
+                opcao.textContent = rotuloStatusComHora(rotulo, opcao.value, item);
+            }
+            seletor.value = item.status_impressao;
+            mudou = true;
+        }
+        if (mudou) updatePedImprimirButtonsVisibility();
+    } catch (erro) {
+        console.warn('[Pedido] Falha ao conferir correções de arte:', erro.message);
+    } finally {
+        if (atualizarCorrecoesDoPedido.emCurso === pedido) atualizarCorrecoesDoPedido.emCurso = null;
+    }
 }
 
 function updatePedImprimirButtonsVisibility() {

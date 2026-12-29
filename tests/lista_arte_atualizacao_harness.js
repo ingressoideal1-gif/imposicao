@@ -4,11 +4,11 @@ const path = require('path');
 const vm = require('vm');
 const assert = require('node:assert/strict');
 const fonte = fs.readFileSync(path.join(__dirname, '../frontend/script.js'), 'utf8');
-function extrair(nome) {
-    let inicio = fonte.indexOf(`function ${nome}(`);
+function extrair(nome, codigo = fonte) {
+    let inicio = codigo.indexOf(`function ${nome}(`);
     assert.ok(inicio >= 0, nome);
-    if (fonte.slice(inicio - 6, inicio) === 'async ') inicio -= 6;
-    return fonte.slice(inicio, fonte.indexOf('\n}', inicio) + 2);
+    if (codigo.slice(inicio - 6, inicio) === 'async ') inicio -= 6;
+    return codigo.slice(inicio, codigo.indexOf('\n}', inicio) + 2);
 }
 function pendente() {
     let resolver;
@@ -47,7 +47,8 @@ function ambiente() {
         fonte.match(/let _relogioDaListaLigado = false;/)[0],
         ...['lerDadosLista', 'iniciarComplementoLista', 'completarDadosDaLista',
             'recorteDaCargaDeOrdens', 'loadOrdens', 'carregarOrdensDados', 'atualizarListaArteAutomaticamente',
-            'ligarRelogioDaLista'].map(extrair),
+            'ligarRelogioDaLista', 'atualizarCorrecoesDaProducao', 'statusExibidoNaProducao',
+            'modeloEmCorrecaoDeArte', 'normalizarStatusImpressao', 'calcularStatusImpressaoPedido'].map(nome => extrair(nome)),
     ].join('\n'), ctx);
     ctx.ligarRelogioDaLista();
     ctx.ligarRelogioDaLista();
@@ -57,7 +58,149 @@ function ambiente() {
     return { ctx, lista, chamadas, tick: timer.fn };
 }
 
+async function conferirRetornoDaProducao() {
+    const prod = ambiente();
+    const {ctx} = prod;
+    ctx.STATUS_CORRIGIR_ARTE = 'Corrigir Arte';
+    ctx.document.getElementById = id => id === 'view-lista-impressao' ? prod.lista : null;
+    ctx.pedidoNaGrafica = () => true;
+    ctx.state.ordens = [{numero:99}, {numero:100}];
+    const corrigir = id => ({id, status_impressao:'Corrigir Arte'});
+    const pronto = id => ({id, status_impressao:'Aguardando', status_arte:'APROVADA'});
+    ctx.state.modelosGlobais = {99:[corrigir(1), corrigir(2)], 100:[pronto(3)]};
+    const status = () => ctx.statusExibidoNaProducao(ctx.state.modelosGlobais[99]);
+    const leitura = pendente();
+    let consultas = 0;
+    ctx.carregarModelosGlobais = async (exigir, numeros) => {
+        assert.deepEqual([...numeros], [99]);
+        consultas++;
+        return leitura.promessa;
+    };
+    const primeiraLeitura = prod.tick();
+    await prod.tick();
+    assert.equal(consultas, 1);
+    leitura.resolver({99:[pronto(1),corrigir(2)]});
+    await primeiraLeitura;
+    assert.equal(status(), 'Corrigir Arte');
+    assert.equal(prod.chamadas.render, 1);
+    ctx.carregarModelosGlobais = async () => ({99:[pronto(1)]});
+    await prod.tick();
+    assert.equal(status(), 'Corrigir Arte', 'resposta parcial preserva o aviso');
+    ctx.carregarModelosGlobais = async () => { throw Error('offline'); };
+    await prod.tick();
+    assert.equal(status(), 'Corrigir Arte');
+    ctx.carregarModelosGlobais = async () => ({99:[pronto(1),pronto(2)]});
+    await prod.tick();
+    assert.equal(status(), 'Aguardando');
+    assert.equal(prod.chamadas.render, 2);
+    assert.equal(ctx.statusExibidoNaProducao([{impressao:'Impresso'}]), 'Impresso');
+
+    ctx.state.modelosGlobais[99] = [corrigir(1), pronto(2)];
+    const atrasada = pendente();
+    ctx.carregarModelosGlobais = () => atrasada.promessa;
+    const emCurso = prod.tick();
+    ctx.state.modelosGlobais[99][0].status_impressao_registrado_em = '2026-12-29T12:00:00Z';
+    atrasada.resolver({99:[pronto(1),pronto(2)]});
+    await emCurso;
+    assert.equal(status(), 'Corrigir Arte', 'nova correção vence a resposta antiga');
+}
+
+async function conferirPedidoAberto() {
+    const {ctx, lista, tick, chamadas} = ambiente();
+    const pedido = fs.readFileSync(path.join(__dirname, '../frontend/pedido.js'), 'utf8');
+    vm.runInContext(extrair('atualizarCorrecoesDoPedido', pedido) + '\n'
+        + extrair('updatePedImprimirButtonsVisibility', pedido) + '\n' + extrair('rotuloStatusComHora'), ctx);
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../frontend/offline-estacao.js'), 'utf8'), ctx);
+    const offline = ctx.window.PilotoOffline;
+    ctx.state.modelosGlobais = {};
+    const impresso = {id:1, _pedidoModeloId:1, status_impressao:'Impresso'};
+    const item = {id:2, _pedidoModeloId:2, status_impressao:'Corrigir Arte', impressao:'Corrigir Arte',
+        status_arte:'REPROVADA_CLIENTE', status_impressao_registrado_em:'2026-12-29T11:35:00Z',
+        qtd:700, num_inicial:7, bloco:50, arte_url:'frente.pdf', verso_arte_url:'verso.pdf'};
+    const novo = {...item, id_int:99, status_impressao:'Aguardando', status_arte:'APROVADA',
+        status_impressao_registrado_em:'2026-12-29T11:36:00Z', qtd:800, bloco:100};
+    const antigo = {...item, id_int:99};
+    offline.registrarStatusConfirmado(antigo);
+    const selecao = [{osId:'vibe_99', itemId:2}];
+    const campo = {value:'123'};
+    const botao = {style:{display:'none'}};
+    const seletor = {value:'Corrigir Arte', options:['Aguardando','Impresso','Corrigir Arte'].map(value => ({value}))};
+    seletor.selectedOptions = [seletor.options[2]];
+    const elementos = {'view-pedido':lista, 'ped-btn-impose-print':botao,
+        'ped-queue-row-2':{querySelector:() => seletor}};
+    ctx.document = {getElementById:id => elementos[id], activeElement:campo};
+    Object.assign(ctx.state, {pedidoAberto:{osId:'vibe_99'}, osItens:{vibe_99:[impresso,item]},
+        activeOSItem:selecao[0], selectedOSItems:selecao});
+    ctx.window._pedRefazerUltimoItem = 'vibe_99|2';
+    ctx.resetRefazerControls = () => { campo.value = ''; };
+    ctx.STATUS_CORRIGIR_ARTE = 'Corrigir Arte';
+    ctx.findOSInState = () => ({numero:99});
+    ctx.horaStatusImpressao = i => i.status_impressao_registrado_em;
+    ctx.formatarDataHoraStatus = hora => hora.slice(11,16);
+    let leituras = 0;
+    let resultado = {error:new Error('offline')};
+    ctx.supabaseClient = {from:() => ({select(){ return this; }, eq(k,n){ assert.equal(n,99); return this; },
+        order(){ leituras++; return resultado; }})};
+    await tick();
+    resultado = {data:[novo]};
+    await tick();
+    resultado = {data:[impresso,{...novo,verso_arte_url:'outro.pdf'}]};
+    await tick();
+    assert.match(seletor.options[2].textContent, /reabra/);
+    assert.equal(item.impressao,'Corrigir Arte');
+    const atrasada = pendente();
+    resultado = atrasada.promessa;
+    const anterior = tick();
+    await tick();
+    assert.equal(leituras,4);
+    ctx.state.pedidoAberto = {osId:'vibe_99'};
+    resultado = {data:[novo,impresso]};
+    atrasada.resolver(resultado);
+    await anterior;
+    assert.equal(item.status_impressao,'Corrigir Arte');
+    await ctx.atualizarCorrecoesDoPedido();
+    assert.equal(seletor.value,'Aguardando');
+    assert.equal(seletor.options[0].textContent,'Aguardando (11:36)');
+    assert.equal(botao.style.display,'flex');
+    assert.equal(item.status_arte,'APROVADA');
+    assert.equal(impresso.status_impressao,'Impresso');
+    assert.deepEqual([item.qtd,item.num_inicial,item.bloco,campo.value],[700,7,50,'123']);
+    assert.equal(ctx.state.selectedOSItems,selecao);
+    await tick();
+    assert.equal(leituras,5);
+    assert.equal(chamadas.render,0);
+    item.status_impressao = item.impressao = seletor.value = 'Corrigir Arte';
+    item.status_impressao_registrado_em = '2026-12-29T11:37:00Z';
+    await tick();
+    assert.equal(seletor.value,'Corrigir Arte','resposta mais antiga não libera a fila');
+    novo.status_impressao_registrado_em = '2026-12-29T11:38:00Z';
+    ctx.window.isImposing = true;
+    await tick();
+    assert.equal(leituras,6);
+    ctx.window.isImposing = false;
+    await tick();
+    assert.equal(seletor.value,'Aguardando');
+    assert.equal(seletor.options[0].textContent,'Aguardando (11:38)');
+    // Outra leitura da fila traz o recibo de correção antigo da estação.
+    ctx.fetch = async () => ({ok:true,json:async () => ({confirmacoes:[
+        {estado:'manual',dados:{pedido:'99',modelos:[2],confirmado:antigo}}
+    ]})});
+    ctx.supabaseClient = null;
+    await offline.aplicarConfirmacoes('vibe_99');
+    assert.equal(item.status_impressao,'Aguardando');
+    item.status_impressao = 'Impresso';
+    await offline.aplicarConfirmacoes('vibe_99');
+    assert.equal(item.status_impressao,'Impresso');
+    offline.registrarStatusConfirmado({...antigo,status_impressao_registrado_em:'2026-12-29T11:40:00Z'});
+    assert.equal(offline.registrarRetornoDeArte(novo),false);
+    offline.registrarStatusConfirmado({...antigo,status_impressao:'Impresso'});
+    assert.equal(offline.registrarRetornoDeArte(novo),false);
+    console.log('OK: retorno na fila aberta, reabertura, falhas, troca de PDF e preservação da edição.');
+}
+
 (async () => {
+    await conferirPedidoAberto();
+    await conferirRetornoDaProducao();
     const segundoPlano = ambiente();
     segundoPlano.ctx.document.hidden = true;
     await segundoPlano.tick();

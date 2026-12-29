@@ -14,6 +14,23 @@
         confirmadosRede.set(chaveStatus(row.id_int, row.id), {...row});
         pendente = null;
     }
+    // Só a conferência completa do modelo e dos arquivos pode substituir
+    // o recibo antigo de Corrigir Arte. A leitura resumida não traz status_arte.
+    function registrarRetornoDeArte(row) {
+        const chave = chaveStatus(row.id_int, row.id);
+        const anterior = confirmadosRede.get(chave);
+        if (row.status_arte !== 'APROVADA' || row.status_impressao !== 'Aguardando'
+            || !horaStatus(row) || (anterior && (impresso(anterior)
+                || horaStatus(anterior) > horaStatus(row)
+                || (emCorrecao(anterior) && horaStatus(anterior) === horaStatus(row))))) return false;
+        confirmadosRede.set(chave, {
+            id: row.id, id_int: row.id_int, status_impressao: row.status_impressao,
+            status_impressao_em: row.status_impressao_em,
+            status_impressao_registrado_em: row.status_impressao_registrado_em,
+            retornoArte: true
+        });
+        return true;
+    }
     function aplicarStatus(item, row) {
         for (const campo of ['status_impressao', 'status_impressao_em', 'status_impressao_registrado_em']) {
             item[campo] = row[campo] ?? null;
@@ -329,13 +346,13 @@
         }
         for (const item of modelos) {
             const ack=confirmadosRede.get(chaveStatus(numero,item.id));
-            if (!ack) continue;
+            if (!ack || (ack.retornoArte && (impresso(item) || item._confirmacaoLocalPendente))) continue;
             if (emCorrecao(item) && horaStatus(item)>=horaStatus(ack)) continue;
             // O recibo local e uma acao explicita. Pode liberar Aguardando apenas
             // se nao houver uma confirmacao mais recente de Impresso na rede.
             if (impresso(ack) || !impresso(item) || horaStatus(ack)>horaStatus(item)) aplicarStatus(item,ack);
         }
     }
-    window.PilotoOffline = {bootstrap,catalogo,carregarOrdens,conferencia,confirmar,aplicarConfirmacoes,aplicarCatalogos,iniciarDecisao,encerrarDecisao,registrarStatusConfirmado,
+    window.PilotoOffline = {bootstrap,catalogo,carregarOrdens,conferencia,confirmar,aplicarConfirmacoes,aplicarCatalogos,iniciarDecisao,encerrarDecisao,registrarStatusConfirmado,registrarRetornoDeArte,
         dadosPorCor,aplicarConfirmacoesPorCor,prepararOrdemPorCor};
 })();
