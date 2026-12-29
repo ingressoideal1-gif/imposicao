@@ -10,6 +10,12 @@ Um administrador deve criar o ambiente `newprod-producao` em Settings → Enviro
 
 Somente após conferir essas restrições, cadastre no ambiente o segredo `NEWPROD_STORAGE_KEY` com a credencial do serviço de publicação já autorizado para o Storage oficial. A chave de serviço usada pelo publicador é privilegiada. Nunca a coloque na VPS, no pedido, no chat, em variáveis de repositório ou nos artefatos. O nome do ambiente no YAML por si só não configura suas proteções. No primeiro uso, revise também quais outros workflows da main podem solicitar o ambiente.
 
+## Conferir o limite do Storage antes de integrar
+
+Compare o tamanho do MSI da execução do PR com o limite de arquivo de `agent-releases` e confirme novamente na execução da main. Em 29/12/2026, o MSI da 1.4.36 mediu 203,02 MiB para um limite de 200 MiB. A [operação pontual de 250 MiB](../.github/workflows/newprod-limite-250.yml) fica restrita ao push na main sobre a base `9baf1a51` que inclui esse workflow e depende de aprovação em `newprod-producao`.
+
+O ajuste usa a API do Storage. Somente `file_size_limit` passa de 209715200 a 262144000 bytes, com releitura do resultado. A validação local usa respostas simuladas. Confirme a execução e o limite efetivo antes de liberar a distribuição. Se o serviço recusar o pedido, confira o limite global e a credencial sem ampliar o escopo automaticamente. Para recuperação após interrupção, consulte o valor atual. A mesma execução aceita o valor de destino sem nova gravação. Restaurar o limite anterior exige autorização e impede novos envios maiores que 200 MiB. Esta operação não publica o MSI nem altera manifestos.
+
 ## Preparar a versão
 
 1. Comece na última release oficial do NewProd. A main do site possui uma linha de agente mais antiga. A base mínima deste fluxo é a 1.4.35, commit `b66f04d7`. Mantenha a versão em `agent_version.py`, `agent_installer.wxs` e `compilar_msi.ps1` consistente e superior à distribuída. Envie a release revisada à branch `release/newprod-X.Y.Z-nome` do repositório oficial, com autorização para envio.

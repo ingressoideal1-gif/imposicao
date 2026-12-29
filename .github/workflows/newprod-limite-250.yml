@@ -1,0 +1,72 @@
+name: NewProd - limite de 250 MiB em agent-releases
+
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/newprod-limite-250.yml]
+
+permissions: {}
+
+jobs:
+  limite:
+    # Operação pontual. Alterações futuras neste arquivo não ativam o ajuste.
+    if: >-
+      github.repository == 'ingressoideal1-gif/imposicao' &&
+      github.event.before == '9baf1a517946c25b6f08205f24d8532590a273c9'
+    environment: newprod-producao
+    concurrency:
+      group: newprod-producao
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Conferir e ajustar somente o limite por arquivo do agent-releases
+        env:
+          STORAGE_KEY: ${{ secrets.NEWPROD_STORAGE_KEY }}
+        shell: bash
+        run: |
+          python3 -I - <<'PY'
+          import json
+          import os
+          from http.client import HTTPSConnection
+          from contextlib import closing
+
+          host = 'vwbtitjlpelrcnsytzqw.supabase.co'
+          caminho = '/storage/v1/bucket/agent-releases'
+          antes, alvo = 200 * 1024**2, 250 * 1024**2
+          chave = os.environ.pop('STORAGE_KEY', '')
+          if not chave:
+              raise SystemExit('Credencial do ambiente indisponível.')
+
+          def requisicao(metodo):
+              headers = {'apikey': chave, 'Authorization': 'Bearer ' + chave,
+                         'Content-Type': 'application/json', 'Cache-Control': 'no-cache'}
+              corpo = json.dumps({'file_size_limit': alvo}) if metodo == 'PUT' else None
+              # Sem redirecionamentos, CLI, dependências externas ou respostas nos logs.
+              with closing(HTTPSConnection(host, timeout=30)) as conexao:
+                  conexao.request(metodo, caminho, body=corpo, headers=headers)
+                  resposta = conexao.getresponse()
+                  if not 200 <= resposta.status < 300:
+                      raise SystemExit(f'Storage recusou {metodo} (HTTP {resposta.status}). Confira o limite global e as permissões.')
+                  if metodo == 'GET':
+                      return json.loads(resposta.read(32768))
+
+          def consultar():
+              dados = requisicao('GET')
+              if (dados.get('id') != 'agent-releases' or dados.get('name') != 'agent-releases'
+                      or dados.get('public') is not True or dados.get('allowed_mime_types') is not None):
+                  raise SystemExit('Configuração diferente da prévia. Revise o bucket.')
+              return str(dados.get('file_size_limit'))
+
+          try:
+              atual = consultar()
+              if atual == str(antes):
+                  requisicao('PUT')
+              elif atual != str(alvo):
+                  raise SystemExit('Limite diferente da prévia. Nenhum ajuste solicitado.')
+              if consultar() != str(alvo):
+                  raise SystemExit('A releitura não confirmou o limite de 250 MiB.')
+          except Exception as erro:
+              raise SystemExit('Falha na consulta ou ajuste. Confira o bucket antes de repetir. ' + type(erro).__name__) from None
+          print(f'agent-releases confirmado em {alvo} bytes (250 MiB).')
+          PY
