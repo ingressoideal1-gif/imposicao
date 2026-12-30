@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { CDR_DRIVE_LIMIT, CDR_UPLOAD_LIMIT, DRIVE, DriveCoordinator, hash } from '../supabase/functions/ponte-drive/core.mjs';
+import { CDR_DRIVE_LIMIT, DRIVE, DriveCoordinator, hash } from '../supabase/functions/ponte-drive/core.mjs';
 
 const root='synthetic_root_drive';
 const folderMime='application/vnd.google-apps.folder';
@@ -47,7 +47,8 @@ const http=async(url,options)=>{
   const file=files.get(remote.pathname.split('/').at(-1));
   if(!file)return new Response('',{status:404});
   if(remote.searchParams.get('alt')==='media')return new Response(file.bytes);
-  return Response.json(file);
+  const {bytes,...metadata}=file;
+  return Response.json(metadata);
 };
 
 const drive=new DriveCoordinator({http,db,token:async()=> 'synthetic',root,authorize:async()=>{}});
@@ -72,8 +73,9 @@ assert.deepEqual(await drive.latest(identity),{receipt:confirmed,metadata});
 
 await assert.rejects(()=>drive.verifyCdr({...identity,order:124},proof),/Reserva/);
 await assert.rejects(()=>drive.verifyCdr(identity,{...proof,size:proof.size+1}),/Reserva/);
-await assert.rejects(()=>drive.beginCdr(identity,{...proof,size:CDR_DRIVE_LIMIT}),/tamanho/);
-await assert.rejects(()=>drive.beginCdr(identity,{...proof,size:CDR_UPLOAD_LIMIT}),/15 MB/);
+assert.equal(CDR_DRIVE_LIMIT,30_000_000);
+await assert.rejects(()=>drive.beginCdr(identity,{...proof,size:30_000_001}),/tamanho/);
+await assert.rejects(()=>drive.verifyCdr(identity,{...proof,size:30_000_001}),/tamanho/);
 await assert.rejects(()=>drive.beginCdr({...identity,document:'produto-9'},proof),/Identidade/);
 files.get(confirmed.id).bytes=new Uint8Array(native.length);
 await assert.rejects(()=>drive.downloadCdr(identity,proof),/Integridade/);
@@ -93,4 +95,12 @@ const stationSession=location;
 location+='&provider_option=synthetic-option';
 assert.deepEqual(await drive.beginCdr(identity,nextProof),{upload_url:stationSession});
 assert.equal([...tables.imposition_ponte_drive_documentos.values()][0].native_id,confirmed.id);
+// Sessão, verificação e leitura com o tamanho máximo real em memória.
+location=session;
+const full=new Uint8Array(30_000_000);
+const maxProof={size:full.length,sha256:await hash(full)};
+assert.deepEqual(await drive.beginCdr(identity,maxProof),{upload_url:session});
+fileOnDrive(pendingFile,{bytes:full,size:full.length,sha256Checksum:maxProof.sha256});
+assert.equal((await drive.verifyCdr(identity,maxProof)).size,full.length);
+assert.deepEqual(await drive.downloadCdr(identity,maxProof),full);
 console.log('OK: envio direto de CDR, recibo, ponteiro, integridade, idempotencia e URL restrita');

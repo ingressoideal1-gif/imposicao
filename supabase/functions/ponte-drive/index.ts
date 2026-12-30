@@ -1,6 +1,7 @@
 import { verifyBody } from './stream.mjs';
 import { copySource, copyBytes } from './copy.mjs';
 import { checkScope, checkNativeMembers, conferenceRevision } from './document_scope.mjs';
+import { recoverCdr, recoveryPlan } from './cdr_recovery.mjs';
 import { BackupQueue, workerAuthorized } from './backup.mjs';
 import { isCorelNative, isObject, isSha256, PermanentBackupRefusal, validateNativeMetadata } from './backup_contract.mjs';
 import { banco } from '../_compartilhado/banco.ts';
@@ -191,7 +192,8 @@ Deno.serve(async (request: Request) => {
       if(!await workerAuthorized(expected,request.headers.get('x-backup-time'),request.headers.get('x-backup-signature')))return json({message:'Acesso recusado.'},403);
       startBackup();return json({accepted:true});
     }
-    if (request.method !== 'POST' || !['upload', 'download','latest','conference','stage','stage-download','backup-kick','copy-info','copy-download','cdr-defer','cdr-begin','cdr-finish'].includes(action || '')) return json({ message: 'Rota inexistente.' }, 404);
+    const recovery = ['cdr-recover-list','cdr-recover-begin','cdr-recover-finish'].includes(action || '');
+    if (request.method !== 'POST' || (!recovery && !['upload', 'download','latest','conference','stage','stage-download','backup-kick','copy-info','copy-download','cdr-defer','cdr-begin','cdr-finish'].includes(action || ''))) return json({ message: 'Rota inexistente.' }, 404);
     // Cliente nativo envia JWT do operador somente para este servico fixo.
     const authorization = request.headers.get('authorization') || '';
     if (!/^Bearer [A-Za-z0-9._-]{32,16384}$/.test(authorization)) return json({ message: 'Entre no Imposition.' }, 401);
@@ -236,10 +238,33 @@ Deno.serve(async (request: Request) => {
     const scope = identity.kind === 'native' ? await resolveDocument(identity.order,identity.model) : null;
     const expected = scope?.documento ?? 'modelo-' + identity.model;
     if (identity.document !== expected && identity.document !== expected+'-coreldraw') throw new Refusal('Documento nao pertence ao modelo.', 403);
-    if (scope?.habilitado && ['upload','stage','cdr-begin','cdr-finish','cdr-defer'].includes(action || '')) {
+    if (scope?.habilitado && (recovery || ['upload','stage','cdr-begin','cdr-finish','cdr-defer'].includes(action || ''))) {
       if (scope.nova_reserva_pausada) throw new Refusal('A abertura de novos arquivos esta pausada neste pedido.',409);
       if (scope.exige_v2 && request.headers.get('x-document-scope') !== '2')
         throw new Refusal('O documento mudou de composicao. Atualize a Ponte antes de salvar.',409);
+    }
+    if (recovery) {
+      if (!corelNative) throw new Refusal('Recuperação exclusiva de CDR.');
+      if (action==='cdr-recover-list') {
+        const bytes = await boundedBody(request, 8192);
+        let sizes;
+        try { sizes = JSON.parse(new TextDecoder().decode(bytes)); }
+        catch { throw new Refusal('Lista de tamanhos inválida.'); }
+        return json(await recoveryPlan(measuredDb, sizes, async (order:number, model:number) => {
+          const response = await measuredFetch('recovery_permission',base+'/rest/v1/rpc/imposition_tracedraw_estado',{
+            method:'POST',headers:operatorHeaders,redirect:'error',
+            body:JSON.stringify({p_pedido:order,p_modelo:model})
+          });
+          await response.body?.cancel();
+          if (response.status === 429 || response.status >= 500)
+            throw new Refusal('Permissão da recuperação temporariamente indisponível.',503);
+          return response.ok;
+        }));
+      }
+      const {content,metadata} = await cdrMetadata(request);
+      if (Object.keys(metadata).length) throw new Refusal('A recuperação usa o mapa já publicado.');
+      return json(await recoverCdr(backupQueue(), identity, scope, request.headers.get('x-job-id'),
+        content, action==='cdr-recover-finish'));
     }
     if (action==='upload' && corelNative) throw new Refusal('Atualize a Ponte para enviar o CDR diretamente ao Google Drive.',409);
     if (action==='cdr-defer') {

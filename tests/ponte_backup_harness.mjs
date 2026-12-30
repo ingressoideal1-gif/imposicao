@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {webcrypto} from 'node:crypto';
 globalThis.crypto ??= webcrypto;
 import {BackupQueue} from '../supabase/functions/ponte-drive/backup.mjs';
-import {hash,CDR_DRIVE_LIMIT,CDR_UPLOAD_LIMIT,DriveCoordinator} from '../supabase/functions/ponte-drive/core.mjs';
+import {hash,CDR_DRIVE_LIMIT,DriveCoordinator} from '../supabase/functions/ponte-drive/core.mjs';
 const id='10000000-0000-4000-8000-000000000001',identity={order:123,model:7,document:'produto-4',kind:'native'};
 const native=new TextEncoder().encode('frozen-native'),pdf=new TextEncoder().encode('%PDF-frozen');
 const metadata={models:[{id:'7',pedido:'123'}],reference:null};
@@ -142,20 +142,28 @@ assert.equal((await q.run()).ok,true);
 assert.deepEqual(destinations,['modelo-7-coreldraw','produto-4-coreldraw']);
 assert.equal((await q.finishDeferredCdr(corelIdentity,id,content,corelMetadata,keySecret,capability)).backup_status,'confirmed');
 assert.deepEqual(await q.bytes(row),native);
-await assert.rejects(q.deferCdr(corelIdentity,id,{...content,size:CDR_UPLOAD_LIMIT},corelMetadata,keySecret),/Declaracao de CDR/);
+await assert.rejects(q.deferCdr(corelIdentity,id,{...content,size:30_000_001},corelMetadata,keySecret),/Declaracao de CDR/);
 console.log('Corel: publicação anterior ao Drive, autorização por job, confirmação idempotente e recibo em segundo plano OK');
 
-// A faixa nova não invalida um CDR que já estava no Drive pela versão anterior.
-row={...row,native_ready:true,tamanho:CDR_UPLOAD_LIMIT+1,estado:'pending',caminho:`123/${id}/${content.sha256}.drive-cdr`};
-destinations.length=0;
-q.coordinator=()=>({save:async i=>{destinations.push(i.kind);},verifyCdr:async(i,proof,{promote})=>{
- assert.equal(proof.size,CDR_UPLOAD_LIMIT+1);assert.equal(promote,true);destinations.push(i.kind);return {verified:true};
-}});
-assert.equal((await q.run()).ok,true);
-assert.deepEqual(destinations,['front','native']);
-q.coordinator=corelCoordinator;
+// O worker deve verificar também os CDRs que antes ficavam só na estação.
+for(const size of [15_000_000, 15_000_001, 25_000_000, 30_000_000]) {
+ row=null;
+ const stagedCdr=await q.deferCdr(corelIdentity,id,{...content,size},corelMetadata,keySecret);
+ assert.equal(stagedCdr.storage,'station-pending');
+ assert.equal(row.native_ready,false);
+ if(size===15_000_001)row.caminho=row.caminho.replace('.deferred-cdr','.drive-cdr'); // envio direto anterior
+ row={...row,native_ready:true,estado:'pending'};
+ destinations.length=0;
+ q.coordinator=()=>({save:async i=>{destinations.push(i.kind);},verifyCdr:async(i,proof,{promote})=>{
+  assert.equal(proof.size,size);assert.equal(promote,true);destinations.push(i.kind);return {verified:true};
+ }});
+ assert.equal((await q.run()).ok,true);
+ assert.deepEqual(destinations,['front','native']);
+ q.coordinator=corelCoordinator;
+}
 
-for(const size of [CDR_UPLOAD_LIMIT,CDR_DRIVE_LIMIT,CDR_DRIVE_LIMIT+1,40_000_000]){
+// As estações antigas ainda podem declarar esses mesmos tamanhos como locais.
+for(const size of [15_000_000,25_000_000,30_000_000,30_000_001,40_000_000]){
  row=null;destinations.length=0;
  const before=objects.size;
  const localMeta={...metadata,editor:'coreldraw',native_local:{sha256:await hash(native),size}};
@@ -171,19 +179,19 @@ for(const size of [CDR_UPLOAD_LIMIT,CDR_DRIVE_LIMIT,CDR_DRIVE_LIMIT+1,40_000_000
  assert.equal(row.recibo.pdfs_verified,true);assert.equal(row.estado,'done');
  await assert.rejects(q.stage(corelIdentity,id,native,localMeta));
  await assert.rejects(q.stage(identity,id,new Uint8Array(),localMeta));
- await assert.rejects(q.stage(corelIdentity,id,new Uint8Array(),{...localMeta,native_local:{...localMeta.native_local,size:CDR_UPLOAD_LIMIT-1}}));
+ await assert.rejects(q.stage(corelIdentity,id,new Uint8Array(),{...localMeta,native_local:{...localMeta.native_local,size:14_999_999}}));
 }
 row=null;
-const large=new Uint8Array(CDR_DRIVE_LIMIT);
+const large=new Uint8Array(CDR_DRIVE_LIMIT+1);
 await assert.rejects(q.stage(corelIdentity,id,large,{...metadata,editor:'coreldraw'}),/diretamente ao Google Drive/);
 const guarded=new DriveCoordinator({root:'synthetic_root',http:()=>assert.fail('sem rede'),db:()=>assert.fail('sem banco')});
-await assert.rejects(guarded.save(corelIdentity,large),/25 MB/);
+await assert.rejects(guarded.save(corelIdentity,large),/30 MB/);
 // Falha nos PDFs continua pendente e retomavel, mesmo sem nativo remoto.
-await q.stage(corelIdentity,id,new Uint8Array(),{...metadata,editor:'coreldraw',native_local:{sha256:await hash(native),size:CDR_DRIVE_LIMIT}});
+await q.stage(corelIdentity,id,new Uint8Array(),{...metadata,editor:'coreldraw',native_local:{sha256:await hash(native),size:CDR_DRIVE_LIMIT+1}});
 row.estado='pending';q.coordinator=()=>({save:async()=>{throw Error('offline');}});
 assert.equal((await q.run()).ok,false);assert.equal(row.estado,'pending');
 // Jobs antigos ja armazenados tambem concluem PDFs sem tentar subir CDR grande.
 delete row.metadata.native_local;row.estado='pending';events=[];
 q.coordinator=()=>({save:async(i)=>{events.push(i.kind);return {verified:true};}});
 assert.equal((await q.run()).ok,true);assert.deepEqual(events,['front']);
-console.log('CDR >=15 MB: somente metadados, PDFs preservados, retry, limite e sem recuperar CDR antigo OK');
+console.log('CDR ate 30 MB no Drive, metadados locais legados, PDFs preservados, retry, limite e sem recuperar CDR antigo OK');

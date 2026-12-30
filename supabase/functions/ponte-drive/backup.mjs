@@ -1,4 +1,4 @@
-import {hash,LIMIT,CDR_DRIVE_LIMIT,CDR_UPLOAD_LIMIT,Refusal} from './core.mjs';
+import {hash,LIMIT,CDR_DRIVE_LIMIT,Refusal} from './core.mjs';
 import {isCorelNative,isObject,isSha256,PermanentBackupRefusal,validateNativeMetadata} from './backup_contract.mjs';
 import {issueCdrJobKey,verifyCdrJobKey} from './deferred_capability.mjs';
 const uuid=x=>typeof x==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(x);
@@ -8,7 +8,9 @@ const jobIdentity=job=>({order:job.pedido,model:Number(job.modelo),document:job.
 const jobContent=job=>({sha256:job.sha256,size:job.tamanho});
 const deferredCdr=job=>job.caminho===stagePath(job.pedido,job.id,job.sha256,'deferred-cdr');
 const storedInDrive=job=>deferredCdr(job)||job.caminho===stagePath(job.pedido,job.id,job.sha256,'drive-cdr');
-const localCdr=job=>!!job?.metadata?.native_local||Number(job?.tamanho)>=CDR_DRIVE_LIMIT;
+// A Ponte antiga ainda declara apenas metadados a partir de 15 MB.
+const LEGACY_LOCAL_CDR_MIN=15_000_000;
+const localCdr=job=>!!job?.metadata?.native_local||Number(job?.tamanho)>CDR_DRIVE_LIMIT;
 
 function assertStage(identity,id,metadata) {
   if (!uuid(id) || identity.kind!=='native' || !isObject(metadata)) throw new PermanentBackupRefusal('Backup invalido.');
@@ -49,7 +51,7 @@ export class BackupQueue {
   assertStage(identity,id,metadata);
   const local=metadata.native_local;
   const corel=isCorelNative(identity);
-  const localOnly=corel&&isObject(local)&&isSha256(local.sha256)&&Number.isSafeInteger(local.size)&&local.size>=CDR_UPLOAD_LIMIT;
+  const localOnly=corel&&isObject(local)&&isSha256(local.sha256)&&Number.isSafeInteger(local.size)&&local.size>=LEGACY_LOCAL_CDR_MIN;
   if(corel && bytes.length)throw new Refusal('Atualize a Ponte para enviar o CDR diretamente ao Google Drive.',409);
   if(local ? !localOnly||bytes.length!==0 : !bytes.length||bytes.length>LIMIT)throw new PermanentBackupRefusal('Backup invalido.');
   validateNativeMetadata(identity,metadata,{localOnly});
@@ -70,10 +72,10 @@ export class BackupQueue {
   return stagedReceipt(job,localOnly?'station-local':'supabase-private');
  }
 
- directStage(identity,id,content,metadata,extension='drive-cdr',limit=CDR_DRIVE_LIMIT){
+ directStage(identity,id,content,metadata,extension='drive-cdr'){
   assertStage(identity,id,metadata);
   validateNativeMetadata(identity,metadata);
-  if(!isCorelNative(identity)||!isSha256(content.sha256)||!Number.isSafeInteger(content.size)||content.size<=0||content.size>=limit)
+  if(!isCorelNative(identity)||!isSha256(content.sha256)||!Number.isSafeInteger(content.size)||content.size<=0||content.size>CDR_DRIVE_LIMIT)
    throw new PermanentBackupRefusal('Declaracao de CDR invalida.');
   return {id,pedido:identity.order,modelo:identity.model,documento:identity.document,sha256:content.sha256,
     tamanho:content.size,caminho:stagePath(identity.order,id,content.sha256,extension),metadata};
@@ -81,7 +83,7 @@ export class BackupQueue {
 
  async deferCdr(identity,id,content,metadata,secret){
   if(!secret)throw new Refusal('Envio em segundo plano indisponivel.',503);
-  const expected=this.directStage(identity,id,content,metadata,'deferred-cdr',CDR_UPLOAD_LIMIT);
+  const expected=this.directStage(identity,id,content,metadata,'deferred-cdr');
   const job=await this.existingStage(expected)??await this.recordStage(expected,{native_ready:false});
   return {...stagedReceipt(job,'station-pending'),job_key:await issueCdrJobKey(secret,job)};
  }
@@ -91,7 +93,7 @@ export class BackupQueue {
   const job=await this.job(identity,id);
   if(Number(job.modelo)!==identity.model||!deferredCdr(job)||!await verifyCdrJobKey(secret,job,supplied))
    throw new Refusal('Backup nao autorizado.',403);
-  const expected=this.directStage(identity,id,content,metadata,'deferred-cdr',CDR_UPLOAD_LIMIT);
+  const expected=this.directStage(identity,id,content,metadata,'deferred-cdr');
   if(Object.keys(expected).some(key=>stable(job[key])!==stable(expected[key])))
    throw new Refusal('Backup existente divergente.',409);
   if(!job.publicado_em||job.estado==='staged')throw new Refusal('Confirme a publicacao da arte antes de enviar o CDR.',409);

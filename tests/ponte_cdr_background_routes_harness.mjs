@@ -8,8 +8,8 @@ const operator = 'b'.repeat(40);
 const gatewayBearer = 'c'.repeat(40);
 const jobId = '10000000-0000-4000-8000-000000000001';
 const digest = 'a'.repeat(64);
-const input = {sha256:digest,size:42,metadata:{models:[{id:'7',pedido:'123'}],editor:'coreldraw'}};
-const expectedProof = {sha256:digest,size:42};
+const input = {sha256:digest,size:30_000_000,metadata:{models:[{id:'7',pedido:'123'}],editor:'coreldraw'}};
+const expectedProof = {sha256:digest,size:30_000_000};
 const expectedIdentity = {order:123,model:7,document:'produto-4-coreldraw',kind:'native'};
 const uploadUrl = 'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&upload_id=synthetic';
 const env = {
@@ -21,7 +21,7 @@ const env = {
   }),
 };
 
-let handler, row, uploaded = false, patchCalls = 0;
+let handler, row, uploaded = false, patchCalls = 0, historical = false;
 const externalCalls = [];
 const driveCalls = [];
 DriveCoordinator.prototype.beginCdr = async (identity, proof) => {
@@ -30,11 +30,15 @@ DriveCoordinator.prototype.beginCdr = async (identity, proof) => {
   driveCalls.push('begin');
   return {upload_url:uploadUrl};
 };
-DriveCoordinator.prototype.verifyCdr = async (identity, proof) => {
+DriveCoordinator.prototype.verifyCdr = async (identity, proof, options) => {
   assert.deepEqual(identity, expectedIdentity);
   assert.deepEqual(proof, expectedProof);
   driveCalls.push('verify');
   if (!uploaded) throw new Refusal('Integridade do arquivo remoto nao confirmada.',409);
+  if (historical) {
+    assert.deepEqual(options,{promote:false});
+    return {...proof,id:'reserva_teste',verified:true,drive_id:DRIVE};
+  }
 };
 globalThis.Deno = {env:{get:name=>env[name]},serve:callback=>{handler=callback;}};
 globalThis.fetch = async (input, options) => {
@@ -54,6 +58,12 @@ globalThis.fetch = async (input, options) => {
   if (url.pathname.endsWith('/pedidos_modelos')) return Response.json([{id:7,id_produto_proposta_origem:8,modo_pdf:false}]);
   if (url.pathname.endsWith('/produtos_proposta')) return Response.json([{id_produto:4}]);
   if (url.pathname.endsWith('/imposition_tracedraw_backups')) {
+    if (options.method==='GET' && url.searchParams.has('select')) {
+      const columns=url.searchParams.get('select');
+      assert.ok(columns.includes('local:metadata->native_local'));
+      const {metadata,...job}=row;
+      return Response.json([{...job,editor:metadata.editor,local:metadata.native_local,members:metadata.models}]);
+    }
     if (options.method==='GET') return Response.json(row?[row]:[]);
     if (options.method==='POST') {
       row={...JSON.parse(options.body),estado:'staged',publicado_em:null};
@@ -61,6 +71,16 @@ globalThis.fetch = async (input, options) => {
     }
     if (options.method==='PATCH') {
       assert.equal(url.searchParams.get('id'),`eq.${jobId}`);
+      if (historical) {
+        assert.equal(url.searchParams.get('estado'),'eq.done');
+        assert.equal(url.searchParams.get('recibo->>storage'),'eq.station-local');
+        const update=JSON.parse(options.body);
+        assert.deepEqual(Object.keys(update),['recibo']);
+        assert.deepEqual(update.recibo.recovery.previous,row.recibo);
+        row={...row,...update};
+        patchCalls++;
+        return Response.json([row]);
+      }
       assert.equal(url.searchParams.get('estado'),'eq.pending');
       assert.equal(url.searchParams.get('native_ready'),'eq.false');
       assert.equal(url.searchParams.get('publicado_em'),'not.is.null');
@@ -93,11 +113,13 @@ assert.equal((await handler(request('cdr-defer',operator,scoped,{
   ...input,metadata:{...input.metadata,models:[...input.metadata.models,{id:8,pedido:123}]}
 }))).status,409);
 assert.equal(row,undefined);
+assert.equal((await handler(request('cdr-defer',operator,scoped,{...input,size:30_000_001}))).status,422);
+assert.equal(row,undefined);
 const staged = await handler(request('cdr-defer',operator,scoped));
 assert.equal(staged.status,200);
 const receipt = await staged.json();
 assert.deepEqual({id:receipt.id,storage:receipt.storage,sha256:receipt.sha256,size:receipt.size,staged:receipt.staged},
-  {id:jobId,storage:'station-pending',sha256:digest,size:42,staged:true});
+  {id:jobId,storage:'station-pending',sha256:digest,size:30_000_000,staged:true});
 assert.match(receipt.job_key,/^[a-f0-9]{64}$/);
 assert.equal(row.native_ready,false);
 assert.equal(row.estado,'staged');
@@ -131,7 +153,7 @@ uploaded = true; // Representa o envio direto da estação ao Drive.
 const finish = await handler(request('cdr-finish',gatewayBearer,credential));
 assert.equal(finish.status,200);
 assert.deepEqual(await finish.json(),{
-  id:jobId,sha256:digest,size:42,staged:true,storage:'google-drive',backup_status:'pending',
+  id:jobId,sha256:digest,size:30_000_000,staged:true,storage:'google-drive',backup_status:'pending',
 });
 assert.equal(row.native_ready,true);
 assert.equal(patchCalls,1);
@@ -142,3 +164,29 @@ assert.deepEqual(await retry.json(),{upload_url:null});
 assert.deepEqual(driveCalls,['begin','verify','verify']);
 assert.deepEqual(externalCalls,[]);
 console.log('Edge: autorização por job, etapas de publicação e confirmação, reenvio seguro e rotas restritas.');
+
+// Uma sessão de operador recupera o histórico sem usar a chave do envio normal.
+historical=true;
+driveCalls.length=0;
+row={...row,estado:'done',caminho:'123/'+jobId+'/'+digest+'.local-cdr',
+  metadata:{...input.metadata,native_local:expectedProof},
+  recibo:{storage:'station-local',native_backup:'skipped_size',pdfs_verified:true}};
+const recoveryBody={...expectedProof,metadata:{}};
+const plan=await handler(request('cdr-recover-list',operator,scoped,[input.size]));
+assert.equal(plan.status,200);
+assert.deepEqual((await plan.json()).items,[{job:jobId,...expectedProof,order:123,model:7,document:expectedIdentity.document}]);
+for (const route of ['cdr-recover-list','cdr-recover-begin','cdr-recover-finish']) {
+  assert.equal((await handler(request(route,anon,scoped,recoveryBody))).status,403);
+  assert.equal((await handler(request(route,gatewayBearer,credential,recoveryBody))).status,403);
+  assert.equal((await handler(request(route,operator,{},recoveryBody))).status,409);
+}
+assert.equal((await handler(request('cdr-recover-begin',operator,scoped,input))).status,400);
+assert.deepEqual(driveCalls,[]);
+assert.equal((await handler(request('cdr-recover-begin',operator,scoped,recoveryBody))).status,200);
+const confirmed=await handler(request('cdr-recover-finish',operator,scoped,recoveryBody));
+assert.equal(confirmed.status,200);
+assert.deepEqual(await confirmed.json(),{job:jobId,...expectedProof,verified:true});
+assert.equal(patchCalls,2);
+assert.deepEqual(driveCalls,['begin','verify']);
+assert.deepEqual(externalCalls,[]);
+console.log('Recuperação de CDR com autorização, escopo e recibo histórico preservados.');
