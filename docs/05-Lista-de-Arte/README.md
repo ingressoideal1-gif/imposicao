@@ -12,7 +12,7 @@ Confira o ID, a cor, a numeração e as referências de frente e verso. Uma amos
 
 Para confirmar a cópia editável, confira o recibo do nativo. Um backup concluído pode abranger só os PDFs quando a estação conservou o CDR localmente. O [limite de 30 MB](../09-Ponte-Corel-TraceDraw/README.md#backup-de-cdr-até-30-mb--30122026) já está disponível no serviço central e depende da versão da Ponte na estação. Um cancelamento manual encerrado como `failed` aparece como falha quando o cartão ainda corresponde àquela revisão.
 
-A [recuperação automática das versões locais](../09-Ponte-Corel-TraceDraw/README.md#recuperação-dos-cdrs-locais--30122026) está preparada para uma próxima versão. Após a ativação, abrir um pedido pelo CorelDRAW inicia a busca em segundo plano nas estações elegíveis. A recuperação preserva a arte atual e dispensa republicar os PDFs.
+A [recuperação automática das versões locais](../09-Ponte-Corel-TraceDraw/README.md#recuperação-dos-cdrs-locais--30122026) está disponível no serviço central desde a versão 37 de `ponte-drive`. A distribuição da Ponte para Windows ainda está pendente. Após instalar a atualização, abrir um pedido pelo CorelDRAW inicia a busca em segundo plano nas estações elegíveis. A recuperação preserva a arte atual e dispensa republicar os PDFs.
 
 ## Edição de Entrega e Faturamento · 28/12/2026
 
