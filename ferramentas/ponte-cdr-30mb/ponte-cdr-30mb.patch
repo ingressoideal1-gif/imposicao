@@ -1,0 +1,205 @@
+diff --git a/laboratorio/tracedraw/producao_local.py b/laboratorio/tracedraw/producao_local.py
+--- a/laboratorio/tracedraw/producao_local.py
++++ b/laboratorio/tracedraw/producao_local.py
+@@ -675,7 +675,7 @@
+         message='PDF e amostras atualizados. Revisao anterior preservada.'
+         native_storage = value['native'].get('storage')
+         if native_storage=='station-local':
+-            message+=' CDR mantido somente nesta estacao (15 MB ou mais); backup dos PDFs em segundo plano.'
++            message+=' CDR mantido somente nesta estacao; backup dos PDFs em segundo plano.'
+         elif native_storage=='station-pending':
+             message+=' Backup do CDR no Drive em segundo plano.'
+         try:self.reconcile(value)
+@@ -758,7 +758,7 @@
+         if native_storage=='station-pending':
+             message+=' Backup do CDR no Drive em segundo plano.'
+         elif native_storage=='station-local':
+-            message+=' Backup dos PDFs no Drive em segundo plano; CDR mantido somente nesta estacao (15 MB ou mais).'
++            message+=' Backup dos PDFs no Drive em segundo plano; CDR mantido somente nesta estacao.'
+         elif first.get('editor')=='coreldraw':
+             message+=' Backup no Drive em segundo plano.'
+         elif hasattr(getattr(getattr(self,'storage',None),'archive',None),'kick_backup'):
+diff --git a/ponte_imposition/cdr_background.py b/ponte_imposition/cdr_background.py
+--- a/ponte_imposition/cdr_background.py
++++ b/ponte_imposition/cdr_background.py
+@@ -102,7 +102,7 @@
+             payload = json.loads(encoded)
+             size = payload['size']
+             path = validated_native(self.root, self.root/payload['path'])
+-            if type(size) is not int or not 0 < size < CDR_DRIVE_LIMIT:
++            if type(size) is not int or not 0 < size <= CDR_DRIVE_LIMIT:
+                 raise ValueError('Tamanho invalido para o backup do CDR.')
+             with path.open('rb') as stream:
+                 content = stream.read(size + 1)
+diff --git a/ponte_imposition/corel_service.py b/ponte_imposition/corel_service.py
+--- a/ponte_imposition/corel_service.py
++++ b/ponte_imposition/corel_service.py
+@@ -469,7 +469,7 @@
+             return {'state':current,'cleanup_pending':True,
+                     'message':'Arte removida do CDR no disco. Envio da limpeza ao Drive pendente. O CDR local pode ser reaberto.'}
+         if isinstance(receipt, dict) and receipt.get('storage')=='station-local':
+-            return {'state':current,'message':'Arte removida do CDR no disco. CDR de 15 MB ou mais mantido nesta estacao. Copia anterior preservada.'}
++            return {'state':current,'message':'Arte removida do CDR no disco. CDR acima de 30 MB mantido nesta estacao. Copia anterior preservada.'}
+         return {'state':current,'message':'Arte removida das paginas correspondentes no disco e no CDR do Drive. Copia anterior preservada.'}
+
+     def reconcile(self, value):
+diff --git a/ponte_imposition/deferred_archive.py b/ponte_imposition/deferred_archive.py
+--- a/ponte_imposition/deferred_archive.py
++++ b/ponte_imposition/deferred_archive.py
+@@ -33,7 +33,7 @@
+                             raise AuthError('Recibo do CDR local divergente.')
+                         receipts.append(receipt)
+                         continue
+-                if self.background is not None and len(content) < CDR_DRIVE_LIMIT:
++                if self.background is not None and len(content) <= CDR_DRIVE_LIMIT:
+                     receipt, identity, metadata, job_key = self.archive.pending_cdr(job, content)
+                     queued = (path, receipt, identity, metadata, job_key)
+                 else:
+diff --git a/ponte_imposition/remote_drive.py b/ponte_imposition/remote_drive.py
+--- a/ponte_imposition/remote_drive.py
++++ b/ponte_imposition/remote_drive.py
+@@ -50,7 +50,7 @@
+
+
+ def cdr_payload(content, metadata):
+-    if not isinstance(content, bytes) or not 0 < len(content) < CDR_DRIVE_LIMIT:
++    if not isinstance(content, bytes) or not 0 < len(content) <= CDR_DRIVE_LIMIT:
+         raise PublicacaoRecusada('Tamanho do CDR invalido para envio ao Drive.')
+     manifest = {'sha256': sha256(content).hexdigest(), 'size': len(content), 'metadata': metadata}
+     payload = json.dumps(manifest, separators=(',', ':')).encode('utf-8')
+@@ -206,7 +206,7 @@
+
+     def save(self,order,document,included_at,kind,content):
+         identity=self.identity(order,document,kind)
+-        if self.editor=='coreldraw' and kind=='native' and isinstance(content,bytes) and len(content)>=CDR_DRIVE_LIMIT:
++        if self.editor=='coreldraw' and kind=='native' and isinstance(content,bytes) and len(content)>CDR_DRIVE_LIMIT:
+             return {'sha256':sha256(content).hexdigest(),'size':len(content),
+                     'storage':'station-local','backup_status':'skipped_size'}
+         if not isinstance(content,bytes) or not 0<len(content)<=LIMIT:
+@@ -243,7 +243,7 @@
+
+     def stage(self, job_id, content, *, metadata=None):
+         identity=self.native_identity()
+-        local_only=self.editor=='coreldraw' and len(content)>=CDR_DRIVE_LIMIT
++        local_only=self.editor=='coreldraw' and len(content)>CDR_DRIVE_LIMIT
+         data=dict(self.metadata_provider() if metadata is None else metadata)
+         if local_only:
+             data['native_local']={'sha256':sha256(content).hexdigest(),'size':len(content)}
+diff --git a/tests/test_ponte_cdr_limite.py b/tests/test_ponte_cdr_limite.py
+new file mode 100644
+--- /dev/null
++++ b/tests/test_ponte_cdr_limite.py
+@@ -0,0 +1,81 @@
++"""Limite de CDR com fila SQLite temporária e transporte simulado."""
++from datetime import datetime, timezone
++from hashlib import sha256
++import json
++from pathlib import Path
++import sqlite3
++from tempfile import TemporaryDirectory
++from unittest import TestCase
++from unittest.mock import Mock, patch
++from uuid import uuid4
++
++from ponte_imposition.cdr_background import CdrBackgroundQueue
++from ponte_imposition.deferred_archive import DeferredArchive
++from ponte_imposition.remote_drive import cdr_payload, RemoteDrive
++from tracedraw_publicacao import Candidate, PublicacaoRecusada, validate
++
++
++class LimiteCdr(TestCase):
++    def test_recibos(self):
++        job = str(uuid4())
++        def conferir(storage, size):
++            receipt = dict(staged=True, id=job, sha256='a'*64, size=size, storage=storage)
++            if storage == 'station-local':
++                receipt['native_backup'] = 'skipped_size'
++            validate(Candidate(job, 12, 3, datetime.now(timezone.utc), dict(id=3, id_int=12),
++                               receipt['sha256'], receipt, {'front': b'%PDF-'},
++                               {'front': bytes.fromhex('89504e470d0a1a0a')}, editor='coreldraw'))
++
++        for storage in ('station-pending', 'google-drive'):
++            for size in (14_999_999, 15_000_000, 25_000_000, 30_000_000):
++                conferir(storage, size)
++            for size in (0, 30_000_001):
++                self.assertRaises(PublicacaoRecusada, conferir, storage, size)
++        conferir('station-local', 15_000_000)  # Retomada de uma operação legada.
++        conferir('station-local', 30_000_001)
++        self.assertRaises(PublicacaoRecusada, conferir, 'station-local', 14_999_999)
++
++    def test_transporte(self):
++        remote = Mock(editor='coreldraw', batch_metadata={})
++        remote.upload_cdr.return_value = ({}, True)
++        data = bytes(30_000_000)
++        self.assertEqual(json.loads(cdr_payload(data, {}))['size'], len(data))
++        RemoteDrive.save(remote, 12, 'modelo-3', None, 'native', data)
++        remote.upload_cdr.assert_called_once()
++        large = bytes(30_000_001)
++        self.assertRaises(PublicacaoRecusada, cdr_payload, large, {})
++        receipt = RemoteDrive.save(remote, 12, 'modelo-3', None, 'native', large)
++        self.assertEqual(receipt['storage'], 'station-local')
++        remote.upload_cdr.assert_called_once()
++
++    def test_fila_e_retomada(self):
++        with TemporaryDirectory() as folder, \
++                patch('ponte_imposition.cdr_background.proteger_texto', return_value='teste'), \
++                patch('ponte_imposition.cdr_background.recuperar_texto', return_value='teste'):
++            journal = Path(folder) / 'teste.sqlite'
++            with sqlite3.connect(journal) as db:
++                db.execute('CREATE TABLE aliases (operation TEXT PRIMARY KEY, receipt TEXT)')
++            remote = Mock()
++            queue = CdrBackgroundQueue(remote, journal, 'teste')
++            archive = Mock(archive=remote, journal=journal, background=queue)
++            path = Path(folder) / 'teste.cdr'
++            data = bytes(30_000_000)
++            path.write_bytes(data)
++            digest = sha256(data).hexdigest()
++            job = str(uuid4())
++            remote.pending_cdr.return_value = (
++                dict(storage='station-pending', id=job, size=len(data), sha256=digest), {}, {}, 'teste')
++            parts = [('teste', 'native', path, digest)]
++            receipts = DeferredArchive.upload_many(archive, parts)
++            self.assertEqual(DeferredArchive.upload_many(archive, parts), receipts)
++            remote.pending_cdr.assert_called_once()
++            queue.release(job)
++            self.assertTrue(queue.run_one())
++            remote.finish_pending_cdr.assert_called_once_with(job, {}, data, {}, 'teste', 'teste')
++            self.assertFalse(queue.run_one())
++            large = bytes(30_000_001)
++            path.write_bytes(large)
++            remote.stage.return_value = dict(storage='station-local')
++            DeferredArchive.upload_many(archive, [('maior', 'native', path, sha256(large).hexdigest())])
++            remote.stage.assert_called_once()
++            remote.pending_cdr.assert_called_once()
+diff --git a/tracedraw_publicacao.py b/tracedraw_publicacao.py
+--- a/tracedraw_publicacao.py
++++ b/tracedraw_publicacao.py
+@@ -11,8 +11,9 @@
+ import re
+
+ LIMIT = 30 * 1024 * 1024
+-CDR_DRIVE_LIMIT = 15_000_000  # MB decimal; somente arquivos estritamente menores.
+-CDR_HISTORICAL_DRIVE_LIMIT = 25_000_000
++CDR_DRIVE_LIMIT = 30_000_000  # MB decimais, inclusive.
++# A retomada de uma operação antiga pode reutilizar um recibo local de 15 MB.
++LEGACY_LOCAL_CDR_MIN = 15_000_000
+ BASE = 'https://vwbtitjlpelrcnsytzqw.supabase.co'
+ FIELDS = {'arte_url', 'verso_arte_url', 'amostra_arte_base64', 'verso_amostra_arte_base64'}
+
+@@ -162,13 +163,13 @@
+     local_native = (candidate.editor=='coreldraw' and candidate.drive_receipt.get('storage')=='station-local'
+                     and candidate.drive_receipt.get('native_backup')=='skipped_size'
+                     and type(candidate.drive_receipt.get('size')) is int
+-                    and candidate.drive_receipt['size']>=CDR_DRIVE_LIMIT)
++                    and candidate.drive_receipt['size']>=LEGACY_LOCAL_CDR_MIN)
+     drive_native = (candidate.editor=='coreldraw' and candidate.drive_receipt.get('storage')=='google-drive'
+                     and type(candidate.drive_receipt.get('size')) is int
+-                    and 0<candidate.drive_receipt['size']<CDR_HISTORICAL_DRIVE_LIMIT)
++                    and 0<candidate.drive_receipt['size']<=CDR_DRIVE_LIMIT)
+     station_pending = (candidate.editor=='coreldraw' and candidate.drive_receipt.get('storage')=='station-pending'
+                        and type(candidate.drive_receipt.get('size')) is int
+-                       and 0<candidate.drive_receipt['size']<CDR_DRIVE_LIMIT)
++                       and 0<candidate.drive_receipt['size']<=CDR_DRIVE_LIMIT)
+     pending = candidate.drive_receipt.get('staged') is True and (
+         candidate.drive_receipt.get('storage')=='supabase-private' or local_native or drive_native or station_pending)
+     if candidate.drive_receipt.get('storage') in ('google-drive', 'station-pending') and not pending:

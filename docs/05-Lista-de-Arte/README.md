@@ -1,12 +1,18 @@
 # Lista de Arte
 
-[Índice geral](../README.md) · Guia de consulta · Revisão de 21/12/2026
+[Índice geral](../README.md) · Guia de consulta · Revisão de 30/12/2026
 
 ## Entender o cartão, as correções e as prévias
 
 Compare o status de `pedidos_artes`, os modelos e a etapa do link ativo. Identifique a ação de correção e sua origem registrada. O rótulo `REPROVADA_CLIENTE` sozinho não identifica quem pediu a mudança. Uma recarga deve recuperar o que foi salvo.
 
 Confira o ID, a cor, a numeração e as referências de frente e verso. Uma amostra renderizada pode existir sem o PDF da face. Para arte nativa, confira a [Ponte](../09-Ponte-Corel-TraceDraw/README.md). Se houver conflito de revisão, reabra o pedido e confira os modelos antes de repetir a ação.
+
+## Backup de CDR · 30/12/2026
+
+Para confirmar a cópia editável, confira o recibo do nativo. Um backup concluído pode abranger só os PDFs quando a estação conservou o CDR localmente. O [limite de 30 MB](../09-Ponte-Corel-TraceDraw/README.md#backup-de-cdr-até-30-mb--30122026) já está disponível no serviço central e depende da versão da Ponte na estação. Um cancelamento manual encerrado como `failed` aparece como falha quando o cartão ainda corresponde àquela revisão.
+
+A [recuperação automática das versões locais](../09-Ponte-Corel-TraceDraw/README.md#recuperação-dos-cdrs-locais--30122026) está preparada para uma próxima versão. Após a ativação, abrir um pedido pelo CorelDRAW inicia a busca em segundo plano nas estações elegíveis. A recuperação preserva a arte atual e dispensa republicar os PDFs.
 
 ## Edição de Entrega e Faturamento · 28/12/2026
 

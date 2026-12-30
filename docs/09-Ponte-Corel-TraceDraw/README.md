@@ -1,12 +1,36 @@
 # Ponte, CorelDRAW e TraceDraw
 
-[Índice geral](../README.md) · Guia de consulta · Revisão de 21/12/2026
+[Índice geral](../README.md) · Guia de consulta · Revisão de 30/12/2026
 
 ## Abrir o documento correto e conferir a publicação
 
 O grupo inicial mantém o documento conjunto. Cada modelo acrescentado recebe um documento próprio no fluxo por modelo. O vínculo segue o ID. Uma retirada preserva o histórico e exclui as faces retiradas da próxima publicação. Confira a capacidade `documentos-arte-v2` na estação e no serviço.
 
 Compare as revisões antes e depois de Atualizar. Verifique o recibo de cada face e o backup do nativo. A abertura no TraceDraw e a abertura no CorelDRAW são aceites distintos. Veja o [resultado da entrega e os testes pendentes](entrega-2026-12-11.md).
+
+## Recuperação dos CDRs locais · 30/12/2026
+
+**Candidata local, sem publicação.** O levantamento de 30/12 identificou 36 versões de 27 pedidos entre 15.000.000 e 30.000.000 bytes. A nova rotina usa a data de corte de 30/12/2026 às 13h08min56s UTC e considera apenas publicações concluídas com recibo local por tamanho e PDFs verificados. A contagem indica arquivos elegíveis. A presença física deles nas estações ainda precisa ser verificada.
+
+**Funcionamento após a instalação.** Ao abrir um pedido com o CorelDRAW pela Lista de Arte, a Ponte agenda a busca em segundo plano. A busca percorre apenas os diretórios de documentos e exportações do catálogo Corel da Ponte, inclusive modelos avulsos. Ignora links e junções. O serviço recebe os tamanhos encontrados e verifica o acesso do operador a cada pedido antes de devolver os dados para conferência. A estação só envia uma cópia se o tamanho e o SHA-256 coincidirem com a publicação. A sessão fica em memória. A busca volta a ser elegível em uma nova abertura após seis horas quando termina sem erros, ou após 15 minutos em caso de falha.
+
+**Histórico e confirmação.** O [serviço de recuperação](../../supabase/functions/ponte-drive/cdr_recovery.mjs) usa a reserva por documento e conteúdo. As rotas de início e confirmação conferem novamente as permissões, o documento, o modelo e o registro de origem. A confirmação verifica o arquivo e suas pastas no Drive. Atualiza somente o recibo correspondente em `imposition_tracedraw_backups` se o recibo original ainda coincidir. O anterior fica em `recibo.recovery.previous`. A consulta pela revisão consegue conferir o novo recibo. O ponteiro do documento atual, os PDFs, as cópias locais e os estados da fila são preservados. Uma interrupção permite retomar a verificação sem duplicar o objeto. Uma composição incompatível ou um arquivo alterado exige conferência.
+
+**Preparação e testes.** Base do serviço em `3e2e5d9e` com a alteração de 30 MB. Em cópia isolada da Ponte 1.10.50 ou 1.10.51, aplicar primeiro o [patch de 30 MB](../../ferramentas/ponte-cdr-30mb/ponte-cdr-30mb.patch), depois o [patch de recuperação](../../ferramentas/ponte-recuperar-cdr/ponte-recuperar-cdr.patch). Conferir o [manifesto](../../ferramentas/ponte-recuperar-cdr/fontes.json) com finais LF. A aplicação, a reversão e a reaplicação conferiram nas duas bases. Passaram cinco testes Python em cada base com arquivos sintéticos e transporte simulado, cinco verificações Node, 15 testes Deno e a verificação de tipos da função. Os testes cobriram concorrência, retomada, integridade e recusa de acesso.
+
+**Limites e recuperação.** Sem instalação, consulta de arquivos reais ou envio ao Drive nesta etapa. Faltam conferir o lote antes da ativação, testar a integração com PostgREST, empacotar no Windows e validar a recuperação em estação autorizada. A publicação do serviço e a distribuição da Ponte são etapas separadas. Para voltar à candidata de 30 MB, reverter apenas o patch de recuperação e as novas rotas em cópia isolada. Preservar reservas, arquivos e recibos já confirmados.
+
+## Backup de CDR até 30 MB · 30/12/2026
+
+**Produção.** A [restrição da fila](../../sql/ponte_cdr_30mb_20261230.sql) foi aplicada e relida no Supabase. A função [ponte-drive](../../supabase/functions/ponte-drive/backup.mjs) v36 aceita CDR de até 30.000.000 bytes, inclusive, no envio direto e em segundo plano. O limite de TraceDraw e PDFs permanece em 30 MiB. A versão anterior da função era a 35. As nove fontes conferiram com a base de trabalho em `3e2e5d9e` antes da edição, com finais LF. Após a publicação, os nove arquivos conferiram com a candidata e a validação JWT permaneceu ativa. A fila ficou vazia após dois cancelamentos manuais. O agendador continua a cada minuto e dispensa a chamada ao serviço quando não há trabalho.
+
+**Estações.** A decisão de enviar parte da Ponte. As fontes 1.10.50 e 1.10.51 ainda mantêm CDRs a partir de 15.000.000 bytes na estação. O serviço aceita esses registros locais para preservar a publicação dos PDFs. O [patch da Ponte](../../ferramentas/ponte-cdr-30mb/ponte-cdr-30mb.patch) prepara o envio até 30 MB e mantém arquivos maiores apenas na estação. A instalação e a distribuição do executável permanecem pendentes. A versão 1.10.51 foi identificada em uma cópia de fonte, sem confirmação de distribuição.
+
+**Como conferir.** Conte uma vez cada publicação com `publicado_em` preenchido. Confira o estado `done`, o recibo verificado, o Drive, o tamanho e o SHA-256 do nativo. Um recibo `station-local` com `skipped_size` confirma apenas o backup dos PDFs. A ampliação não reenvia arquivos antigos. Na consulta de 30/12, 36 das 75 versões locais tinham até 30 MB, em 27 pedidos. Eram 23 últimas publicações e 13 anteriores. Para recuperar, localizar a cópia original, conferir tamanho e SHA-256 e preservar o histórico sem substituir revisões mais novas.
+
+**Evidência e aceite.** Antes da edição, a rota recusava 30.000.000 bytes. Passaram cinco testes Node da Ponte, 12 testes Deno e a verificação de tipos da função. O Drive simulado confirmou a leitura de 30.000.000 bytes e a recusa de 30.000.001. Em cópias isoladas das duas bases, conferiram a aplicação, a reversão e a reaplicação do patch com o [manifesto](../../ferramentas/ponte-cdr-30mb/fontes.json). Três testes por base exercitaram os métodos selecionados com SQLite temporário, transporte e proteção de credenciais simulados. Faltam a suíte integral no Windows, o empacotamento e o aceite na estação com envio real, recibo e reabertura em outro equipamento.
+
+**Recuperação.** Preserve os CDRs, PDFs, mapas, filas e recibos. Para recuperar a fonte da estação, reverta o patch em cópia isolada e confira os hashes da base. Antes de voltar à v35, confira os envios a partir de 15 MB e a leitura dos CDRs a partir de 25 MB, incompatíveis com os limites anteriores. Mantenha a leitura das versões já gravadas. Uma migração inversa só pode restaurar o limite antigo após conferir que nenhum registro com `native_ready = false` o ultrapassa ou iguala.
 
 ## Ordem dos modelos e das páginas · 21/12/2026
 

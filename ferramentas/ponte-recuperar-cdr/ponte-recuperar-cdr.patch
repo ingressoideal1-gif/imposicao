@@ -1,0 +1,352 @@
+diff --git a/ponte_imposition/cdr_recovery.py b/ponte_imposition/cdr_recovery.py
+new file mode 100644
+--- /dev/null
++++ b/ponte_imposition/cdr_recovery.py
+@@ -0,0 +1,158 @@
++"""Recuperação histórica do lote de 30/12/2026. Sem alterar o catálogo ou a fila normal."""
++from collections import defaultdict
++from hashlib import sha256
++import logging
++import os
++from pathlib import Path
++import re
++import stat
++import threading
++from time import monotonic
++from uuid import UUID
++
++from httpx import HTTPError
++from tracedraw_publicacao import CDR_DRIVE_LIMIT, PublicacaoRecusada
++from .remote_drive import ENDPOINT
++
++
++def local_file(root, path):
++    # Não seguir links, junções do Windows nem atalhos para outra estação.
++    info = path.lstat()
++    if stat.S_ISLNK(info.st_mode) or getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
++        return None
++    if not path.resolve(strict=True).is_relative_to(root):
++        return None
++    return info
++
++
++def catalog(root, stop):
++    sizes = defaultdict(list)
++    base = root / 'catalogo'
++    if not local_file(root, base):
++        return sizes
++    for folder, dirs, files in os.walk(base, followlinks=False):
++        if stop.is_set():
++            break
++        parent = Path(folder)
++        valid = []
++        for name in dirs:
++            path = parent / name
++            relative = path.relative_to(base).as_posix()
++            if not re.fullmatch(r'avulsos(?:/[a-f0-9]{64})?|(?:avulsos/[a-f0-9]{64}/)?[a-f0-9]{24}(?:/exportacao-[a-f0-9]{32})?', relative):
++                continue
++            try:
++                if local_file(root, path):
++                    valid.append(name)
++            except OSError:
++                continue
++        dirs[:] = valid
++        if not re.fullmatch(r'[a-f0-9]{24}|exportacao-[a-f0-9]{32}', parent.name):
++            continue
++        for name in files:
++            if not name.lower().endswith('.cdr'):
++                continue
++            path = parent / name
++            try:
++                info = local_file(root, path)
++                if info and stat.S_ISREG(info.st_mode) and 15_000_000 <= info.st_size <= CDR_DRIVE_LIMIT:
++                    sizes[info.st_size].append(path)
++            except OSError:
++                continue
++    return sizes
++
++
++def matching_copy(root, paths, size, digest, stopped):
++    for path in paths:
++        if stopped():
++            return None
++        try:
++            info = local_file(root, path)
++            if not info or not stat.S_ISREG(info.st_mode) or info.st_size != size:
++                continue
++            with path.open('rb') as stream:
++                if not os.path.samestat(info, os.fstat(stream.fileno())):
++                    continue
++                content = stream.read(size + 1)
++            if len(content) == size and sha256(content).hexdigest() == digest:
++                return content
++        except OSError:
++            continue
++    return None
++
++
++class CdrRecovery:
++    def __init__(self, archive, root, stop):
++        self.archive, self.root, self.stop = archive, Path(root).resolve(), stop
++        self.worker = None
++        self.next_at = 0
++
++    def schedule(self):
++        # Chamado sob o lock da Ponte, após autenticar a abertura. O thread nunca
++        # consulta o grupo mutável do editor nem grava a sessão do operador.
++        if self.stop.is_set() or monotonic() < self.next_at or (self.worker and self.worker.is_alive()):
++            return
++        self.next_at = monotonic() + 900
++        try:
++            auth = {k:v for k,v in self.archive.headers().items() if k.lower() in ('authorization','apikey')}
++            auth['X-Document-Scope'] = '2'
++            identity = self.archive.native_identity()
++            self.worker = threading.Thread(target=self.run, args=(auth, identity),
++                                           name='ponte-cdr-recuperacao', daemon=True)
++            self.worker.start()
++        except Exception:
++            logging.warning('Recuperação de CDR adiada. A abertura segue normalmente.')
++
++    def run(self, auth, identity):
++        try:
++            sent, errors = self.recover(auth, identity)
++            if not errors:
++                self.next_at = monotonic() + 6 * 3600
++            logging.info('Recuperação CDR. Confirmados %d, adiados %d.', sent, errors)
++        except Exception:
++            logging.warning('Recuperação CDR interrompida. Retomada na próxima abertura elegível.')
++        finally:
++            auth.clear()
++
++    def recover(self, auth, identity):
++        expires = monotonic() + 600
++        def stopped():
++            return self.stop.is_set() or monotonic() >= expires
++
++        files = catalog(self.root, self.stop)
++        sizes = sorted(files)
++        headers = {**auth, **{'X-'+k:str(v) for k,v in identity.items()}}
++        sent = errors = 0
++        for i in range(0, len(sizes), 512):
++            if stopped():
++                return sent, errors + 1
++            batch = sizes[i:i+512]
++            response = self.archive.http.post(ENDPOINT+'/cdr-recover-list', headers=headers,
++                                              json=batch, follow_redirects=False)
++            if response.status_code != 200:
++                return sent, errors + 1
++            items = response.json()['items']
++            if not isinstance(items, list) or len(items) > 36:
++                raise PublicacaoRecusada('Lote de recuperação inválido.')
++            for item in items:
++                if stopped():
++                    return sent, errors + 1
++                try:
++                    size, digest, job = item['size'], item['sha256'], item['job']
++                    if (type(size) is not int or size not in batch or not re.fullmatch('[a-f0-9]{64}', digest)
++                            or str(UUID(job)) != job or not re.fullmatch(r'(produto|modelo)-[1-9][0-9]*-coreldraw', item['document'])
++                            or any(type(item[k]) is not int or item[k] <= 0 for k in ('order','model'))):
++                        raise ValueError('Registro inválido.')
++                    content = matching_copy(self.root, files[size], size, digest, stopped)
++                    if content is None or stopped():
++                        errors += 1
++                        continue
++                    target = {k:item[k] for k in ('order','model','document')}
++                    receipt, _ = self.archive.upload_cdr({**target,'kind':'native'}, content, {}, job,
++                                                         recovery_auth=auth)
++                    if (receipt.get('verified') is not True or receipt.get('job') != job
++                            or receipt.get('size') != size or receipt.get('sha256') != digest):
++                        raise PublicacaoRecusada('Recibo de recuperação divergente.')
++                    sent += 1
++                except (KeyError, TypeError, ValueError, HTTPError, OSError):
++                    errors += 1
++        return sent, errors
+diff --git a/ponte_imposition/corel_service.py b/ponte_imposition/corel_service.py
+--- a/ponte_imposition/corel_service.py
++++ b/ponte_imposition/corel_service.py
+@@ -364,6 +364,8 @@
+         from .cdr_background import CdrBackgroundQueue
+         journal = self.root/'aliases.sqlite3'
+         self.cdr_background = CdrBackgroundQueue(archive,journal,self.source.public_key)
++        from .cdr_recovery import CdrRecovery
++        self.cdr_recovery = CdrRecovery(archive, self.root, self.cdr_background.stop_event)
+         self.storage = DeferredArchive(archive,journal,background=self.cdr_background)
+         self.catalog = CorelCatalog(self.root/'catalogo',self.storage,self.adapter)
+         self.importer = SimpleNamespace(direct_update=True)
+@@ -540,6 +542,8 @@
+                 group = self.document_group(snapshot,model) if self.active_document else select_group(snapshot,str(model))
+                 self.storage.select(group)
+                 current = self.state(order,model)
++                if action == 'open':
++                    self.cdr_recovery.schedule()
+                 recovered=retomar_documento.recover(self,action,data,snapshot,group)
+                 if recovered is not None:
+                     return recovered
+diff --git a/ponte_imposition/remote_drive.py b/ponte_imposition/remote_drive.py
+--- a/ponte_imposition/remote_drive.py
++++ b/ponte_imposition/remote_drive.py
+@@ -112,9 +112,15 @@
+                     raise PublicacaoRecusada('Recibo remoto divergente.')
+             db.execute('INSERT OR REPLACE INTO remote_receipts VALUES (?,?)',(receipt['id'],json.dumps(value)))
+
+-    def upload_cdr(self, identity, content, metadata, job_id=None, *, job_key=None, public_key=None):
++    def upload_cdr(self, identity, content, metadata, job_id=None, *, job_key=None, public_key=None, recovery_auth=None):
+         payload = cdr_payload(content, metadata)
+-        if job_key is None:
++        route = '/cdr-'
++        if recovery_auth is not None:
++            if not job_id or job_key is not None or metadata or self.editor != 'coreldraw':
++                raise PublicacaoRecusada('Recuperação de CDR inválida.')
++            route = '/cdr-recover-'
++            headers = {**recovery_auth, **{'X-'+key: str(value) for key, value in identity.items()}}
++        elif job_key is None:
+             headers = self.request_headers(identity)
+         else:
+             headers = {**{'X-'+key: str(value) for key, value in identity.items()},
+@@ -123,7 +129,7 @@
+         if job_id is not None:
+             headers['X-Job-Id'] = job_id
+         try:
+-            started = self.http.post(ENDPOINT+'/cdr-begin', headers=headers, content=payload, follow_redirects=False)
++            started = self.http.post(ENDPOINT+route+'begin', headers=headers, content=payload, follow_redirects=False)
+         except httpx.HTTPError:
+             raise CdrBackupError('cdr-begin', 'falha de comunicação') from None
+         if started.status_code != 200:
+@@ -162,7 +168,7 @@
+                 upload_outcome = 'falha de comunicação'
+         # A confirmação verifica o arquivo mesmo se a resposta do PUT se perdeu.
+         try:
+-            finished = self.http.post(ENDPOINT+'/cdr-finish', headers=headers, content=payload, follow_redirects=False)
++            finished = self.http.post(ENDPOINT+route+'finish', headers=headers, content=payload, follow_redirects=False)
+         except httpx.HTTPError:
+             raise CdrBackupError('cdr-finish', 'falha de comunicação', upload_outcome=upload_outcome) from None
+         if finished.status_code != 200:
+diff --git a/tests/test_ponte_cdr_recuperacao.py b/tests/test_ponte_cdr_recuperacao.py
+new file mode 100644
+--- /dev/null
++++ b/tests/test_ponte_cdr_recuperacao.py
+@@ -0,0 +1,124 @@
++"""Apenas arquivos sintéticos no catálogo temporário, sem acesso à rede."""
++from hashlib import sha256
++import json
++from pathlib import Path
++from tempfile import TemporaryDirectory
++import threading
++from unittest import TestCase
++from unittest.mock import Mock
++from uuid import uuid4
++
++from ponte_imposition.cdr_recovery import CdrRecovery, catalog
++from ponte_imposition.remote_drive import RemoteDrive
++
++
++class RecuperacaoCdr(TestCase):
++    def setUp(self):
++        temp = TemporaryDirectory()
++        self.addCleanup(temp.cleanup)
++        self.root = Path(temp.name).resolve()
++        self.content = bytes(15_000_000)
++        self.folder = self.root/'catalogo'/('a'*24)/('exportacao-'+'b'*32)
++        self.folder.mkdir(parents=True)
++        self.path = self.folder/'documento.cdr'
++        self.path.write_bytes(self.content)
++        self.item = dict(job=str(uuid4()), model=7, order=123, document='produto-4-coreldraw',
++                         sha256=sha256(self.content).hexdigest(), size=len(self.content))
++        self.auth = {'Authorization':'Bearer simulado','apikey':'teste','X-Document-Scope':'2'}
++        self.identity = dict(model=8, order=321, document='modelo-8-coreldraw', kind='native')
++        self.http = Mock()
++        self.remote = RemoteDrive(self.http, lambda: self.auth.copy(), self.root/'local.sqlite', editor='coreldraw')
++        self.remote.native_identity = Mock(return_value=self.identity)
++        self.stop = threading.Event()
++        self.recovery = CdrRecovery(self.remote, self.root, self.stop)
++        self.uploaded = False
++        self.confirmed = False
++        self.routes = []
++        self.http.post.side_effect = self.post
++        self.http.send.side_effect = self.put
++
++    def put(self, request, **kwargs):
++        self.assertFalse(self.uploaded)
++        self.assertNotIn('authorization', {k.lower() for k in request.headers})
++        self.assertNotIn('apikey', {k.lower() for k in request.headers})
++        self.assertIsNone(kwargs['auth'])
++        self.assertFalse(kwargs['follow_redirects'])
++        self.assertEqual(request.content, self.content)
++        self.uploaded = True
++        return Mock(status_code=200)
++
++    def post(self, url, **kwargs):
++        route = url.rsplit('/',1)[1]
++        self.routes.append(route)
++        headers = kwargs['headers']
++        self.assertFalse(kwargs['follow_redirects'])
++        self.assertEqual(headers['Authorization'], self.auth['Authorization'])
++        result = Mock(status_code=200)
++        if route == 'cdr-recover-list':
++            self.assertEqual(headers['X-order'], '321')
++            self.assertEqual(kwargs['json'], [len(self.content)])
++            result.json.return_value = {'items':[] if self.confirmed else [self.item]}
++            return result
++        self.assertEqual(headers['X-Job-Id'], self.item['job'])
++        self.assertEqual(headers['X-order'], '123')
++        self.assertEqual(headers['X-model'], '7')
++        self.assertEqual(json.loads(kwargs['content']), dict(sha256=self.item['sha256'], size=len(self.content), metadata={}))
++        if route == 'cdr-recover-begin':
++            url = 'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&upload_id=teste'
++            result.json.return_value = {'upload_url':None if self.uploaded else url}
++        else:
++            self.assertEqual(route, 'cdr-recover-finish')
++            self.assertTrue(self.uploaded)
++            if self.routes.count(route) == 1:
++                result.status_code = 503
++            else:
++                self.confirmed = True
++                result.json.return_value = dict(self.item, verified=True)
++        return result
++
++    def test_retomada_sem_segundo_put(self):
++        self.assertEqual(self.recovery.recover(self.auth,self.identity), (0,1))
++        self.assertEqual(self.recovery.recover(self.auth,self.identity), (1,0))
++        self.assertEqual(self.recovery.recover(self.auth,self.identity), (0,0))
++        self.http.send.assert_called_once()
++        self.assertEqual(self.path.read_bytes(), self.content)
++        self.assertEqual(self.routes.count('cdr-recover-finish'), 2)
++
++    def test_tamanho_igual_conteudo_diferente(self):
++        with self.path.open('r+b') as f:
++            f.write(b'x')
++        self.assertEqual(self.recovery.recover(self.auth,self.identity), (0,1))
++        self.assertEqual(self.routes, ['cdr-recover-list'])
++        self.http.send.assert_not_called()
++
++    def test_fora_do_catalogo_e_avulsos(self):
++        self.path.rename(self.root/'externo.cdr')
++        self.assertEqual(self.recovery.recover(self.auth,self.identity), (0,0))
++        self.http.post.assert_not_called()
++        folder = self.root/'catalogo'/'avulsos'/('a'*64)/('c'*24)
++        folder.mkdir(parents=True)
++        with (folder/'grande.cdr').open('wb') as output:
++            output.truncate(30_000_001)
++        (folder/'ok.cdr').write_bytes(self.content)
++        self.assertEqual(catalog(self.root,self.stop), {len(self.content):[folder/'ok.cdr']})
++
++    def test_ignora_link(self):
++        outside = self.root/'externo.cdr'
++        self.path.rename(outside)
++        try:
++            self.path.symlink_to(outside)
++        except OSError:
++            self.skipTest('A estação não permite criar links no teste.')
++        self.assertFalse(catalog(self.root,self.stop))
++
++    def test_automatico_e_parada(self):
++        self.recovery.schedule()
++        self.recovery.worker.join(5)
++        self.assertFalse(self.recovery.worker.is_alive())
++        self.assertTrue(self.uploaded)
++        self.recovery.schedule()
++        self.assertEqual(self.routes.count('cdr-recover-list'), 1)
++        self.stop.set()
++        self.recovery.next_at = 0
++        self.recovery.schedule()
++        self.assertEqual(self.routes.count('cdr-recover-list'), 1)
