@@ -2,8 +2,7 @@
 import {validateNativeMetadata} from './backup_contract.mjs';
 
 export const LIMIT=30*1024*1024;
-export const CDR_DRIVE_LIMIT=25_000_000;
-export const CDR_UPLOAD_LIMIT=15_000_000;
+export const CDR_DRIVE_LIMIT=30_000_000; // MB decimais, inclusive.
 export const DRIVE='0ADXttXPZElRUUk9PVA';
 const API='https://www.googleapis.com/drive/v3/files';
 const UPLOAD='https://www.googleapis.com/upload/drive/v3/files';
@@ -34,7 +33,7 @@ function cdrIdentity(identity,{sha256,size}){
   const file=fileIdentity(identity.order,identity.document,identity.kind);
   if(file.kind!=='native'||!file.document.endsWith('-coreldraw')||
       typeof sha256!=='string'||!/^[a-f0-9]{64}$/.test(sha256)||
-      !Number.isSafeInteger(size)||size<=0||size>=CDR_DRIVE_LIMIT)
+      !Number.isSafeInteger(size)||size<=0||size>CDR_DRIVE_LIMIT)
     throw new Refusal('Identidade ou tamanho do CDR invalido.');
   return file;
 }
@@ -177,8 +176,8 @@ export class DriveCoordinator {
       throw new Refusal('Revisao nativa nao confirmada.',409);
   }
   async save(identity,bytes,metadata={}){
-    if(identity.kind==='native'&&identity.document.endsWith('-coreldraw')&&bytes.length>=CDR_DRIVE_LIMIT)
-      throw new Refusal('CDR de 25 MB ou mais deve permanecer na estacao.');
+    if(identity.kind==='native'&&identity.document.endsWith('-coreldraw')&&bytes.length>CDR_DRIVE_LIMIT)
+      throw new Refusal('CDR acima de 30 MB deve permanecer na estacao.');
     const file=fileIdentity(identity.order,identity.document,identity.kind);
     const {document,kind}=file;
     // Autoridade do pedido/produto e verificada no servidor antes de Google/DB.
@@ -203,7 +202,6 @@ export class DriveCoordinator {
   }
   async beginCdr(identity,proof){
     const file=cdrIdentity(identity,proof);
-    if(proof.size>=CDR_UPLOAD_LIMIT)throw new Refusal('CDR de 15 MB ou mais deve permanecer na estacao.',409);
     await this.authorize(identity);
     const {record}=await this.reserveFile(file,proof.sha256,proof.size);
     if(await this.exists(record)){
